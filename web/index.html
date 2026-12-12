@@ -2,104 +2,99 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<title>TFT Comp Advisor – Set 19 Prismatic Tour</title>
-<meta name="claude:search" content="Công cụ gợi ý đội hình Teamfight Tactics Set 19 Prismatic Tour. Tìm tướng, kéo thả lên bàn cờ, xem tộc hệ kích hoạt và các đội hình meta xếp theo tỉ lệ Top 4. Giao diện tối ba cột, giống MetaTFT hoặc OP.GG team builder.">
+<title>TFT Live Guide – Set 19 Prismatic Tour</title>
+<meta name="claude:search" content="Công cụ gợi ý đội hình Teamfight Tactics Set 19. Bàn cờ lục giác kéo thả tướng, thanh tìm kiếm thu gọn, bảng tộc hệ, danh sách đội hình meta theo Top 4 và nút lắp thử hiển thị vị trí tướng mờ trên bàn cờ. Giao diện tối giống MetaTFT.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
-:root{--bg:#f1eff7;--panel:#fff;--p2:#f6f4fb;--line:#dcd7ea;--tx:#1c1830;--mut:#6c6785;--acc:#7c4dff;--acc2:#e0359b;--ok:#18a874;--c1:#8b8fa3;--c2:#2ea86b;--c3:#3b82f6;--c4:#a855f7;--c5:#f5b400;--c7:#f43f5e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c0a16;--panel:#161227;--p2:#1d1833;--line:#2c2547;--tx:#ece9fa;--mut:#9791b8;--acc:#9b7bff;--acc2:#ff5cb8;--ok:#3ddc97}}
-:root[data-theme="dark"]{--bg:#0c0a16;--panel:#161227;--p2:#1d1833;--line:#2c2547;--tx:#ece9fa;--mut:#9791b8;--acc:#9b7bff;--acc2:#ff5cb8;--ok:#3ddc97}
+:root{--bg:#f0f0f2;--panel:#fff;--p2:#f4f4f6;--hex:#e6e6ea;--line:#cfcfd6;--tx:#1b1b20;--mut:#767683;--acc:#7c4dff;--ok:#16a06b;--c1:#8b8fa3;--c2:#2ea86b;--c3:#3b82f6;--c4:#a855f7;--c5:#f5b400;--c7:#f43f5e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181b;--panel:#202125;--p2:#28292e;--hex:#1c1d21;--line:#35363c;--tx:#ececf0;--mut:#8d8e99;--acc:#9b7bff;--ok:#3ddc97}}
+:root[data-theme="dark"]{--bg:#17181b;--panel:#202125;--p2:#28292e;--hex:#1c1d21;--line:#35363c;--tx:#ececf0;--mut:#8d8e99;--acc:#9b7bff;--ok:#3ddc97}
 *{box-sizing:border-box}html,body{margin:0}
-body{background:radial-gradient(900px 400px at 10% -10%,color-mix(in srgb,var(--acc) 14%,transparent),transparent),var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);backdrop-filter:blur(8px)}
-header h1{font-size:17px;margin:0;letter-spacing:.01em}
-header h1 b{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.badge{font-size:11px;padding:3px 9px;border-radius:20px;border:1px solid var(--line);color:var(--mut);background:var(--panel)}
-main{display:grid;grid-template-columns:290px minmax(0,1fr) 340px;gap:14px;padding:14px;align-items:start}
-@media(max-width:1050px){main{grid-template-columns:1fr}}
-section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0;box-shadow:0 6px 24px -14px #0006}
-h2{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--mut);margin:0 0 10px;display:flex;align-items:center;gap:8px}
-h2 i{font-style:normal;width:20px;height:20px;border-radius:6px;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;display:grid;place-items:center;font-size:11px;letter-spacing:0}
-input[type=search]{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--p2);color:var(--tx);font:inherit}
-input[type=search]:focus{outline:2px solid var(--acc);outline-offset:1px}
-.fl{display:flex;gap:5px;margin:9px 0;flex-wrap:wrap}
-.fl button{padding:3px 9px;font-size:12px;border-radius:20px}
-.fl button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
-.pool{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;margin:6px 0 14px;max-height:330px;overflow:auto;padding:3px}
-.u{position:relative;cursor:grab;user-select:none;text-align:center;font-size:10px;font-weight:600;line-height:1.15}
-.u img{display:block;width:100%;aspect-ratio:1;border-radius:11px;border:2px solid var(--cc);box-shadow:0 0 0 1px #0003,0 4px 10px -4px var(--cc);transition:transform .12s}
-.u:hover img{transform:translateY(-2px) scale(1.04)}
-.u .co{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--cc);color:#fff;font-size:10px;line-height:16px;font-weight:700}
-.u.used img{opacity:.35}
-.u span{display:block;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.c1{--cc:var(--c1)}.c2{--cc:var(--c2)}.c3{--cc:var(--c3)}.c4{--cc:var(--c4)}.c5{--cc:var(--c5)}.c7{--cc:var(--c7)}
-.traits{display:flex;flex-direction:column;gap:5px}
-.tr{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:9px;background:var(--p2);color:var(--mut);border:1px solid transparent}
-.tr b{min-width:24px;text-align:center;border-radius:6px;background:var(--line);color:var(--tx);padding:1px 5px}
-.tr.on{color:var(--tx);border-color:var(--ok)}.tr.on b{background:var(--ok);color:#06231a}
-.tr span{flex:1;font-weight:600}.tr em{font-style:normal;font-size:11px}
-.board{display:grid;grid-template-columns:repeat(7,1fr);gap:7px;padding:6px 6px 16px;background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 8%,transparent),transparent);border-radius:12px}
-.cell{aspect-ratio:1;border-radius:50%;border:1.5px dashed var(--line);display:flex;align-items:center;justify-content:center;position:relative;background:var(--p2)}
-.cell:nth-child(n+8):nth-child(-n+14),.cell:nth-child(n+22):nth-child(-n+28){transform:translateX(50%)}
-.cell.over{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 20%,transparent)}
-.cell .u{width:100%;height:100%}
-.cell .u img{height:100%;border-radius:50%}
-.cell .u span,.cell .u .co{display:none}
-.cell .x{position:absolute;top:-3px;right:-3px;width:17px;height:17px;border-radius:50%;background:#e5484d;color:#fff;font-size:12px;line-height:17px;text-align:center;cursor:pointer;display:none;z-index:2}
+body{background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0}.badge{font-size:11px;padding:3px 9px;border-radius:20px;border:1px solid var(--line);color:var(--mut)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px;align-items:start}
+@media(max-width:1000px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+h2{font-size:12px;text-align:center;color:var(--tx);margin:0 0 8px;font-weight:600}
+.stage{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px}
+@media(max-width:640px){.stage{grid-template-columns:1fr}}
+.traits{background:var(--p2);border-radius:8px;padding:8px;min-height:150px;display:flex;flex-direction:column;gap:4px;max-height:420px;overflow:auto}
+.traits .empty{margin:auto;text-align:center;color:var(--mut);font-size:11px}
+.tr{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mut);padding:3px 4px;border-radius:6px}
+.tr b{min-width:20px;text-align:center;border-radius:5px;background:var(--line);color:var(--tx);padding:0 4px}
+.tr.on{color:var(--tx)}.tr.on b{background:var(--ok);color:#06231a}.tr span{flex:1;font-weight:600}.tr em{font-style:normal;font-size:10px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+button{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--p2);color:var(--tx);cursor:pointer}
+button:hover{border-color:var(--acc)}button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.ib{width:34px;height:34px;padding:0;display:grid;place-items:center;font-size:16px}
+.tryBar{display:none;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-bottom:8px;border:1px dashed var(--acc);border-radius:8px;font-size:12px;background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.tryBar.show{display:flex}
+.board{display:flex;flex-direction:column;padding:4px}
+.row{display:flex;margin-top:-3.85%}.row:first-child{margin-top:0}.row:nth-child(even){margin-left:calc(100%/15)}
+.cell{flex:0 0 calc(100%/7.5);aspect-ratio:.866;position:relative;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:var(--line)}
+.cell>.hx{position:absolute;inset:2px;clip-path:inherit;background:var(--hex)}
+.cell.has{background:var(--cc)}.cell.over{background:var(--acc)}.cell.over>.hx{background:color-mix(in srgb,var(--acc) 25%,var(--hex))}
+.hx img,.gh img{display:block;width:100%;height:100%;object-fit:cover}
+.hx.dr{cursor:grab}
+.gh{position:absolute;inset:2px;clip-path:inherit;pointer-events:none;z-index:2;background:#0004}
+.gh img{opacity:.5;filter:saturate(.8)}
+.gh i{position:absolute;right:20%;bottom:14%;font-style:normal;font-size:11px;font-weight:700;color:#fff;background:var(--ok);border-radius:8px;padding:0 4px}
+.cell .x{position:absolute;top:8%;right:14%;width:16px;height:16px;border-radius:50%;background:#e5484d;color:#fff;font-size:11px;line-height:16px;text-align:center;cursor:pointer;display:none;z-index:3}
 .cell:hover .x{display:block}
-.rowlbl{color:var(--mut);font-size:11px;margin:2px 0}
-.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-button{font:inherit;padding:6px 12px;border-radius:9px;border:1px solid var(--line);background:var(--p2);color:var(--tx);cursor:pointer}
-button:hover{border-color:var(--acc)}
-button.pri{background:linear-gradient(90deg,var(--acc),var(--acc2));border:0;color:#fff;font-weight:600}
-.tips{margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
-.tips li{padding:8px 11px;border-left:3px solid var(--acc);background:var(--p2);border-radius:0 8px 8px 0}
-.comp{border:1px solid var(--line);border-radius:12px;padding:11px;margin-bottom:10px;background:var(--p2)}
-.comp.hit{border-color:var(--ok)}
+.c1{--cc:var(--c1)}.c2{--cc:var(--c2)}.c3{--cc:var(--c3)}.c4{--cc:var(--c4)}.c5{--cc:var(--c5)}.c7{--cc:var(--c7)}
+.drawer{display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:10px}.drawer.show{display:block}
+input[type=search]{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--p2);color:var(--tx);font:inherit}
+input[type=search]:focus{outline:2px solid var(--acc);outline-offset:1px}
+.tray{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;max-height:190px;overflow:auto;padding:2px}
+.tray .note{margin:4px}
+.u{width:52px;cursor:grab;user-select:none;text-align:center;font-size:10px;font-weight:600;line-height:1.1;position:relative}
+.u .im{display:block;aspect-ratio:.866;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:var(--cc);padding:2px}
+.u .im img{display:block;width:100%;height:100%;clip-path:inherit;object-fit:cover}
+.u:hover .im{filter:brightness(1.15)}.u.used{opacity:.35}
+.u span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tips{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.tips li{padding:7px 10px;border-left:3px solid var(--acc);background:var(--p2);border-radius:0 7px 7px 0;font-size:13px}
+.comp{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:9px;background:var(--p2)}
+.comp.act{border-color:var(--acc)}
 .ch2{display:flex;justify-content:space-between;align-items:center;gap:6px}
-.ch2 strong{font-size:14px}
-.tier{font-weight:800;font-size:12px;padding:2px 9px;border-radius:7px;color:#fff;background:var(--c1)}
-.tier.Sp{background:linear-gradient(90deg,var(--acc2),var(--c5))}.tier.S{background:var(--acc)}.tier.A{background:var(--c2)}
-.stats{display:flex;gap:12px;color:var(--mut);font-size:12px;margin:5px 0 7px;flex-wrap:wrap}.stats b{color:var(--tx)}
-.wr{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:9px}.wr div{height:100%;background:linear-gradient(90deg,var(--ok),var(--acc))}
-.mini{display:flex;flex-wrap:wrap;gap:6px}
-.mini .u{width:38px;opacity:.5}.mini .u.have{opacity:1}.mini .u img{border-radius:9px}.mini .u span,.mini .u .co{display:none}
-.mini .tx{padding:2px 8px;border-radius:12px;font-size:11px;border:1px dashed var(--line);color:var(--mut);align-self:center}
-.note{color:var(--mut);font-size:11px;margin-top:8px}
+.tier{font-weight:800;font-size:12px;padding:2px 9px;border-radius:7px;color:#fff;background:var(--c1)}.tier.Sp{background:linear-gradient(90deg,#e0359b,var(--c5))}.tier.S{background:var(--acc)}.tier.A{background:var(--c2)}
+.stats{display:flex;gap:12px;color:var(--mut);font-size:12px;margin:4px 0 6px;flex-wrap:wrap}.stats b{color:var(--tx)}
+.wr{height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:8px}.wr div{height:100%;background:linear-gradient(90deg,var(--ok),var(--acc))}
+.mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:8px}
+.mini .u{width:36px;opacity:.5;cursor:default}.mini .u.have{opacity:1}.mini .u span{display:none}
+.mini .tx{padding:2px 8px;border-radius:12px;font-size:11px;border:1px dashed var(--line);color:var(--mut)}
+.note{color:var(--mut);font-size:11px}
 </style>
 </head>
 <body>
-<header><h1><b>TFT Comp Advisor</b> · Set 19 Prismatic Tour</h1><span class="badge" id="stamp"></span></header>
+<header><h1>TFT Live Guide · Set 19 Prismatic Tour</h1><span class="badge" id="stamp"></span></header>
 <main>
-<section aria-label="Tìm tướng">
-<h2><i>1</i>Tướng &amp; tộc hệ</h2>
-<input type="search" id="q" placeholder="Tìm tướng hoặc tộc hệ…" autocomplete="off">
-<div class="fl" id="fl"></div>
-<div class="pool" id="pool"></div>
-<h2>Tộc hệ đang kích hoạt</h2>
-<div class="traits" id="traits"></div>
-</section>
 <section aria-label="Bàn cờ">
-<h2><i>2</i>Bàn cờ</h2>
-<div class="bar"><button class="pri" id="auto">Tự động xếp vị trí</button><button id="clear">Xoá bàn</button><span id="cnt" class="note"></span></div>
-<div class="rowlbl">▲ Hàng trước (phía đối thủ)</div>
-<div class="board" id="board"></div>
-<div class="rowlbl">▼ Hàng sau (phía bạn)</div>
+<div class="bar">
+<button class="ib" id="sb" title="Tìm tướng" aria-label="Tìm tướng">🔍</button>
+<button id="auto">Tự động xếp vị trí</button><button id="clear">Xoá bàn</button><span id="cnt" class="note"></span>
+</div>
+<div class="tryBar" id="tryBar"><span id="tryTxt"></span><button id="tryOff">Thoát lắp thử</button></div>
+<div class="stage">
+<div><h2>Tộc/Hệ</h2><div class="traits" id="traits"></div></div>
+<div><div class="board" id="board"></div></div>
+</div>
+<div class="drawer" id="drawer">
+<input type="search" id="q" placeholder="Nhập tên tướng hoặc tộc hệ…" autocomplete="off">
+<div class="tray" id="tray"></div>
+</div>
 <ul class="tips" id="tips"></ul>
 </section>
 <section aria-label="Gợi ý đội hình">
-<h2><i>3</i>Đội hình meta · patch 19.1</h2>
-<div class="bar"><label><input type="checkbox" id="fit"> Chỉ hiện đội hình khớp bàn cờ</label></div>
+<h2>Đội hình meta · patch 19.1</h2>
+<div class="bar"><label class="note"><input type="checkbox" id="fit"> Chỉ hiện đội hình khớp bàn cờ</label></div>
 <div id="comps"></div>
-<p class="note">Số liệu comp (hạng TB, Top 4, tier) lấy từ tổng hợp patch 19.1 của Boosting Market, tham chiếu MetaSrc / TFT Academy. Danh sách tướng trong comp là các tướng chính, chưa đầy đủ. Đây là ảnh chụp dữ liệu tĩnh, chưa tự cập nhật.</p>
+<p class="note">Hạng TB, Top 4 và tier lấy từ tổng hợp patch 19.1 của Boosting Market (đối chiếu MetaSrc, TFT Academy). Vị trí khi lắp thử do công cụ tự đề xuất theo vai trò tướng, không phải dữ liệu từ nguồn.</p>
 </section>
 </main>
 <script>
-const R=[["Elise",1,"Ionic Spark,Frontman"],["Gnar",1,"Pentakill,Trickshot"],["Katarina",1,"Classical,Slayer"],["Kayn",1,"Heartsteel,Slayer"],["Kennen",1,"True Damage,Bodyguard"],["Lillia",1,"K/DA,Bodyguard"],["Neeko",1,"K/DA,Encore,Prodigy"],["Olaf",1,"Pentakill,Rock,Juggernaut"],["Sett",1,"Heartsteel,Frontman"],["Yunara",1,"Swiftstriker"],["Ziggs",1,"Swiftstriker"],["Kobuko",1,"Hyperpop,Frontman"],
-["Nasus",2,"Classical"],["Renata Glasc",2,"Classical"],["Camille",2,"Slayer"],["Ashe",2,"Swiftstriker"],["Jax",2,"Swiftstriker"],
-["Samira",3,"Classical"],["Briar",3,"Slayer"],["Viego",3,"Slayer"],["Bard",3,"Swiftstriker"],
-["Jhin",4,"Classical"],["Thresh",4,"Classical"],["Yasuo",4,"Slayer"],["Yone",4,"Slayer"],["Kayle",4,"Swiftstriker"],["Locke",4,"Swiftstriker"],["Ahri",4,"Choreographer"],["Alune",4,""],
-["Vladimir",5,"Classical"],["Zeri",5,"Swiftstriker"],["Smeech",7,"Slayer"]].map(([n,c,t])=>({n,c,t:t?t.split(","):[]}));
+const R=[["Elise",1,"Ionic Spark,Frontman"],["Gnar",1,"Pentakill,Trickshot"],["Katarina",1,"Classical,Slayer"],["Kayn",1,"Heartsteel,Slayer"],["Kennen",1,"True Damage,Bodyguard"],["Lillia",1,"K/DA,Bodyguard"],["Neeko",1,"K/DA,Encore,Prodigy"],["Olaf",1,"Pentakill,Rock,Juggernaut"],["Sett",1,"Heartsteel,Frontman"],["Yunara",1,"Swiftstriker"],["Ziggs",1,"Swiftstriker"],["Kobuko",1,"Hyperpop,Frontman"],["Nasus",2,"Classical"],["Renata Glasc",2,"Classical"],["Camille",2,"Slayer"],["Ashe",2,"Swiftstriker"],["Jax",2,"Swiftstriker"],["Samira",3,"Classical"],["Briar",3,"Slayer"],["Viego",3,"Slayer"],["Bard",3,"Swiftstriker"],["Jhin",4,"Classical"],["Thresh",4,"Classical"],["Yasuo",4,"Slayer"],["Yone",4,"Slayer"],["Kayle",4,"Swiftstriker"],["Locke",4,"Swiftstriker"],["Ahri",4,"Choreographer"],["Alune",4,""],["Vladimir",5,"Classical"],["Zeri",5,"Swiftstriker"],["Smeech",7,"Slayer"]].map(([n,c,t])=>({n,c,t:t?t.split(","):[]}));
 const BY=Object.fromEntries(R.map(x=>[x.n,x]));
 const BRK=[2,4,6];
 const COMPS=[
@@ -110,55 +105,70 @@ const COMPS=[
 {n:"Slayer Viego",tier:"A",ap:4.28,t4:54.4,u:["Viego","Katarina","Kayn","Camille","Briar","Yasuo","Yone"]},
 {n:"Hyperpop Ziggs",tier:"A",ap:4.29,t4:53.2,u:["Ziggs","Kobuko","Tristana","Teemo"]}
 ].sort((a,b)=>b.t4-a.t4);
-const CC={1:"#8b8fa3",2:"#2ea86b",3:"#3b82f6",4:"#a855f7",5:"#f5b400",7:"#f43f5e"};
 const AV={};
 function av(n){if(AV[n])return AV[n];let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))%360;
 const ini=n.split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase();
 const s=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h},70%,58%)"/><stop offset="1" stop-color="hsl(${(h+50)%360},65%,28%)"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><circle cx="32" cy="24" r="11" fill="#fff" opacity=".18"/><path d="M8 64c2-16 14-22 24-22s22 6 24 22z" fill="#fff" opacity=".18"/><text x="32" y="40" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="22" fill="#fff" stroke="#0005" stroke-width=".8">${ini}</text></svg>`;
 return AV[n]="data:image/svg+xml;utf8,"+encodeURIComponent(s)}
-const state=Array(28).fill(null);let costF=0;
+const cost=n=>BY[n]?BY[n].c:1;
+const role=n=>{const t=BY[n]?BY[n].t:[];return t.some(x=>["Bodyguard","Frontman","Juggernaut","Rock"].includes(x))?0:t.includes("Slayer")||t.includes("Swiftstriker")?2:1};
+function layout(names){const out=Array(28).fill(null),cnt=[0,0,0,0];
+[...names].sort((a,b)=>role(a)-role(b)).forEach(n=>{const k=role(n);let r=k===0?0:k===1?3:2;if(cnt[r]>=7)r=Math.min(r+1,3);let c=cnt[r]++;if(k===2)c=c%2?6:0;let i=r*7+c;while(out[i])i=(i+1)%28;out[i]=n});return out}
+const state=Array(28).fill(null);let tryName=null;
 const $=s=>document.querySelector(s);
-function unit(n,extra){const c=BY[n]?BY[n].c:1;const e=document.createElement("div");e.className="u c"+c;e.draggable=true;e.dataset.n=n;e.title=n+(BY[n]?" · "+BY[n].c+" vàng · "+(BY[n].t.join(", ")||"—"):"");
-e.innerHTML=`<img src="${av(n)}" alt="${n}" draggable="false"><b class="co">${c}</b><span>${n}</span>`;return e}
-function fl(){const f=$("#fl");f.innerHTML="";[0,1,2,3,4,5,7].forEach(c=>{const b=document.createElement("button");b.textContent=c?c+"★":"Tất cả";if(c===costF)b.className="on";b.onclick=()=>{costF=c;render()};f.append(b)})}
-function pool(){const q=$("#q").value.trim().toLowerCase();const p=$("#pool");p.innerHTML="";
-R.filter(x=>(!costF||x.c===costF)&&(!q||x.n.toLowerCase().includes(q)||x.t.some(t=>t.toLowerCase().includes(q)))).forEach(x=>{const e=unit(x.n);if(state.includes(x.n))e.classList.add("used");
+const HEX=n=>`<div class="im"><img src="${av(n)}" alt="${n}" draggable="false"></div>`;
+function chip(n,drag){const e=document.createElement("div");e.className="u c"+cost(n);e.dataset.n=n;e.draggable=!!drag;e.title=n+(BY[n]?" · "+BY[n].c+" vàng · "+(BY[n].t.join(", ")||"—"):"");e.innerHTML=HEX(n)+`<span>${n}</span>`;return e}
+function tray(){const q=$("#q").value.trim().toLowerCase(),t=$("#tray");t.innerHTML="";
+if(!q){t.innerHTML='<span class="note">Nhập tên để hiện danh sách tướng, sau đó kéo lên bàn cờ.</span>';return}
+const l=R.filter(x=>x.n.toLowerCase().includes(q)||x.t.some(z=>z.toLowerCase().includes(q)));
+if(!l.length)t.innerHTML='<span class="note">Không tìm thấy tướng phù hợp.</span>';
+l.forEach(x=>{const e=chip(x.n,true);if(state.includes(x.n))e.classList.add("used");
 e.ondragstart=ev=>ev.dataTransfer.setData("text/plain",JSON.stringify({n:x.n,from:-1}));
-e.onclick=()=>{const i=state.indexOf(null);if(i>-1&&!state.includes(x.n)){state[i]=x.n;render()}};p.append(e)})}
-function board(){const b=$("#board");b.innerHTML="";
-state.forEach((n,i)=>{const c=document.createElement("div");c.className="cell";
+e.onclick=()=>{const i=state.indexOf(null);if(i>-1&&!state.includes(x.n)){state[i]=x.n;render()}};t.append(e)})}
+function board(){const b=$("#board");b.innerHTML="";const GL=tryName?layout(COMPS.find(c=>c.n===tryName).u):null;
+for(let r=0;r<4;r++){const row=document.createElement("div");row.className="row";
+for(let k=0;k<7;k++){const i=r*7+k,n=state[i],c=document.createElement("div");c.className="cell"+(n?" has c"+cost(n):"");
+const hx=document.createElement("div");hx.className="hx";c.append(hx);
 c.ondragover=e=>{e.preventDefault();c.classList.add("over")};c.ondragleave=()=>c.classList.remove("over");
 c.ondrop=e=>{e.preventDefault();c.classList.remove("over");let d;try{d=JSON.parse(e.dataTransfer.getData("text/plain"))}catch{return}
-if(!BY[d.n])return;if(d.from>=0){const t=state[i];state[i]=d.n;state[d.from]=t}else if(!state.includes(d.n)){state[i]=d.n}render()};
-if(n){const e=unit(n);e.ondragstart=ev=>ev.dataTransfer.setData("text/plain",JSON.stringify({n,from:i}));
-const x=document.createElement("span");x.className="x";x.textContent="×";x.onclick=()=>{state[i]=null;render()};c.append(e,x)}
-b.append(c)})}
+if(!BY[d.n])return;if(d.from>=0){const t=state[i];state[i]=d.n;state[d.from]=t}else if(!state.includes(d.n))state[i]=d.n;render()};
+if(n){hx.classList.add("dr");hx.draggable=true;hx.title=n;hx.innerHTML=`<img src="${av(n)}" alt="${n}" draggable="false">`;
+hx.ondragstart=ev=>ev.dataTransfer.setData("text/plain",JSON.stringify({n,from:i}));
+const x=document.createElement("span");x.className="x";x.textContent="×";x.onclick=()=>{state[i]=null;render()};c.append(x)}
+if(GL&&GL[i]){const g=document.createElement("div");g.className="gh";g.title="Lắp thử: "+GL[i];g.innerHTML=`<img src="${av(GL[i])}" alt="">`+(state.includes(GL[i])?"<i>✓</i>":"");c.append(g)}
+row.append(c)}b.append(row)}}
 const have=()=>state.filter(Boolean);
 function traits(){const m={};have().forEach(n=>BY[n].t.forEach(t=>m[t]=(m[t]||0)+1));
 const rows=Object.keys(m).map(t=>{const k=m[t],b=BRK.filter(v=>k>=v).pop(),nx=BRK.find(v=>v>k);return{t,k,b,nx}}).sort((a,b)=>(!!b.b-!!a.b)||b.k-a.k);
-$("#traits").innerHTML=rows.length?rows.map(r=>`<div class="tr ${r.b?"on":""}"><b>${r.k}</b><span>${r.t}</span><em>${r.b?"mốc "+r.b:"cần "+(r.nx-r.k)+" nữa"}</em></div>`).join(""):'<div class="note">Chưa có tướng trên bàn.</div>'}
-const role=n=>{const t=BY[n].t;return t.some(x=>["Bodyguard","Frontman","Juggernaut","Rock"].includes(x))?0:t.includes("Slayer")||t.includes("Swiftstriker")?2:1};
+$("#traits").innerHTML=rows.length?rows.map(r=>`<div class="tr ${r.b?"on":""}"><b>${r.k}</b><span>${r.t}</span><em>${r.b?"mốc "+r.b:"cần "+(r.nx-r.k)}</em></div>`).join(""):'<div class="empty">Thêm tướng để xem Tộc/Hệ đang kích hoạt.</div>'}
 function tips(){const h=have(),L=[];
-if(!h.length)L.push("Kéo tướng từ ô 1 lên bàn cờ để nhận gợi ý xếp vị trí.");
+if(!h.length)L.push("Bấm 🔍, tìm tướng rồi kéo lên bàn cờ để nhận gợi ý xếp vị trí.");
 else{const g=k=>h.filter(n=>role(n)===k);
-if(g(0).length)L.push(`Hàng trước: ${g(0).join(", ")} (Bodyguard / Frontman / Juggernaut).`);
-if(g(2).length)L.push(`Slayer và Swiftstriker đặt hai góc hàng sau để áp sát backline: ${g(2).join(", ")}.`);
-if(g(1).length)L.push(`Hàng sau, tránh góc đối diện đòn lao vào: ${g(1).join(", ")}.`);
-if(!g(0).length&&h.length>=3)L.push("Chưa có tướng đỡ đòn, hàng trước sẽ vỡ rất nhanh.");
-L.push(`Đang có ${h.length} tướng trên bàn.`)}
+if(g(0).length)L.push(`Hàng trước: ${g(0).join(", ")}.`);
+if(g(2).length)L.push(`Slayer và Swiftstriker đặt hai góc hàng sau: ${g(2).join(", ")}.`);
+if(g(1).length)L.push(`Hàng sau: ${g(1).join(", ")}.`);
+if(!g(0).length&&h.length>=3)L.push("Chưa có tướng đỡ đòn, hàng trước sẽ vỡ rất nhanh.")}
 $("#tips").innerHTML=L.map(x=>`<li>${x}</li>`).join("")}
 function comps(){const h=new Set(have()),only=$("#fit").checked;
 const list=COMPS.map(c=>({...c,m:c.u.filter(x=>h.has(x)).length})).filter(c=>!only||!h.size||c.m>=Math.min(2,h.size));
-$("#comps").innerHTML=list.map(c=>`<div class="comp ${c.m>=3?"hit":""}"><div class="ch2"><strong>${c.n}</strong><span class="tier ${c.tier==="S+"?"Sp":c.tier}">${c.tier}</span></div>
+const box=$("#comps");box.innerHTML="";
+if(!list.length)box.innerHTML='<div class="note">Không có đội hình khớp.</div>';
+list.forEach(c=>{const d=document.createElement("div");d.className="comp"+(tryName===c.n?" act":"");
+d.innerHTML=`<div class="ch2"><strong>${c.n}</strong><span class="tier ${c.tier==="S+"?"Sp":c.tier}">${c.tier}</span></div>
 <div class="stats"><span>Top 4 <b>${c.t4}%</b></span><span>Hạng TB <b>${c.ap.toFixed(2)}</b></span><span>Khớp <b>${c.m}/${c.u.length}</b></span></div>
-<div class="wr"><div style="width:${c.t4}%"></div></div><div class="mini" data-c="${c.n}"></div></div>`).join("")||'<div class="note">Không có đội hình khớp.</div>';
-document.querySelectorAll(".mini").forEach(el=>{const c=COMPS.find(x=>x.n===el.dataset.c);c.u.forEach(n=>{if(BY[n]){const e=unit(n);e.draggable=false;if(h.has(n))e.classList.add("have");el.append(e)}else{const s=document.createElement("span");s.className="tx";s.textContent=n;el.append(s)}})})}
-function render(){fl();pool();board();traits();tips();comps()}
-$("#q").oninput=pool;$("#fit").onchange=comps;
+<div class="wr"><div style="width:${c.t4}%"></div></div><div class="mini"></div>`;
+const mini=d.querySelector(".mini");c.u.forEach(n=>{if(BY[n]){const e=chip(n,false);if(h.has(n))e.classList.add("have");mini.append(e)}else{const s=document.createElement("span");s.className="tx";s.textContent=n;mini.append(s)}});
+const b=document.createElement("button");b.textContent=tryName===c.n?"Đang lắp thử · tắt":"Lắp thử";if(tryName===c.n)b.className="on";
+b.onclick=()=>{tryName=tryName===c.n?null:c.n;render()};d.append(b);box.append(d)})}
+function bar(){const t=$("#tryBar");t.classList.toggle("show",!!tryName);if(!tryName)return;
+const c=COMPS.find(x=>x.n===tryName),miss=c.u.filter(x=>!state.includes(x)).length;
+$("#tryTxt").textContent=`Lắp thử "${c.n}": hình mờ là vị trí đề xuất, còn thiếu ${miss}/${c.u.length} tướng. Bàn cờ của bạn không bị thay đổi.`}
+function render(){tray();board();traits();tips();comps();bar();$("#cnt").textContent=have().length+" tướng"}
+$("#sb").onclick=()=>{const d=$("#drawer");d.classList.toggle("show");$("#sb").classList.toggle("on",d.classList.contains("show"));if(d.classList.contains("show"))$("#q").focus()};
+$("#q").oninput=tray;$("#fit").onchange=comps;$("#tryOff").onclick=()=>{tryName=null;render()};
 $("#clear").onclick=()=>{state.fill(null);render()};
-$("#auto").onclick=()=>{const h=have().sort((a,b)=>role(a)-role(b));state.fill(null);const rows=[0,1,3,2],cnt=[0,0,0,0];
-h.forEach(n=>{const k=role(n);let r=k===0?0:k===1?3:2;if(cnt[r]>=7)r=Math.min(r+1,3);let c=cnt[r]++;if(k===2)c=c%2?6:0;let i=r*7+c;while(state[i])i=(i+1)%28;state[i]=n});render()};
-$("#stamp").textContent="Patch 19.1 · cập nhật "+new Date().toLocaleDateString("vi-VN");
+$("#auto").onclick=()=>{const l=layout(have());state.splice(0,28,...l);render()};
+$("#stamp").textContent="Patch 19.1 · "+new Date().toLocaleDateString("vi-VN");
 render();
 </script>
 </body>
