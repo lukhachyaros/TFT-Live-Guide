@@ -1,0 +1,13 @@
+{
+  "patch": "19.1",
+  "updated": "2026-12-13",
+  "source": "Boosting Market 19.1 roundup (MetaSrc / TFT Academy cross-check)",
+  "comps": [
+    {"name": "Choreographer Ahri & Alune", "tier": "S",  "avg_place": 4.08, "top4": 58.9, "units": ["Ahri", "Alune", "Neeko"]},
+    {"name": "Classical Jhin",             "tier": "S+", "avg_place": 4.00, "top4": 58.4, "units": ["Jhin", "Thresh", "Katarina", "Nasus", "Renata Glasc", "Samira", "Vladimir"]},
+    {"name": "Trickshot Vayne",            "tier": "S",  "avg_place": 4.17, "top4": 57.9, "units": ["Vayne", "Gnar"]},
+    {"name": "Jazz Jinx",                  "tier": "S",  "avg_place": 4.16, "top4": 57.2, "units": ["Jinx"]},
+    {"name": "Slayer Viego",               "tier": "A",  "avg_place": 4.28, "top4": 54.4, "units": ["Viego", "Katarina", "Kayn", "Camille", "Briar", "Yasuo", "Yone"]},
+    {"name": "Hyperpop Ziggs",             "tier": "A",  "avg_place": 4.29, "top4": 53.2, "units": ["Ziggs", "Kobuko", "Tristana", "Teemo"]}
+  ]
+}
