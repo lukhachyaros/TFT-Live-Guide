@@ -4,3 +4,4 @@ __pycache__/
 .env
 data/snapshots/
 .DS_Store
+web/data/

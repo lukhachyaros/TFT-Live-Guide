@@ -64,17 +64,20 @@ input[type=search]:focus{outline:2px solid var(--acc);outline-offset:1px}
 .mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:8px}
 .mini .u{width:36px;opacity:.5;cursor:default}.mini .u.have{opacity:1}.mini .u span{display:none}
 .mini .tx{padding:2px 8px;border-radius:12px;font-size:11px;border:1px dashed var(--line);color:var(--mut)}
+.err{display:none;margin-bottom:8px;padding:8px 10px;border-radius:8px;border:1px solid #e5484d;color:#e5484d;font-size:12px}
+.ti{width:16px;height:16px;background:#555;border-radius:4px;padding:1px}
 .note{color:var(--mut);font-size:11px}
 </style>
 </head>
 <body>
-<header><h1>TFT Live Guide · Set 19 Prismatic Tour</h1><span class="badge" id="stamp"></span></header>
+<header><h1 id="ttl">TFT Live Guide</h1><span class="badge" id="stamp"></span></header>
 <main>
 <section aria-label="Bàn cờ">
 <div class="bar">
 <button class="ib" id="sb" title="Tìm tướng" aria-label="Tìm tướng">🔍</button>
 <button id="auto">Tự động xếp vị trí</button><button id="clear">Xoá bàn</button><span id="cnt" class="note"></span>
 </div>
+<div class="err" id="err"></div>
 <div class="tryBar" id="tryBar"><span id="tryTxt"></span><button id="tryOff">Thoát lắp thử</button></div>
 <div class="stage">
 <div><h2>Tộc/Hệ</h2><div class="traits" id="traits"></div></div>
@@ -87,36 +90,29 @@ input[type=search]:focus{outline:2px solid var(--acc);outline-offset:1px}
 <ul class="tips" id="tips"></ul>
 </section>
 <section aria-label="Gợi ý đội hình">
-<h2>Đội hình meta · patch 19.1</h2>
+<h2 id="compH">Đội hình meta</h2>
 <div class="bar"><label class="note"><input type="checkbox" id="fit"> Chỉ hiện đội hình khớp bàn cờ</label></div>
 <div id="comps"></div>
-<p class="note">Hạng TB, Top 4 và tier lấy từ tổng hợp patch 19.1 của Boosting Market (đối chiếu MetaSrc, TFT Academy). Vị trí khi lắp thử do công cụ tự đề xuất theo vai trò tướng, không phải dữ liệu từ nguồn.</p>
+<p class="note" id="src"></p>
 </section>
 </main>
 <script>
-const R=[["Elise",1,"Ionic Spark,Frontman"],["Gnar",1,"Pentakill,Trickshot"],["Katarina",1,"Classical,Slayer"],["Kayn",1,"Heartsteel,Slayer"],["Kennen",1,"True Damage,Bodyguard"],["Lillia",1,"K/DA,Bodyguard"],["Neeko",1,"K/DA,Encore,Prodigy"],["Olaf",1,"Pentakill,Rock,Juggernaut"],["Sett",1,"Heartsteel,Frontman"],["Yunara",1,"Swiftstriker"],["Ziggs",1,"Swiftstriker"],["Kobuko",1,"Hyperpop,Frontman"],["Nasus",2,"Classical"],["Renata Glasc",2,"Classical"],["Camille",2,"Slayer"],["Ashe",2,"Swiftstriker"],["Jax",2,"Swiftstriker"],["Samira",3,"Classical"],["Briar",3,"Slayer"],["Viego",3,"Slayer"],["Bard",3,"Swiftstriker"],["Jhin",4,"Classical"],["Thresh",4,"Classical"],["Yasuo",4,"Slayer"],["Yone",4,"Slayer"],["Kayle",4,"Swiftstriker"],["Locke",4,"Swiftstriker"],["Ahri",4,"Choreographer"],["Alune",4,""],["Vladimir",5,"Classical"],["Zeri",5,"Swiftstriker"],["Smeech",7,"Slayer"]].map(([n,c,t])=>({n,c,t:t?t.split(","):[]}));
-const BY=Object.fromEntries(R.map(x=>[x.n,x]));
-const BRK=[2,4,6];
-const COMPS=[
-{n:"Choreographer Ahri & Alune",tier:"S",ap:4.08,t4:58.9,u:["Ahri","Alune","Neeko"]},
-{n:"Classical Jhin",tier:"S+",ap:4.00,t4:58.4,u:["Jhin","Thresh","Katarina","Nasus","Renata Glasc","Samira","Vladimir"]},
-{n:"Trickshot Vayne",tier:"S",ap:4.17,t4:57.9,u:["Vayne","Gnar"]},
-{n:"Jazz Jinx",tier:"S",ap:4.16,t4:57.2,u:["Jinx"]},
-{n:"Slayer Viego",tier:"A",ap:4.28,t4:54.4,u:["Viego","Katarina","Kayn","Camille","Briar","Yasuo","Yone"]},
-{n:"Hyperpop Ziggs",tier:"A",ap:4.29,t4:53.2,u:["Ziggs","Kobuko","Tristana","Teemo"]}
-].sort((a,b)=>b.t4-a.t4);
+let R=[],COMPS=[],META={};const BY={},TR={};
 const AV={};
 function av(n){if(AV[n])return AV[n];let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))%360;
 const ini=n.split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase();
 const s=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h},70%,58%)"/><stop offset="1" stop-color="hsl(${(h+50)%360},65%,28%)"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><circle cx="32" cy="24" r="11" fill="#fff" opacity=".18"/><path d="M8 64c2-16 14-22 24-22s22 6 24 22z" fill="#fff" opacity=".18"/><text x="32" y="40" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="22" fill="#fff" stroke="#0005" stroke-width=".8">${ini}</text></svg>`;
 return AV[n]="data:image/svg+xml;utf8,"+encodeURIComponent(s)}
 const cost=n=>BY[n]?BY[n].c:1;
-const role=n=>{const t=BY[n]?BY[n].t:[];return t.some(x=>["Bodyguard","Frontman","Juggernaut","Rock"].includes(x))?0:t.includes("Slayer")||t.includes("Swiftstriker")?2:1};
+const role=n=>{const c=BY[n];if(!c)return 1;const r=(c.role||"").toLowerCase();
+if(c.t.some(x=>["Bodyguard","Frontman","Juggernaut","Rock"].includes(x))||r.includes("tank"))return 0;
+if(c.range!=null)return c.range<=1?2:1;return r.includes("fighter")?2:1};
 function layout(names){const out=Array(28).fill(null),cnt=[0,0,0,0];
 [...names].sort((a,b)=>role(a)-role(b)).forEach(n=>{const k=role(n);let r=k===0?0:k===1?3:2;if(cnt[r]>=7)r=Math.min(r+1,3);let c=cnt[r]++;if(k===2)c=c%2?6:0;let i=r*7+c;while(out[i])i=(i+1)%28;out[i]=n});return out}
 const state=Array(28).fill(null);let tryName=null;
 const $=s=>document.querySelector(s);
-const HEX=n=>`<div class="im"><img src="${av(n)}" alt="${n}" draggable="false"></div>`;
+const IMG=n=>`<img src="${(BY[n]&&BY[n].icon)||av(n)}" alt="${n}" draggable="false" onerror="this.onerror=null;this.src=av(this.alt)">`;
+const HEX=n=>`<div class="im">${IMG(n)}</div>`;
 function chip(n,drag){const e=document.createElement("div");e.className="u c"+cost(n);e.dataset.n=n;e.draggable=!!drag;e.title=n+(BY[n]?" · "+BY[n].c+" vàng · "+(BY[n].t.join(", ")||"—"):"");e.innerHTML=HEX(n)+`<span>${n}</span>`;return e}
 function tray(){const q=$("#q").value.trim().toLowerCase(),t=$("#tray");t.innerHTML="";
 if(!q){t.innerHTML='<span class="note">Nhập tên để hiện danh sách tướng, sau đó kéo lên bàn cờ.</span>';return}
@@ -132,20 +128,20 @@ const hx=document.createElement("div");hx.className="hx";c.append(hx);
 c.ondragover=e=>{e.preventDefault();c.classList.add("over")};c.ondragleave=()=>c.classList.remove("over");
 c.ondrop=e=>{e.preventDefault();c.classList.remove("over");let d;try{d=JSON.parse(e.dataTransfer.getData("text/plain"))}catch{return}
 if(!BY[d.n])return;if(d.from>=0){const t=state[i];state[i]=d.n;state[d.from]=t}else if(!state.includes(d.n))state[i]=d.n;render()};
-if(n){hx.classList.add("dr");hx.draggable=true;hx.title=n;hx.innerHTML=`<img src="${av(n)}" alt="${n}" draggable="false">`;
+if(n){hx.classList.add("dr");hx.draggable=true;hx.title=n;hx.innerHTML=IMG(n);
 hx.ondragstart=ev=>ev.dataTransfer.setData("text/plain",JSON.stringify({n,from:i}));
 const x=document.createElement("span");x.className="x";x.textContent="×";x.onclick=()=>{state[i]=null;render()};c.append(x)}
-if(GL&&GL[i]){const g=document.createElement("div");g.className="gh";g.title="Lắp thử: "+GL[i];g.innerHTML=`<img src="${av(GL[i])}" alt="">`+(state.includes(GL[i])?"<i>✓</i>":"");c.append(g)}
+if(GL&&GL[i]){const g=document.createElement("div");g.className="gh";g.title="Lắp thử: "+GL[i];g.innerHTML=IMG(GL[i])+(state.includes(GL[i])?"<i>✓</i>":"");c.append(g)}
 row.append(c)}b.append(row)}}
 const have=()=>state.filter(Boolean);
 function traits(){const m={};have().forEach(n=>BY[n].t.forEach(t=>m[t]=(m[t]||0)+1));
-const rows=Object.keys(m).map(t=>{const k=m[t],b=BRK.filter(v=>k>=v).pop(),nx=BRK.find(v=>v>k);return{t,k,b,nx}}).sort((a,b)=>(!!b.b-!!a.b)||b.k-a.k);
-$("#traits").innerHTML=rows.length?rows.map(r=>`<div class="tr ${r.b?"on":""}"><b>${r.k}</b><span>${r.t}</span><em>${r.b?"mốc "+r.b:"cần "+(r.nx-r.k)}</em></div>`).join(""):'<div class="empty">Thêm tướng để xem Tộc/Hệ đang kích hoạt.</div>'}
+const rows=Object.keys(m).map(t=>{const bp=(TR[t]&&TR[t].breakpoints)||[],k=m[t];return{t,k,b:bp.filter(v=>k>=v).pop(),nx:bp.find(v=>v>k),ic:TR[t]&&TR[t].icon}}).sort((a,b)=>(!!b.b-!!a.b)||b.k-a.k);
+$("#traits").innerHTML=rows.length?rows.map(r=>`<div class="tr ${r.b?"on":""}"><b>${r.k}</b>${r.ic?`<img class="ti" src="${r.ic}" alt="" onerror="this.remove()">`:""}<span>${r.t}</span><em>${r.b?"mốc "+r.b:r.nx?"cần "+(r.nx-r.k):""}</em></div>`).join(""):'<div class="empty">Thêm tướng để xem Tộc/Hệ đang kích hoạt.</div>'}
 function tips(){const h=have(),L=[];
 if(!h.length)L.push("Bấm 🔍, tìm tướng rồi kéo lên bàn cờ để nhận gợi ý xếp vị trí.");
 else{const g=k=>h.filter(n=>role(n)===k);
 if(g(0).length)L.push(`Hàng trước: ${g(0).join(", ")}.`);
-if(g(2).length)L.push(`Slayer và Swiftstriker đặt hai góc hàng sau: ${g(2).join(", ")}.`);
+if(g(2).length)L.push(`Cận chiến không đỡ đòn, đặt hai góc để áp sát backline: ${g(2).join(", ")}.`);
 if(g(1).length)L.push(`Hàng sau: ${g(1).join(", ")}.`);
 if(!g(0).length&&h.length>=3)L.push("Chưa có tướng đỡ đòn, hàng trước sẽ vỡ rất nhanh.")}
 $("#tips").innerHTML=L.map(x=>`<li>${x}</li>`).join("")}
@@ -168,8 +164,15 @@ $("#sb").onclick=()=>{const d=$("#drawer");d.classList.toggle("show");$("#sb").c
 $("#q").oninput=tray;$("#fit").onchange=comps;$("#tryOff").onclick=()=>{tryName=null;render()};
 $("#clear").onclick=()=>{state.fill(null);render()};
 $("#auto").onclick=()=>{const l=layout(have());state.splice(0,28,...l);render()};
-$("#stamp").textContent="Patch 19.1 · "+new Date().toLocaleDateString("vi-VN");
-render();
+(async()=>{try{
+const [S,C]=await Promise.all(["data/set.json","data/comps.json"].map(u=>fetch(u).then(r=>{if(!r.ok)throw new Error(u+" "+r.status);return r.json()})));
+META=S;R=S.champions.map(x=>({n:x.name,c:x.cost,t:x.traits,icon:x.icon,range:x.range,role:x.role}));R.forEach(x=>BY[x.n]=x);S.traits.forEach(t=>TR[t.name]=t);
+COMPS=C.comps.map(x=>({n:x.name,tier:x.tier,ap:x.avg_place,t4:x.top4,u:x.units})).sort((a,b)=>b.t4-a.t4);
+$("#ttl").textContent="TFT Live Guide · "+S.name;$("#compH").textContent="Đội hình meta · patch "+C.patch;
+$("#stamp").textContent="Set "+S.set+" · dữ liệu "+new Date(S.fetched_at*1000).toLocaleDateString("vi-VN");
+$("#src").textContent="Đội hình: "+C.source+" (cập nhật "+C.updated+"). Tướng, tộc hệ và ảnh: CommunityDragon. Vị trí khi lắp thử do công cụ tự đề xuất theo vai trò tướng, không phải dữ liệu từ nguồn."
+}catch(e){const x=$("#err");x.textContent="Không tải được dữ liệu mùa hiện tại: "+e.message;x.style.display="block"}
+render()})();
 </script>
 </body>
 </html>
