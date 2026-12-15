@@ -2,8 +2,7 @@
 
 Công cụ gợi ý đội hình **Đấu Trường Chân Lý (Teamfight Tactics)** theo tình huống thực tế trong trận cho **Mùa 19 – Prismatic Tour (Patch 19.1c)**. Ứng dụng tổng hợp dữ liệu đội hình meta trực tiếp từ 4 nguồn uy tín (**MetaTFT**, **OP.GG**, **TFTAcademy**, **TFTactics**), kết hợp danh mục tướng/tộc hệ/trang bị/lõi nâng cấp chuẩn Riot Data Dragon (`16.24.1`) và toàn bộ biểu tượng `.webp` lưu trữ nội bộ.
 
-> **Truy cập nhanh (Live Web Demo):** https://lukhachyaros.github.io/TFT-Live-Guide/
-> **Repository:** https://github.com/lukhachyaros/TFT-Live-Guide
+> **Truy cập nhanh:** https://lukhachyaros.github.io/TFT-Live-Guide/
 
 ---
 
