@@ -2,7 +2,7 @@ name: Deploy Pages
 on:
   push:
     branches: [main]
-    paths: [web/**, scripts/**, data/**, .github/workflows/pages.yml]
+    paths: [web/**, scripts/**, data/**, app/**, requirements.txt, .github/workflows/pages.yml]
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
@@ -27,6 +27,8 @@ jobs:
           cache: "pip"
       - run: pip install -r requirements.txt
       - run: python scripts/build_data.py
+        env:
+          BUILD_LIVE_COMPS: "1"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

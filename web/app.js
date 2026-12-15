@@ -70,8 +70,17 @@
   }
 
   function safeIconUrl(url, fallbackLabel) {
-    if (typeof url === "string" && url.startsWith("/")) {
-      return url;
+    if (typeof url === "string" && url.trim()) {
+      const trimmed = url.trim();
+      if (trimmed.startsWith("/")) {
+        return `.${trimmed}`;
+      }
+      if (trimmed.startsWith("./")) {
+        return trimmed;
+      }
+      if (trimmed.startsWith("static/")) {
+        return `./${trimmed}`;
+      }
     }
     return fallbackSvg(fallbackLabel);
   }
@@ -131,6 +140,7 @@
     activeMobileTab: "panelCatalog",
     isLoadingInitial: true,
     isSuggestLoading: false,
+    staticMode: false,
     lastError: null,
   };
 
@@ -489,7 +499,13 @@
     const totalCount = sources.length;
 
     dom.healthBtn.classList.remove("is-ok", "is-warn", "is-danger");
-    if (!h.ok || okCount === 0 && !h.using_snapshot) {
+    if (state.staticMode && h.ok) {
+      dom.healthBtn.classList.add("is-ok");
+      dom.healthLabel.textContent =
+        totalCount > 0
+          ? `Web Tĩnh (${okCount}/${totalCount} nguồn)`
+          : `Web Tĩnh · Patch ${h.patch || "19.1c"}`;
+    } else if (!h.ok || (okCount === 0 && !h.using_snapshot)) {
       dom.healthBtn.classList.add("is-danger");
       dom.healthLabel.textContent = `Lỗi dữ liệu (${okCount}/${totalCount})`;
     } else if (h.using_snapshot || okCount < totalCount) {
@@ -504,9 +520,14 @@
 
     const updatedStr = formatDateTime(h.updated_at);
     const ttlMinutes = Math.round((h.cache_ttl_seconds || 1800) / 60);
+    const modeLabel = state.staticMode
+      ? "Web Tĩnh (GitHub Pages)"
+      : h.using_snapshot
+      ? "Snapshot dự phòng"
+      : "Trực tiếp";
     dom.healthMeta.innerHTML = `
       <div><strong>Patch:</strong> ${escapeHtml(h.patch || "19.1c")} · <strong>Cập nhật:</strong> ${escapeHtml(updatedStr)}</div>
-      <div><strong>Chế độ:</strong> ${h.using_snapshot ? "Snapshot dự phòng" : "Trực tiếp"} · <strong>Cache TTL:</strong> ${ttlMinutes} phút</div>
+      <div><strong>Chế độ:</strong> ${modeLabel} · <strong>Cache TTL:</strong> ${ttlMinutes} phút</div>
       <div><strong>Assets:</strong> ${h.assets_verified ? "Đã xác minh 100% nội bộ" : "Đang kiểm tra"}</div>
     `;
 
@@ -1440,6 +1461,425 @@
     state.modalOpener = null;
   }
 
+  // Static-Mode Client Suggestion Engine & Bundle Loader (GitHub Pages / offline fallback)
+  const TFT_SHOP_ODDS = {
+    1: [100, 0, 0, 0, 0],
+    2: [100, 0, 0, 0, 0],
+    3: [75, 25, 0, 0, 0],
+    4: [55, 30, 15, 0, 0],
+    5: [45, 33, 20, 2, 0],
+    6: [30, 40, 25, 5, 0],
+    7: [19, 30, 40, 10, 1],
+    8: [17, 24, 32, 24, 3],
+    9: [15, 18, 25, 30, 12],
+    10: [5, 10, 20, 40, 25],
+    11: [1, 2, 12, 50, 35],
+  };
+  const TARGET_ODDS_BY_BUCKET = [45, 33, 32, 24, 12];
+
+  function isStaticPagesHost() {
+    const host = window.location.hostname || "";
+    return host.endsWith(".github.io") || window.location.protocol === "file:";
+  }
+
+  function classifyMatchLevel(score) {
+    if (score >= 55) return "high";
+    if (score >= 25) return "medium";
+    if (score > 0) return "low";
+    return "none";
+  }
+
+  function computeStaticCompTempoProfile(compChamps, coreSet) {
+    let carryCosts = [];
+    for (const cid of coreSet) {
+      const ch = resolveChamp(cid);
+      if (ch) carryCosts.push(Number(ch.cost) || 1);
+    }
+    if (!carryCosts.length) {
+      for (const cid of compChamps) {
+        const ch = resolveChamp(cid);
+        if (ch) carryCosts.push(Number(ch.cost) || 1);
+      }
+    }
+    if (!carryCosts.length) {
+      return { idealLevel: 8, tierLabel: "4", carryCosts: [4] };
+    }
+
+    const avgCost = carryCosts.reduce((sum, c) => sum + c, 0) / carryCosts.length;
+    const highFiveCount = carryCosts.filter((c) => c >= 5).length;
+    const maxCost = Math.max(...carryCosts);
+
+    if (avgCost <= 1.6 && maxCost <= 2) return { idealLevel: 5, tierLabel: "1–2", carryCosts };
+    if (avgCost <= 2.4 && maxCost <= 3) return { idealLevel: 6, tierLabel: "2", carryCosts };
+    if (avgCost <= 3.3 && maxCost <= 3) return { idealLevel: 7, tierLabel: "3", carryCosts };
+    if (highFiveCount >= 2 || avgCost >= 4.5) return { idealLevel: 9, tierLabel: "5", carryCosts };
+    if (maxCost >= 4) return { idealLevel: 8, tierLabel: "4", carryCosts };
+    return { idealLevel: 7, tierLabel: "3", carryCosts };
+  }
+
+  function scoreCompStatic(comp, uniqueBoardIds, boardTraits, ownedItemCounts, ownedItemNames, ownedAugMap) {
+    const compChamps = [];
+    for (const rawCid of comp.champions || []) {
+      const cid = resolveChamp(rawCid)?.id || rawCid;
+      if (cid && !compChamps.includes(cid)) compChamps.push(cid);
+    }
+
+    const compCoreItems = {};
+    for (const [rawCid, itemList] of Object.entries(comp.core_items || {})) {
+      const cid = resolveChamp(rawCid)?.id || rawCid;
+      if (Array.isArray(itemList) && itemList.length) {
+        compCoreItems[cid] = itemList.slice();
+      }
+    }
+    const coreSet = new Set(Object.keys(compCoreItems));
+    const ownedSet = new Set(uniqueBoardIds);
+
+    // 1. 45% Core champions overlap (core units weight 2.0, others weight 1.0)
+    let totalWeight = 0;
+    let matchedWeight = 0;
+    let ownedCoreCount = 0;
+    const ownedChampions = [];
+    const missingPairs = [];
+
+    compChamps.forEach((cid, idx) => {
+      const isCore = coreSet.has(cid);
+      const weight = isCore ? 2.0 : 1.0;
+      totalWeight += weight;
+      if (ownedSet.has(cid)) {
+        matchedWeight += weight;
+        ownedChampions.push(cid);
+        if (isCore) ownedCoreCount += 1;
+      } else {
+        missingPairs.push([isCore ? 0 : 1, idx, cid]);
+      }
+    });
+    missingPairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const missingChampions = missingPairs.map((p) => p[2]);
+    const champScore = totalWeight > 0 ? 45 * (matchedWeight / totalWeight) : 0;
+
+    // 2. 20% Active/partial trait overlap
+    const compTraitsAll = comp.traits && comp.traits.length ? comp.traits : computeLocalTraits(compChamps);
+    let compActive = compTraitsAll.filter((t) => t.active_breakpoint != null);
+    if (!compActive.length) compActive = compTraitsAll.filter((t) => (t.count || 0) > 0);
+
+    let traitScore = 0;
+    const activatedTraits = [];
+    const sharedTraits = [];
+    if (compActive.length && boardTraits.length) {
+      const compActiveMap = new Map(compActive.map((t) => [t.id, t]));
+      let tMatchedWeight = 0;
+      for (const bt of boardTraits) {
+        const target = compActiveMap.get(bt.id);
+        if (!target) continue;
+        const targetCount = Math.max(1, target.count || 1);
+        const progress = Math.min(1, (bt.count || 0) / targetCount);
+        if (bt.active_breakpoint != null) {
+          tMatchedWeight += 0.7 + 0.3 * progress;
+          activatedTraits.push(bt.name);
+          sharedTraits.push(bt.name);
+        } else if ((bt.count || 0) > 0) {
+          tMatchedWeight += 0.35 * progress;
+          sharedTraits.push(bt.name);
+        }
+      }
+      traitScore = 20 * Math.min(1, tMatchedWeight / compActiveMap.size);
+    }
+
+    // 3. 15% Level & cost-tier shop odds fit
+    const { idealLevel, tierLabel, carryCosts } = computeStaticCompTempoProfile(compChamps, coreSet);
+    const odds = TFT_SHOP_ODDS[state.level] || TFT_SHOP_ODDS[7];
+    const oddsRatios = carryCosts.map((cost) => {
+      const bucket = Math.min(Math.max(cost, 1), 5) - 1;
+      return Math.min(1, odds[bucket] / TARGET_ODDS_BY_BUCKET[bucket]);
+    });
+    const avgOddsRatio = oddsRatios.length
+      ? oddsRatios.reduce((s, v) => s + v, 0) / oddsRatios.length
+      : 0.5;
+    let levelFit = 0;
+    if (idealLevel <= 7) {
+      const tempoFactor = Math.max(0.15, 1 - 0.2 * Math.abs(state.level - idealLevel));
+      levelFit = 0.5 * avgOddsRatio + 0.5 * tempoFactor;
+    } else {
+      const tempoFactor =
+        state.level >= idealLevel ? 1 : Math.max(0, 1 - 0.25 * (idealLevel - state.level));
+      levelFit = 0.6 * avgOddsRatio + 0.4 * tempoFactor;
+    }
+    const levelScore = 15 * Math.min(1, Math.max(0, levelFit));
+
+    // 4. 20% Item/component (10) + Augment (5) + Pivot ease (5)
+    const requiredItems = [];
+    for (const itemList of Object.values(compCoreItems)) {
+      for (const rawItem of itemList) {
+        const itemObj = resolveItem(rawItem);
+        requiredItems.push(itemObj ? itemObj.id : rawItem);
+      }
+    }
+
+    const remainingOwned = new Map(ownedItemCounts);
+    const matchedItems = [];
+    const matchedComponents = [];
+    const unmatchedRequired = [];
+    let itemCredits = 0;
+
+    for (const reqId of requiredItems) {
+      if ((remainingOwned.get(reqId) || 0) > 0) {
+        remainingOwned.set(reqId, remainingOwned.get(reqId) - 1);
+        itemCredits += 1;
+        const itemObj = resolveItem(reqId);
+        const label = itemObj ? itemDisplayName(itemObj) : ownedItemNames.get(reqId) || reqId;
+        if (!matchedItems.includes(label)) matchedItems.push(label);
+      } else {
+        const normReq = normalizeText(reqId);
+        if ((remainingOwned.get(normReq) || 0) > 0) {
+          remainingOwned.set(normReq, remainingOwned.get(normReq) - 1);
+          itemCredits += 1;
+          const label = ownedItemNames.get(normReq) || reqId;
+          if (!matchedItems.includes(label)) matchedItems.push(label);
+        } else {
+          unmatchedRequired.push(reqId);
+        }
+      }
+    }
+
+    for (const reqId of unmatchedRequired) {
+      const itemObj = resolveItem(reqId);
+      if (!itemObj || !Array.isArray(itemObj.components) || !itemObj.components.length) continue;
+      let compHits = 0;
+      for (const compRef of itemObj.components) {
+        const compObj = resolveItem(compRef);
+        const compId = compObj ? compObj.id : compRef;
+        if ((remainingOwned.get(compId) || 0) > 0) {
+          remainingOwned.set(compId, remainingOwned.get(compId) - 1);
+          compHits += 1;
+          const compLabel = compObj ? itemDisplayName(compObj) : ownedItemNames.get(compId) || compId;
+          if (!matchedComponents.includes(compLabel)) matchedComponents.push(compLabel);
+        }
+      }
+      if (compHits > 0) {
+        itemCredits += Math.min(0.9, 0.45 * compHits);
+      }
+    }
+
+    const itemDenom = Math.max(1, Math.min(requiredItems.length, 6));
+    const itemScore = requiredItems.length && ownedItemCounts.size
+      ? 10 * Math.min(1, itemCredits / itemDenom)
+      : 0;
+
+    const matchedAugments = [];
+    if (Array.isArray(comp.augments_suggested) && comp.augments_suggested.length && ownedAugMap.size) {
+      const compAugMap = new Map();
+      for (const aug of comp.augments_suggested) {
+        compAugMap.set(normalizeText(aug), aug);
+      }
+      for (const [normAug, displayAug] of ownedAugMap.entries()) {
+        if (compAugMap.has(normAug)) {
+          matchedAugments.push(compAugMap.get(normAug));
+        } else if (normAug.length >= 4) {
+          for (const cand of compAugMap.keys()) {
+            if (cand.length >= 4 && (normAug.includes(cand) || cand.includes(normAug))) {
+              matchedAugments.push(displayAug);
+              break;
+            }
+          }
+        }
+      }
+    }
+    const augDenom = Math.max(1, Math.min(ownedAugMap.size, 3));
+    const augmentScore = matchedAugments.length ? 5 * Math.min(1, matchedAugments.length / augDenom) : 0;
+
+    const missingCoreCosts = missingChampions
+      .filter((cid) => coreSet.has(cid))
+      .map((cid) => resolveChamp(cid)?.cost)
+      .filter((c) => c != null);
+    let lowCostPivot = false;
+    let pivotScore = 0;
+
+    if (!missingCoreCosts.length && ownedSet.size) {
+      pivotScore += 2.5;
+    } else if (missingCoreCosts.length) {
+      const avgMissingCost = missingCoreCosts.reduce((s, c) => s + c, 0) / missingCoreCosts.length;
+      if (missingCoreCosts.every((c) => c <= 2)) {
+        pivotScore += 2.5;
+        lowCostPivot = true;
+      } else if (avgMissingCost <= 3) {
+        pivotScore += 1.25;
+      }
+    }
+
+    if (sharedTraits.length > 0) {
+      pivotScore += 2.5 * Math.min(1, sharedTraits.length / 2);
+    }
+
+    const earlyMatches = [];
+    for (const rawEarly of comp.early_champions || []) {
+      const earlyChamp = resolveChamp(rawEarly);
+      if (earlyChamp && ownedSet.has(earlyChamp.id)) {
+        earlyMatches.push(champDisplayName(earlyChamp));
+      }
+    }
+    if (earlyMatches.length) {
+      pivotScore += Math.min(1.5, 0.75 * earlyMatches.length);
+    }
+    pivotScore = Math.min(5, pivotScore);
+    const compatScore = Math.min(20, itemScore + augmentScore + pivotScore);
+
+    const hasOverlap = Boolean(
+      ownedChampions.length ||
+        sharedTraits.length ||
+        matchedItems.length ||
+        matchedComponents.length ||
+        matchedAugments.length ||
+        earlyMatches.length
+    );
+
+    let totalScore = 0;
+    let breakdown = { champions: 0, traits: 0, level_fit: 0, items_augments_pivot: 0 };
+    const reasons = [];
+
+    if (hasOverlap) {
+      const rawSum = champScore + traitScore + levelScore + compatScore;
+      totalScore = Math.round(Math.min(100, Math.max(rawSum > 0 ? 0.1 : 0, rawSum)) * 10) / 10;
+      breakdown = {
+        champions: Math.round(champScore * 10) / 10,
+        traits: Math.round(traitScore * 10) / 10,
+        level_fit: Math.round(levelScore * 10) / 10,
+        items_augments_pivot: Math.round(compatScore * 10) / 10,
+      };
+
+      if (ownedChampions.length > 0) {
+        reasons.push(
+          ownedCoreCount > 0
+            ? `Đã có ${ownedChampions.length}/${compChamps.length} tướng (${ownedCoreCount} chủ lực cốt lõi)`
+            : `Đã có ${ownedChampions.length}/${compChamps.length} tướng trong đội hình`
+        );
+      }
+      if (activatedTraits.length) {
+        reasons.push(`Kích hoạt trùng tộc hệ ${activatedTraits.slice(0, 4).join(", ")}`);
+      } else if (sharedTraits.length) {
+        reasons.push(`Có sẵn tộc hệ chuyển bài: ${sharedTraits.slice(0, 4).join(", ")}`);
+      }
+      if (matchedItems.length) {
+        reasons.push(`Khớp đồ chủ lực: ${matchedItems.slice(0, 3).join(", ")}`);
+      } else if (matchedComponents.length) {
+        reasons.push(`Có mảnh ghép đồ chủ lực: ${matchedComponents.slice(0, 3).join(", ")}`);
+      }
+      if (matchedAugments.length) {
+        reasons.push(`Trùng lõi nâng cấp gợi ý: ${matchedAugments.slice(0, 2).join(", ")}`);
+      }
+      if (levelScore >= 11) {
+        reasons.push(`Phù hợp cấp ${state.level} (tỷ lệ tướng ${tierLabel} vàng tối ưu)`);
+      } else if (levelScore < 6 && idealLevel > state.level) {
+        reasons.push(`Đội hình hướng cấp ${idealLevel} (cần lên cấp roll tướng ${tierLabel} vàng)`);
+      }
+      if (earlyMatches.length) {
+        reasons.push(`Có tướng giữ máu đầu trận: ${earlyMatches.slice(0, 3).join(", ")}`);
+      } else if (lowCostPivot && ownedChampions.length > 0) {
+        reasons.push("Dễ xoay bài (tướng cốt lõi còn thiếu giá ≤ 2 vàng)");
+      }
+    }
+
+    return {
+      ...comp,
+      match_score: totalScore,
+      match_level: classifyMatchLevel(totalScore),
+      match_breakdown: breakdown,
+      reasons,
+      owned_champions: ownedChampions,
+      missing_champions: missingChampions,
+    };
+  }
+
+  function computeStaticSuggest() {
+    const slotIds = getBoardChampIds();
+    const uniqueBoardIds = getUniqueBoardChampIds();
+    const activeTraits = uniqueBoardIds.length ? computeLocalTraits(uniqueBoardIds) : [];
+
+    const ownedItemCounts = new Map();
+    const ownedItemNames = new Map();
+    for (const ref of state.ownedItems) {
+      const it = resolveItem(ref);
+      if (it) {
+        ownedItemCounts.set(it.id, (ownedItemCounts.get(it.id) || 0) + 1);
+        ownedItemNames.set(it.id, itemDisplayName(it));
+      } else if (String(ref || "").trim()) {
+        const key = normalizeText(ref);
+        ownedItemCounts.set(key, (ownedItemCounts.get(key) || 0) + 1);
+        ownedItemNames.set(key, String(ref).trim());
+      }
+    }
+
+    const ownedAugMap = new Map();
+    for (const ref of state.ownedAugments) {
+      const label = String(ref || "").trim();
+      if (label) ownedAugMap.set(normalizeText(label), label);
+    }
+
+    const scored = state.baseComps.map((comp) =>
+      scoreCompStatic(comp, uniqueBoardIds, activeTraits, ownedItemCounts, ownedItemNames, ownedAugMap)
+    );
+    const filtered = scored.filter((item) => item.match_score >= state.minMatchScore);
+    filtered.sort(
+      (a, b) =>
+        (b.win_rate || 0) - (a.win_rate || 0) ||
+        (b.match_score || 0) - (a.match_score || 0) ||
+        (a.avg_placement || 9) - (b.avg_placement || 9)
+    );
+
+    return {
+      patch: state.health?.patch || "19.1c",
+      level: state.level,
+      board_count: slotIds.length,
+      over_level_limit: slotIds.length > state.level,
+      active_traits: activeTraits,
+      total_candidates: scored.length,
+      results: filtered,
+    };
+  }
+
+  async function loadStaticDataBundle(cacheBust = false) {
+    const suffix = cacheBust ? `?v=${Date.now()}` : "";
+    const [champions, traits, items, compsRaw, augments, healthRaw] = await Promise.all([
+      fetchJson(`./data/champions.json${suffix}`),
+      fetchJson(`./data/traits.json${suffix}`),
+      fetchJson(`./data/items.json${suffix}`),
+      fetchJson(`./data/comps.json${suffix}`),
+      fetchJson(`./data/augments.json${suffix}`).catch(() => []),
+      fetchJson(`./data/health.json${suffix}`).catch(() => null),
+    ]);
+
+    const compsList = Array.isArray(compsRaw) ? compsRaw : Array.isArray(compsRaw?.comps) ? compsRaw.comps : [];
+    const patch = (!Array.isArray(compsRaw) && compsRaw?.patch) || healthRaw?.patch || "19.1c";
+    const updatedAt = (!Array.isArray(compsRaw) && compsRaw?.updated_at) || healthRaw?.updated_at || "";
+    const sources =
+      (healthRaw && healthRaw.sources) ||
+      (!Array.isArray(compsRaw) && compsRaw?.sources) ||
+      {};
+
+    const health =
+      healthRaw && typeof healthRaw === "object"
+        ? { ...healthRaw, sources: healthRaw.sources || sources }
+        : {
+            ok: Boolean(Array.isArray(champions) && champions.length && compsList.length),
+            set: (!Array.isArray(compsRaw) && compsRaw?.set) || 19,
+            set_name: (!Array.isArray(compsRaw) && compsRaw?.set_name) || "Prismatic Tour",
+            patch,
+            updated_at: updatedAt,
+            cache_ttl_seconds: 21600,
+            using_snapshot: false,
+            assets_verified: true,
+            counts: {
+              champions: Array.isArray(champions) ? champions.length : 0,
+              traits: Array.isArray(traits) ? traits.length : 0,
+              items: Array.isArray(items) ? items.length : 0,
+              augments: Array.isArray(augments) ? augments.length : 0,
+              comps: compsList.length,
+            },
+            sources,
+          };
+
+    return { health, champions, traits, items, comps: compsList, augments };
+  }
+
   // API Calls
   async function fetchJson(url, options) {
     const res = await fetch(url, options);
@@ -1457,6 +1897,16 @@
   }
 
   async function requestSuggest() {
+    if (state.staticMode) {
+      state.suggestResponse = computeStaticSuggest();
+      state.lastError = null;
+      renderErrorBanner();
+      renderActiveTraits();
+      renderHexBoard();
+      renderCompsList();
+      return;
+    }
+
     if (suggestAbortController) {
       suggestAbortController.abort();
     }
@@ -1512,18 +1962,31 @@
     renderCompsList();
 
     try {
-      const [health, champions, traits, items, comps, augments] = await Promise.all([
-        fetchJson("/api/health"),
-        fetchJson("/api/champions"),
-        fetchJson("/api/traits"),
-        fetchJson("/api/items"),
-        fetchJson("/api/comps"),
-        fetchJson("/api/augments").catch(() => []),
-      ]);
+      let bundle;
+      if (isStaticPagesHost()) {
+        state.staticMode = true;
+        bundle = await loadStaticDataBundle(false);
+      } else {
+        try {
+          const [health, champions, traits, items, comps, augments] = await Promise.all([
+            fetchJson("/api/health"),
+            fetchJson("/api/champions"),
+            fetchJson("/api/traits"),
+            fetchJson("/api/items"),
+            fetchJson("/api/comps"),
+            fetchJson("/api/augments").catch(() => []),
+          ]);
+          state.staticMode = false;
+          bundle = { health, champions, traits, items, comps, augments };
+        } catch {
+          state.staticMode = true;
+          bundle = await loadStaticDataBundle(false);
+        }
+      }
 
-      state.health = health;
-      state.baseComps = Array.isArray(comps) ? comps : [];
-      indexCatalog(champions, traits, items, augments, state.baseComps);
+      state.health = bundle.health;
+      state.baseComps = Array.isArray(bundle.comps) ? bundle.comps : [];
+      indexCatalog(bundle.champions, bundle.traits, bundle.items, bundle.augments, state.baseComps);
       state.isLoadingInitial = false;
 
       populateTraitFilter();
@@ -1548,14 +2011,21 @@
     dom.refreshBtn.disabled = true;
     dom.refreshBtn.textContent = "Đang làm mới…";
     try {
-      const health = await fetchJson("/api/refresh", { method: "POST" });
-      state.health = health;
-      const [comps, augments] = await Promise.all([
-        fetchJson("/api/comps"),
-        fetchJson("/api/augments").catch(() => state.augments),
-      ]);
-      state.baseComps = Array.isArray(comps) ? comps : [];
-      indexCatalog(state.champions, state.traits, state.items, augments, state.baseComps);
+      if (state.staticMode) {
+        const bundle = await loadStaticDataBundle(true);
+        state.health = bundle.health;
+        state.baseComps = Array.isArray(bundle.comps) ? bundle.comps : [];
+        indexCatalog(bundle.champions, bundle.traits, bundle.items, bundle.augments, state.baseComps);
+      } else {
+        const health = await fetchJson("/api/refresh", { method: "POST" });
+        state.health = health;
+        const [comps, augments] = await Promise.all([
+          fetchJson("/api/comps"),
+          fetchJson("/api/augments").catch(() => state.augments),
+        ]);
+        state.baseComps = Array.isArray(comps) ? comps : [];
+        indexCatalog(state.champions, state.traits, state.items, augments, state.baseComps);
+      }
       state.lastError = null;
       renderHeaderHealth();
       renderOwnedPickers();
