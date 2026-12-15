@@ -40,6 +40,7 @@ TFT-Live-Guide/
 │   ├── merger.py            # Gộp đội hình đa nguồn, khử trùng lặp Jaccard, chuẩn hóa chỉ số
 │   ├── sources.py           # CompsPipeline + TTLStore (30 phút), snapshot nguyên tử & fallback
 │   ├── suggest.py           # Bộ chấm điểm gợi ý đội hình (match_score 0..100 + lý do tiếng Việt)
+│   ├── player.py            # Check thông số Riot#ID (OP.GG + MetaTFT), phân tích lịch sử & AI Coach
 │   └── adapters/            # Adapter chuẩn hóa 4 nguồn Set 19 (metatft, opgg, tftacademy, tftactics)
 ├── scripts/
 │   ├── fetch_assets.py      # Tải & chuyển đổi toàn bộ icon sang WebP nội bộ (96x96, 48x48, 64x64)
@@ -105,6 +106,8 @@ TFT-Live-Guide/
 | `TFT_PATCH` | `19.1c` | Phiên bản patch hiển thị và đối soát dữ liệu |
 | `CACHE_TTL_SECONDS` | `1800` | Thời gian cache danh sách đội hình (giây, mặc định 30 phút) |
 | `STATIC_TTL_SECONDS` | `21600` | Thời gian cache dữ liệu tĩnh tướng/tộc hệ/trang bị (6 giờ) |
+| `PLAYER_CACHE_TTL_SECONDS` | `300` | Thời gian cache tra cứu hồ sơ & lịch sử đấu người chơi (giây) |
+| `GEMINI_API_KEY` | *(trống)* | Tuỳ chọn: key Gemini API giúp trau chuốt câu nhận xét AI Coach |
 | `SOURCE_TIMEOUT_SECONDS` | `15.0` | Timeout cho mỗi HTTP request tới nguồn ngoài (giây) |
 | `RATE_LIMIT_SECONDS` | `1.0` | Khoảng trễ tối thiểu giữa 2 request tới cùng một host (giây) |
 | `USER_AGENT` | `TFT-Live-Guide/2.0` | Header `User-Agent` định danh rõ ràng khi truy vấn dữ liệu |
@@ -128,6 +131,7 @@ TFT-Live-Guide/
 | `GET` | `/api/augments` | Danh sách 367 lõi nâng cấp Set 19 song ngữ EN/VI |
 | `GET` | `/api/comps` | Danh sách đội hình meta đã gộp; mặc định sắp xếp `win_rate` giảm dần (`?sort=win_rate\|avg_placement\|pick_rate\|top4_rate`) |
 | `POST` | `/api/suggest` | Nhận `{champions, items, augments, level, min_match_score}`, trả về tộc hệ kích hoạt, cảnh báo vượt cấp và gợi ý đội hình |
+| `GET` | `/api/player` | Tra cứu hồ sơ theo `riot_id=Tên#Tag&region=vn`, phân tích 5 trục lối chơi, gợi ý cải thiện & đội hình phù hợp |
 | `POST` | `/api/refresh` | Làm mới cache dữ liệu tĩnh & đội hình trực tiếp, ghi snapshot mới; bảo vệ bởi `X-Refresh-Token` nếu cấu hình `REFRESH_TOKEN` |
 | `GET` | `/` & `/tft-live-guide.html` | Giao diện web 3 ô tương tác |
 | `GET` | `/static/assets/...` | Phục vụ biểu tượng `.webp` nội bộ |

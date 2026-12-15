@@ -64,6 +64,8 @@ class Settings:
     static_ttl_seconds: int = field(
         default_factory=lambda: _env_int("STATIC_TTL_SECONDS", 21600, fallback_name="SET_TTL_SECONDS")
     )
+    player_cache_ttl_seconds: int = field(default_factory=lambda: _env_int("PLAYER_CACHE_TTL_SECONDS", 300))
+    gemini_api_key: str | None = field(default_factory=lambda: _env_optional_str("GEMINI_API_KEY"))
     source_timeout_seconds: float = field(default_factory=lambda: _env_float("SOURCE_TIMEOUT_SECONDS", 15.0))
     rate_limit_seconds: float = field(default_factory=lambda: _env_float("RATE_LIMIT_SECONDS", 1.0))
     user_agent: str = field(default_factory=lambda: _env_str("USER_AGENT", "TFT-Live-Guide/2.0"))

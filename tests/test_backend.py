@@ -28,6 +28,7 @@ from app.http_client import CaptchaBlockedError, PoliteHttpClient, UpstreamHttpE
 from app.logging_config import JsonFormatter
 from app.main import create_app
 from app.merger import merge_adapter_results
+from app.player import build_player_analysis, normalize_region, parse_riot_id
 from app.schemas import (
     Champion,
     ChampionSkill,
@@ -1235,6 +1236,194 @@ class StaticCodeHygieneTests(unittest.TestCase):
                             violations.append(f"{rel}:{lineno}: 'placeholder' found in {line.strip()!r}")
 
         self.assertEqual(violations, [], "Static hygiene violations:\n" + "\n".join(violations))
+
+
+class PlayerProfileAndCoachTests(unittest.TestCase):
+    """Verify Riot#ID validation, live baokho#2811 lookup, and multi-match coaching analysis."""
+
+    def test_parse_riot_id_and_region_validation(self) -> None:
+        self.assertEqual(parse_riot_id("  baokho#2811 "), ("baokho", "2811"))
+        self.assertEqual(parse_riot_id("toi se tro lai#2311"), ("toi se tro lai", "2311"))
+        self.assertEqual(normalize_region("VN"), "vn")
+        self.assertEqual(normalize_region("auto"), "auto")
+
+        for bad in ("baokho", "#2811", "baokho#", "a#b#c", "baokho#28 11"):
+            with self.assertRaises(ValueError):
+                parse_riot_id(bad)
+
+        with self.assertRaises(ValueError):
+            normalize_region("invalid-region")
+
+    def test_live_api_player_baokho_2811_and_422_validation(self) -> None:
+        cfg = Settings.from_env()
+        app = create_app(cfg)
+        with TestClient(app) as client:
+            bad = client.get("/api/player", params={"riot_id": "baokho", "region": "vn"})
+            self.assertEqual(bad.status_code, 422)
+
+            resp = client.get("/api/player", params={"riot_id": "baokho#2811", "region": "vn"})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            payload = resp.json()
+            self.assertEqual(payload["riot_id"], "baokho#2811")
+            self.assertEqual(payload["game_name"], "baokho")
+            self.assertEqual(payload["tag_line"], "2811")
+            self.assertEqual(payload["region"], "vn")
+            self.assertTrue(payload["sources_used"])
+            self.assertGreaterEqual(len(payload["coaching_tips"]), 3)
+            self.assertGreaterEqual(len(payload["recommended_comps"]), 1)
+            self.assertNotIn("http://", resp.text)
+            self.assertNotIn("https://", resp.text)
+
+    def test_build_player_analysis_multi_match_coach_and_recommendations(self) -> None:
+        catalog = _build_synthetic_catalog()
+        comp_kda = Comp(
+            id="kda-ahri",
+            name="K/DA Pháp Sư",
+            tier="S",
+            win_rate=15.5,
+            top4_rate=60.0,
+            avg_placement=3.85,
+            pick_rate=2.4,
+            champions=["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia", "DA_19_Seraphine", "DA_19_Lux"],
+            core_items={"DA_19_Ahri": ["DA_SpearOfShojin", "DA_JeweledGauntlet"], "DA_19_Neeko": ["DA_WarmogsArmor"]},
+            traits=catalog.compute_traits(["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia", "DA_19_Seraphine", "DA_19_Lux"]),
+            augments_suggested=["Hoa Sen Bảo Thạch"],
+            early_game="Giữ máu K/DA.",
+            early_champions=["DA_19_Lillia"],
+            level_up_plan=[],
+            positioning={"DA_19_Ahri": 24, "DA_19_Neeko": 3},
+            source="metatft",
+            sources_contributing=["metatft"],
+            stats_formula="weighted",
+            fetched_at="2026-12-15T10:00:00Z",
+        )
+        comp_duelist = Comp(
+            id="duelist-vayne",
+            name="Song Đấu Vayne",
+            tier="S+",
+            win_rate=17.2,
+            top4_rate=62.5,
+            avg_placement=3.65,
+            pick_rate=2.1,
+            champions=["DA_19_Yasuo", "DA_19_Vayne", "DA_19_Irelia", "DA_19_Tristana"],
+            core_items={"DA_19_Vayne": ["DA_GuinsoosRageblade"]},
+            traits=catalog.compute_traits(["DA_19_Yasuo", "DA_19_Vayne", "DA_19_Irelia", "DA_19_Tristana"]),
+            augments_suggested=[],
+            early_game="Slow roll.",
+            early_champions=[],
+            level_up_plan=[],
+            positioning={},
+            source="metatft",
+            sources_contributing=["metatft"],
+            stats_formula="weighted",
+            fetched_at="2026-12-15T10:00:00Z",
+        )
+        raw_bundle = {
+            "riot_id": "TestCoach#VN",
+            "game_name": "TestCoach",
+            "tag_line": "VN",
+            "region": "vn",
+            "summoner_level": 80,
+            "profile_icon_id": 29,
+            "updated_at": "2026-12-15T15:00:00Z",
+            "sources_used": ["opgg", "metatft"],
+            "ranks": [
+                {
+                    "queue_type": "RANKED_TFT",
+                    "queue_label": "Xếp hạng Đơn/Đôi",
+                    "tier": "DIAMOND",
+                    "division": "II",
+                    "lp": 54,
+                    "games": 40,
+                    "top4_count": 19,
+                    "win_count": 3,
+                    "win_rate": 7.5,
+                    "top4_rate": 47.5,
+                    "avg_placement": 4.45,
+                }
+            ],
+            "previous_seasons": [],
+            "season_summary": {
+                "games": 40,
+                "placements": [3, 5, 5, 6, 5, 5, 6, 5],
+            },
+            "matches": [
+                {
+                    "id": "VN2_1",
+                    "played_at": "2026-12-15T14:00:00Z",
+                    "placement": 7,
+                    "level": 7,
+                    "last_round": 29,
+                    "gold_left": 34,
+                    "damage_dealt": 50,
+                    "duration_seconds": 1700,
+                    "queue_name": "Xếp hạng",
+                    "patch": "19.1c",
+                    "units": [
+                        {"key": "DA_19_Ahri", "name": "Ahri", "cost": 4, "star": 2, "items": ["DA_SpearOfShojin", "DA_JeweledGauntlet"]},
+                        {"key": "DA_19_Neeko", "name": "Neeko", "cost": 3, "star": 2, "items": ["DA_WarmogsArmor"]},
+                        {"key": "DA_19_Lillia", "name": "Lillia", "cost": 1, "star": 2, "items": []},
+                    ],
+                    "traits": [],
+                    "augments": [],
+                },
+                {
+                    "id": "VN2_2",
+                    "played_at": "2026-12-15T13:00:00Z",
+                    "placement": 8,
+                    "level": 7,
+                    "last_round": 26,
+                    "gold_left": 28,
+                    "damage_dealt": 40,
+                    "duration_seconds": 1500,
+                    "queue_name": "Xếp hạng",
+                    "patch": "19.1c",
+                    "units": [
+                        {"key": "DA_19_Ahri", "name": "Ahri", "cost": 4, "star": 1, "items": ["DA_WarmogsArmor"]},
+                        {"key": "DA_19_Lux", "name": "Lux", "cost": 3, "star": 2, "items": []},
+                        {"key": "DA_19_Seraphine", "name": "Seraphine", "cost": 2, "star": 2, "items": []},
+                    ],
+                    "traits": [],
+                    "augments": [],
+                },
+                {
+                    "id": "VN2_3",
+                    "played_at": "2026-12-15T12:00:00Z",
+                    "placement": 2,
+                    "level": 8,
+                    "last_round": 35,
+                    "gold_left": 2,
+                    "damage_dealt": 120,
+                    "duration_seconds": 2100,
+                    "queue_name": "Xếp hạng",
+                    "patch": "19.1c",
+                    "units": [
+                        {"key": "DA_19_Ahri", "name": "Ahri", "cost": 4, "star": 2, "items": ["DA_SpearOfShojin"]},
+                        {"key": "DA_19_Neeko", "name": "Neeko", "cost": 3, "star": 2, "items": ["DA_WarmogsArmor"]},
+                        {"key": "DA_19_Lillia", "name": "Lillia", "cost": 1, "star": 2, "items": []},
+                        {"key": "DA_19_Seraphine", "name": "Seraphine", "cost": 2, "star": 2, "items": []},
+                        {"key": "DA_19_Lux", "name": "Lux", "cost": 3, "star": 2, "items": []},
+                    ],
+                    "traits": [],
+                    "augments": [],
+                },
+            ],
+        }
+        analysis = asyncio.run(build_player_analysis(raw_bundle, [comp_kda, comp_duelist], catalog))
+        self.assertEqual(len(analysis.playstyle_metrics), 5)
+        for metric in analysis.playstyle_metrics:
+            self.assertGreaterEqual(metric.score, 0.0)
+            self.assertLessEqual(metric.score, 100.0)
+        self.assertTrue(any("vàng" in tip.title.lower() and tip.severity == "critical" for tip in analysis.coaching_tips))
+        self.assertTrue(any(rec.category == "comfort" for rec in analysis.recommended_comps))
+        self.assertTrue(any(rec.category == "remedy" for rec in analysis.recommended_comps))
+        self.assertEqual(analysis.matches[0].matched_comp_id, "kda-ahri")
+        self.assertEqual(analysis.matches[0].bis_alignment, 100.0)
+        for m in analysis.matches:
+            for u in m.units:
+                self.assertTrue(u.icon_url.startswith("/static/assets/"))
+                for icon in u.item_icons:
+                    self.assertTrue(icon.startswith("/static/assets/"))
 
 
 if __name__ == "__main__":

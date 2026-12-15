@@ -23,6 +23,7 @@ NAMED_COLORS: dict[str, RGBA] = {
 
 EXTERNAL_URL_RE = re.compile(r"""https?://[^\s"'`<>)]+""", re.IGNORECASE)
 SVG_NS_URL = "http://www.w3.org/2000/svg"
+ALLOWED_JS_API_PREFIXES = ("https://api.metatft.com/public/profile/",)
 
 
 def strip_css_comments(css_text: str) -> str:
@@ -539,7 +540,7 @@ def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
     css_text = css_path.read_text(encoding="utf-8") if css_path.exists() else ""
 
     for url in EXTERNAL_URL_RE.findall(js_text):
-        if not url.startswith(SVG_NS_URL):
+        if not url.startswith(SVG_NS_URL) and not url.startswith(ALLOWED_JS_API_PREFIXES):
             errors.append(f"{js_path.name}: external URL disallowed: {url}")
 
     if "aria-label" not in js_text:

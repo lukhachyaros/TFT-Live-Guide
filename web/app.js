@@ -142,6 +142,11 @@
     isSuggestLoading: false,
     staticMode: false,
     lastError: null,
+    playerAnalysis: null,
+    isPlayerLoading: false,
+    playerError: null,
+    lastSearchedRiotId: "",
+    lastSearchedRegion: "vn",
   };
 
   let suggestTimer = null;
@@ -211,6 +216,21 @@
     modalPreviewBtn: document.getElementById("modalPreviewBtn"),
     closeModalBtn: document.getElementById("closeModalBtn"),
     modalBody: document.getElementById("modalBody"),
+    playerSearchForm: document.getElementById("playerSearchForm"),
+    playerRegion: document.getElementById("playerRegion"),
+    riotIdInput: document.getElementById("riotIdInput"),
+    analyzePlayerBtn: document.getElementById("analyzePlayerBtn"),
+    playerCoachSection: document.getElementById("playerCoachSection"),
+    playerIdentity: document.getElementById("playerIdentity"),
+    refreshPlayerBtn: document.getElementById("refreshPlayerBtn"),
+    closePlayerBtn: document.getElementById("closePlayerBtn"),
+    playerCoachStatus: document.getElementById("playerCoachStatus"),
+    playerCoachBody: document.getElementById("playerCoachBody"),
+    playerRanksCard: document.getElementById("playerRanksCard"),
+    playerMetricsCard: document.getElementById("playerMetricsCard"),
+    playerTipsCard: document.getElementById("playerTipsCard"),
+    playerRecsCard: document.getElementById("playerRecsCard"),
+    playerMatchesCard: document.getElementById("playerMatchesCard"),
   };
 
   // Global capture-phase image error handler (never uses external fallback URLs)
@@ -2541,6 +2561,656 @@
     }
   });
 
+  // Player Profile Lookup, History & AI/Statistical Coach
+  const STATIC_REGION_TO_MT = {
+    vn: "VN2",
+    sg: "SG2",
+    tw: "TW2",
+    ph: "PH2",
+    th: "TH2",
+    kr: "KR",
+    na: "NA1",
+    euw: "EUW1",
+    eune: "EUN1",
+    jp: "JP1",
+    oce: "OC1",
+  };
+
+  function parseRiotIdClient(raw) {
+    const cleaned = String(raw || "").trim();
+    if (!cleaned.includes("#")) {
+      throw new Error("Riot ID phải có định dạng Tên#Tag (ví dụ: baokho#2811).");
+    }
+    const parts = cleaned.split("#");
+    if (parts.length !== 2) {
+      throw new Error("Riot ID chỉ được chứa duy nhất một dấu '#'.");
+    }
+    const name = parts[0].trim();
+    const tag = parts[1].trim();
+    if (!name || name.length > 32 || !tag || tag.length > 10 || /\s/.test(tag)) {
+      throw new Error("Riot ID không hợp lệ (ví dụ hợp lệ: baokho#2811).");
+    }
+    return { name, tag };
+  }
+
+  async function fetchStaticPlayerFromMetaTFT(name, tag, region, forceRefresh = false) {
+    const regionsToTry = region === "auto" ? ["vn", "sg", "kr", "na", "euw", "tw", "jp", "oce"] : [region];
+    const qName = encodeURIComponent(name);
+    const qTag = encodeURIComponent(tag);
+
+    for (const reg of regionsToTry) {
+      const server = STATIC_REGION_TO_MT[reg] || "VN2";
+      const lookupUrl = `https://api.metatft.com/public/profile/lookup_by_riotid/${server}/${qName}/${qTag}?source=full_profile&tft_set=TFTSet19`;
+      const refreshUrl = `https://api.metatft.com/public/profile/refresh_by_riotid/${server}/${qName}/${qTag}`;
+      if (forceRefresh) {
+        await fetch(refreshUrl).catch(() => null);
+        await new Promise((res) => setTimeout(res, 1100));
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const resp = await fetch(lookupUrl);
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && data.summoner) {
+            return buildStaticPlayerAnalysis(data, reg, name, tag);
+          }
+        }
+        if (resp.status === 404 && attempt === 0) {
+          await fetch(refreshUrl).catch(() => null);
+          await new Promise((res) => setTimeout(res, 1400));
+          continue;
+        }
+        break;
+      }
+    }
+    throw new Error(`Không tìm thấy tài khoản Riot ID '${name}#${tag}'.`);
+  }
+
+  function buildStaticPlayerAnalysis(mtData, region, fallbackName, fallbackTag) {
+    const summoner = mtData.summoner || {};
+    const riotIdRaw = String(summoner.riot_id || `${fallbackName}#${fallbackTag}`);
+    const [gName, gTag] = riotIdRaw.includes("#") ? riotIdRaw.split("#", 2) : [fallbackName, fallbackTag];
+    const ranked = mtData.ranked || {};
+    const seasonStats = (mtData.ranked_season_stats && mtData.ranked_season_stats["1100"]) || {};
+    const placements = Array.isArray(seasonStats.placements) && seasonStats.placements.length === 8 ? seasonStats.placements : [];
+    const totalGames = Number(seasonStats.total || ranked.num_games || 0);
+
+    const matches = (mtData.matches || [])
+      .filter((m) => !m.tft_set || m.tft_set === "TFTSet19")
+      .slice(0, 20)
+      .map((m) => {
+        const summary = m.summary || {};
+        const units = (summary.units || []).map((u) => {
+          const champ = resolveChamp(u.character_id);
+          const itemIds = [];
+          const itemNames = [];
+          const itemIcons = [];
+          for (const rawIt of u.itemNames || []) {
+            const it = resolveItem(rawIt);
+            itemIds.push(it ? it.id : rawIt);
+            itemNames.push(it ? itemDisplayName(it) : rawIt);
+            itemIcons.push(it ? it.icon_url : "");
+          }
+          return {
+            id: champ ? champ.id : u.character_id,
+            name: champ ? champDisplayName(champ) : u.character_id,
+            cost: champ ? champ.cost : 1,
+            star: Math.min(3, Math.max(1, Number(u.tier || 1))),
+            icon_url: champ ? champ.icon_url : "",
+            items: itemIds,
+            item_names: itemNames,
+            item_icons: itemIcons,
+          };
+        });
+        const unitSet = new Set(units.map((u) => u.id));
+        let matchedComp = null;
+        let bestOverlap = 0;
+        for (const c of state.baseComps) {
+          const cSet = new Set((c.champions || []).map((cid) => resolveChamp(cid)?.id || cid));
+          const hits = Array.from(unitSet).filter((id) => cSet.has(id)).length;
+          const jaccard = cSet.size ? hits / new Set([...unitSet, ...cSet]).size : 0;
+          if (jaccard > bestOverlap) {
+            bestOverlap = jaccard;
+            matchedComp = c;
+          }
+        }
+        return {
+          id: m.riot_match_id || String(m.match_timestamp || ""),
+          played_at: m.match_timestamp ? new Date(m.match_timestamp).toISOString() : "",
+          placement: Number(m.placement || 8),
+          level: Number(summary.level || 7),
+          last_round: Number(summary.last_round || 0),
+          gold_left: 0,
+          damage_dealt: Number(summary.total_damage_to_players || 0),
+          duration_seconds: Math.round(Number(m.game_duration || summary.time_eliminated || 0)),
+          queue_name: m.queue_id === 1100 ? "Xếp hạng" : "Đấu thường",
+          patch: m.patch || "19.1c",
+          matched_comp_id: bestOverlap >= 0.35 && matchedComp ? matchedComp.id : null,
+          matched_comp_name: bestOverlap >= 0.35 && matchedComp ? matchedComp.name : null,
+          bis_alignment: null,
+          units,
+          traits: [],
+          augments: (summary.augments || []).map((a) => String(a)),
+        };
+      });
+
+    let winRate = 0;
+    let top4Rate = 0;
+    let bot2Rate = 0;
+    let avgPlace = 0;
+    if (totalGames > 0 && placements.length === 8) {
+      winRate = Math.round((placements[0] / totalGames) * 1000) / 10;
+      top4Rate = Math.round(((placements[0] + placements[1] + placements[2] + placements[3]) / totalGames) * 1000) / 10;
+      bot2Rate = Math.round(((placements[6] + placements[7]) / totalGames) * 1000) / 10;
+      avgPlace = Math.round((placements.reduce((s, c, i) => s + (i + 1) * c, 0) / totalGames) * 100) / 100;
+    } else if (matches.length) {
+      winRate = Math.round((matches.filter((m) => m.placement === 1).length / matches.length) * 1000) / 10;
+      top4Rate = Math.round((matches.filter((m) => m.placement <= 4).length / matches.length) * 1000) / 10;
+      bot2Rate = Math.round((matches.filter((m) => m.placement >= 7).length / matches.length) * 1000) / 10;
+      avgPlace = Math.round((matches.reduce((s, m) => s + m.placement, 0) / matches.length) * 100) / 100;
+    }
+
+    const ranks = [];
+    if (ranked.rating_text || totalGames > 0) {
+      const rm = String(ranked.rating_text || "").match(/^([A-Z]+)(?:\s+(I|II|III|IV))?(?:\s+(-?\d+)\s*LP)?/);
+      ranks.push({
+        queue_type: "RANKED_TFT",
+        queue_label: "Xếp hạng Đơn/Đôi",
+        tier: rm ? rm[1] : null,
+        division: rm ? rm[2] || null : null,
+        lp: rm && rm[3] ? Number(rm[3]) : 0,
+        games: totalGames,
+        top4_count: placements.length === 8 ? placements[0] + placements[1] + placements[2] + placements[3] : 0,
+        win_count: placements.length === 8 ? placements[0] : 0,
+        win_rate: winRate,
+        top4_rate: top4Rate,
+        avg_placement: avgPlace || null,
+        rank_position: null,
+        peak_rating: ranked.peak_rating || null,
+      });
+    }
+
+    const avgLevel = matches.length
+      ? Math.round((matches.reduce((s, m) => s + m.level, 0) / matches.length) * 10) / 10
+      : 0;
+    const isFresh = totalGames === 0 && !matches.length;
+    const starterComps = state.baseComps
+      .slice()
+      .sort((a, b) => (b.top4_rate || 50) - (a.top4_rate || 50) || b.win_rate - a.win_rate)
+      .slice(0, 4)
+      .map((c, idx) => ({
+        category: isFresh ? "starter" : idx < 2 ? "comfort" : "remedy",
+        category_label: isFresh ? "Khuyên dùng khởi đầu" : idx < 2 ? "Đội hình Tủ leo rank" : "Ổn định Top 4",
+        fit_score: Math.round(Math.min(98, 68 + c.win_rate * 1.3) * 10) / 10,
+        rationale: `Tier ${c.tier} · Win Rate ${formatPercent(c.win_rate, 1)} · Hạng TB ${formatNumber(c.avg_placement, 2)}.`,
+        comp: c,
+      }));
+
+    const tips = isFresh
+      ? [
+          {
+            severity: "info",
+            category: "Nhịp lên cấp",
+            title: "Giữ mốc kinh tế chuẩn Set 19",
+            metric: "Cấp 4 (2-1) → Cấp 6 (3-2) → Cấp 8 (4-2)",
+            advice: "Tích 50 vàng ở Stage 3 để giữ lợi tức tối đa trước khi hoàn thiện đội hình ở vòng 4-2.",
+          },
+          {
+            severity: "strength",
+            category: "Trang bị",
+            title: "Ghép đồ sớm giữ máu",
+            metric: "1 đồ Thủ + 1 đồ Sát thương",
+            advice: "Ưu tiên ghép trang bị đa dụng sớm cho tướng 2 sao giữ hộ để bảo toàn lượng máu.",
+          },
+        ]
+      : [
+          {
+            severity: top4Rate >= 50 ? "strength" : "warning",
+            category: "Ổn định Top 4",
+            title: top4Rate >= 50 ? "Tỷ lệ vào Top 4 tốt" : "Cần cải thiện giữ máu Stage 3–4",
+            metric: `Top 4 ${top4Rate}% · Hạng TB ${avgPlace}`,
+            advice: top4Rate >= 50
+              ? "Duy trì khả năng giữ máu và ưu tiên nâng cấp lên Level 8/9 để tăng tỷ lệ Top 1."
+              : "Chú ý roll nhẹ ở 3-2 (Lv 6) hoặc 4-1 (Lv 7) để ổn định hàng thủ 2 sao.",
+          },
+        ];
+
+    return {
+      found: true,
+      riot_id: `${gName}#${gTag}`,
+      game_name: gName,
+      tag_line: gTag,
+      region,
+      summoner_level: Number(summoner.summoner_level || 1),
+      profile_icon_id: Number(summoner.profile_icon_id || 29),
+      updated_at: new Date().toISOString(),
+      sources_used: ["metatft"],
+      ranks,
+      previous_seasons: [],
+      stats_summary: {
+        games: totalGames,
+        recent_games_analyzed: matches.length,
+        win_rate: winRate,
+        top4_rate: top4Rate,
+        bot2_rate: bot2Rate,
+        avg_placement: avgPlace,
+        avg_level: avgLevel,
+        avg_bis_alignment: 0,
+        placements,
+      },
+      playstyle_tag: isFresh ? "Tài khoản mới / Chưa có trận Mùa 19" : avgLevel >= 8.2 ? "Fast 8/9 Linh Hoạt" : "Cân Bằng Đa Dạng",
+      playstyle_summary: isFresh
+        ? `Đã xác thực tài khoản ${gName}#${gTag} tại máy chủ ${region.toUpperCase()} (Cấp ${summoner.summoner_level || 1}). Tài khoản hiện chưa có trận Mùa 19.`
+        : `${gName}#${gTag} (${region.toUpperCase()}) có ${totalGames} trận Mùa 19 · Top 4 ${top4Rate}% · Win Rate ${winRate}%.`,
+      playstyle_metrics: [
+        { key: "win_conversion", label: "Chốt Top 1", score: isFresh ? 50 : Math.min(100, Math.round(winRate * 4.5)), benchmark: `${winRate}%`, summary: "" },
+        { key: "top4_stability", label: "Giữ Top 4", score: isFresh ? 50 : Math.min(100, Math.round(top4Rate * 1.3)), benchmark: `${top4Rate}%`, summary: "" },
+        { key: "econ_tempo", label: "Nhịp cấp độ", score: isFresh ? 50 : Math.min(100, Math.round(avgLevel * 10)), benchmark: `Lv ${avgLevel || "—"}`, summary: "" },
+      ],
+      coaching_tips: tips,
+      recommended_comps: starterComps,
+      matches,
+      coach_method: "Phân tích định lượng phía trình duyệt (MetaTFT Profile API)",
+    };
+  }
+
+  function renderPlayerCoach() {
+    if (!dom.playerCoachSection) return;
+    if (!state.isPlayerLoading && !state.playerError && !state.playerAnalysis) {
+      dom.playerCoachSection.hidden = true;
+      return;
+    }
+
+    dom.playerCoachSection.hidden = false;
+
+    if (state.isPlayerLoading) {
+      dom.playerIdentity.innerHTML = `
+        <div class="player-avatar-badge">…</div>
+        <div>
+          <h2 class="player-id-title">Đang phân tích ${escapeHtml(state.lastSearchedRiotId)}…</h2>
+          <p class="player-id-sub">Đang đối chiếu hồ sơ & lịch sử đấu Mùa 19 từ OP.GG và MetaTFT…</p>
+        </div>
+      `;
+      dom.playerCoachStatus.className = "player-coach-status";
+      dom.playerCoachStatus.textContent = "Đang tải dữ liệu tài khoản và tính toán gợi ý cải thiện…";
+      dom.playerCoachStatus.hidden = false;
+      dom.playerCoachBody.hidden = true;
+      return;
+    }
+
+    if (state.playerError) {
+      dom.playerIdentity.innerHTML = `
+        <div class="player-avatar-badge">!</div>
+        <div>
+          <h2 class="player-id-title">Không thể tra cứu ${escapeHtml(state.lastSearchedRiotId || "Riot ID")}</h2>
+          <p class="player-id-sub">Kiểm tra lại định dạng Tên#Tag (vd: baokho#2811) hoặc thử chọn khu vực Tự động.</p>
+        </div>
+      `;
+      dom.playerCoachStatus.className = "player-coach-status is-error";
+      dom.playerCoachStatus.textContent = state.playerError;
+      dom.playerCoachStatus.hidden = false;
+      dom.playerCoachBody.hidden = true;
+      return;
+    }
+
+    const p = state.playerAnalysis;
+    if (!p) return;
+
+    dom.playerCoachStatus.hidden = true;
+    dom.playerCoachBody.hidden = false;
+
+    const initials = (p.game_name || "TT").slice(0, 2).toUpperCase();
+    const sourcesLabel = (p.sources_used || []).join(" + ").toUpperCase() || "API";
+    dom.playerIdentity.innerHTML = `
+      <div class="player-avatar-badge" aria-hidden="true">${escapeHtml(initials)}</div>
+      <div>
+        <h2 class="player-id-title">
+          <span>${escapeHtml(p.riot_id)}</span>
+          <span class="player-tag-pill">${escapeHtml(p.region.toUpperCase())} · Lv.${escapeHtml(p.summoner_level)}</span>
+          <span class="player-tag-pill">${escapeHtml(p.playstyle_tag)}</span>
+        </h2>
+        <p class="player-id-sub">${escapeHtml(p.playstyle_summary)}</p>
+        <p class="player-id-sub">Nguồn: ${escapeHtml(sourcesLabel)} · Phương pháp: ${escapeHtml(p.coach_method)}</p>
+      </div>
+    `;
+
+    // 1. Ranks & Placement Distribution
+    const primaryRank = (p.ranks || [])[0] || null;
+    const sum = p.stats_summary || {};
+    const placements = Array.isArray(sum.placements) && sum.placements.length === 8 ? sum.placements : [0, 0, 0, 0, 0, 0, 0, 0];
+    const maxHist = Math.max(1, ...placements);
+    const rankTitle = primaryRank && primaryRank.tier
+      ? `${primaryRank.tier}${primaryRank.division ? " " + primaryRank.division : ""} · ${primaryRank.lp} LP`
+      : "Chưa xếp hạng (Unranked)";
+    const rankMeta = primaryRank && primaryRank.games > 0
+      ? `${primaryRank.games} trận · Top 4 ${formatPercent(primaryRank.top4_rate, 1)} · Win ${formatPercent(primaryRank.win_rate, 1)}`
+      : `0 trận Xếp hạng Mùa 19`;
+
+    const histHtml = placements
+      .map((cnt, idx) => {
+        const pct = Math.round((cnt / maxHist) * 100);
+        const cls = idx === 0 ? "hist-col is-win" : idx < 4 ? "hist-col is-top4" : "hist-col";
+        return `
+          <div class="${cls}" title="Hạng ${idx + 1}: ${cnt} trận">
+            <span>${cnt}</span>
+            <div class="hist-bar-track"><div class="hist-bar-fill" style="height:${pct}%"></div></div>
+            <span>#${idx + 1}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    dom.playerRanksCard.innerHTML = `
+      <h3 class="coach-card-title">
+        <span>Hạng &amp; Thống kê Mùa 19</span>
+        <span class="panel-meta">${escapeHtml(sum.games || 0)} trận</span>
+      </h3>
+      <div class="rank-summary-box">
+        <div>
+          <div class="rank-tier-main">${escapeHtml(rankTitle)}</div>
+          <div class="rank-sub-meta">${escapeHtml(rankMeta)}</div>
+        </div>
+        ${primaryRank?.rank_position ? `<span class="player-tag-pill">Top #${escapeHtml(primaryRank.rank_position)}</span>` : ""}
+      </div>
+      <div class="comp-stats">
+        <div class="stat-cell"><span class="stat-label">Win Rate</span><span class="stat-value is-winrate">${formatPercent(sum.win_rate, 1)}</span></div>
+        <div class="stat-cell"><span class="stat-label">Top 4</span><span class="stat-value">${formatPercent(sum.top4_rate, 1)}</span></div>
+        <div class="stat-cell"><span class="stat-label">Hạng TB</span><span class="stat-value">${sum.games ? formatNumber(sum.avg_placement, 2) : "—"}</span></div>
+        <div class="stat-cell"><span class="stat-label">Cấp TB</span><span class="stat-value">${sum.avg_level ? formatNumber(sum.avg_level, 1) : "—"}</span></div>
+      </div>
+      <div class="placement-hist" aria-label="Biểu đồ phân bố thứ hạng từ 1 đến 8">${histHtml}</div>
+    `;
+
+    // 2. 5-axis Playstyle Metrics
+    const metricsHtml = (p.playstyle_metrics || [])
+      .map((m) => {
+        const sc = Math.max(0, Math.min(100, Number(m.score) || 0));
+        const cls = sc >= 65 ? "is-high" : sc >= 45 ? "is-mid" : "is-low";
+        return `
+          <div class="metric-row" title="${escapeHtml(m.summary || "")}">
+            <div class="metric-row-head">
+              <strong>${escapeHtml(m.label)} (${Math.round(sc)}/100)</strong>
+              <span>${escapeHtml(m.benchmark)}</span>
+            </div>
+            <div class="metric-bar-track"><div class="metric-bar-fill ${cls}" style="width:${sc}%"></div></div>
+          </div>
+        `;
+      })
+      .join("");
+    dom.playerMetricsCard.innerHTML = `
+      <h3 class="coach-card-title"><span>Chỉ số Lối chơi (AI Coach)</span></h3>
+      ${metricsHtml}
+    `;
+
+    // 3. Coaching Tips
+    const tipsHtml = (p.coaching_tips || [])
+      .map(
+        (tip) => `
+        <div class="coach-tip-item sev-${escapeHtml(tip.severity)}">
+          <div class="coach-tip-head">
+            <span>${escapeHtml(tip.title)}</span>
+            <span class="coach-tip-metric">${escapeHtml(tip.metric)}</span>
+          </div>
+          <p class="coach-tip-advice">${escapeHtml(tip.advice)}</p>
+        </div>
+      `
+      )
+      .join("");
+    dom.playerTipsCard.innerHTML = `
+      <h3 class="coach-card-title">
+        <span>Gợi ý cải thiện cụ thể</span>
+        <span class="panel-meta">${(p.coaching_tips || []).length} nhận xét</span>
+      </h3>
+      ${tipsHtml}
+    `;
+
+    // 4. Personalized Comps Recommendations
+    const recsHtml = (p.recommended_comps || [])
+      .map((rec) => {
+        const comp = rec.comp;
+        return `
+          <div class="player-rec-item">
+            <div class="player-rec-top">
+              <div class="comp-title-wrap">
+                <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(comp.tier)}</span>
+                <strong>${escapeHtml(comp.name)}</strong>
+              </div>
+              <span class="rec-cat-pill">${escapeHtml(rec.category_label)} · ${Math.round(rec.fit_score)}%</span>
+            </div>
+            <p class="rec-rationale">${escapeHtml(rec.rationale)}</p>
+            <div class="comp-actions">
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-coach-preview="${escapeHtml(comp.id)}"
+                aria-label="Lắp thử đội hình ${escapeHtml(comp.name)} lên bàn cờ"
+              >
+                Lắp thử lên bàn cờ
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                data-coach-detail="${escapeHtml(comp.id)}"
+                aria-label="Xem chi tiết đội hình ${escapeHtml(comp.name)}"
+              >
+                Xem chi tiết
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    dom.playerRecsCard.innerHTML = `
+      <h3 class="coach-card-title"><span>Đội hình phù hợp nhất</span></h3>
+      ${recsHtml || '<div class="empty-state"><span>Chưa có đề xuất đội hình.</span></div>'}
+    `;
+
+    // 5. Match History
+    const matches = p.matches || [];
+    const matchesHtml = matches.length
+      ? matches
+          .map((m, idx) => {
+            const pCls = m.placement === 1 ? "is-win" : m.placement <= 4 ? "is-top4" : "";
+            const unitsStrip = (m.units || [])
+              .map((u) => {
+                const cIcon = safeIconUrl(u.icon_url, u.name);
+                const itemsHtml = (u.item_icons || [])
+                  .slice(0, 3)
+                  .map((icon, iIdx) => {
+                    const iName = (u.item_names && u.item_names[iIdx]) || "Trang bị";
+                    return `
+                      <img
+                        src="${escapeHtml(safeIconUrl(icon, iName))}"
+                        alt="${escapeHtml(iName)}"
+                        title="${escapeHtml(iName)}"
+                        width="12"
+                        height="12"
+                        loading="lazy"
+                        draggable="false"
+                        data-fallback="${escapeHtml(iName)}"
+                      >
+                    `;
+                  })
+                  .join("");
+                return `
+                  <div class="match-unit-chip" title="${escapeHtml(u.name)} (${u.star}★)">
+                    <div class="match-unit-avatar ${costClass(u.cost)}">
+                      <img
+                        src="${escapeHtml(cIcon)}"
+                        alt="${escapeHtml(u.name)}"
+                        width="34"
+                        height="34"
+                        loading="lazy"
+                        draggable="false"
+                        data-fallback="${escapeHtml(u.name)}"
+                      >
+                      <span class="match-unit-star">${escapeHtml(u.star)}★</span>
+                    </div>
+                    ${itemsHtml ? `<div class="match-unit-items">${itemsHtml}</div>` : ""}
+                  </div>
+                `;
+              })
+              .join("");
+
+            return `
+              <div class="match-row">
+                <div class="match-row-head">
+                  <div class="comp-title-wrap">
+                    <span class="match-place-pill ${pCls}">Top #${escapeHtml(m.placement)}</span>
+                    <span class="match-meta-text">Lv.${escapeHtml(m.level)} · ${escapeHtml(m.queue_name)}</span>
+                    ${m.matched_comp_name ? `<span class="patch-pill">${escapeHtml(m.matched_comp_name)}</span>` : ""}
+                    ${m.bis_alignment != null ? `<span class="match-meta-text">BIS ${Math.round(m.bis_alignment)}%</span>` : ""}
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-load-match="${idx}"
+                    aria-label="Đưa đội hình trận hạng ${escapeHtml(m.placement)} lên bàn cờ 4x7"
+                  >
+                    Đưa lên bàn cờ
+                  </button>
+                </div>
+                <div class="match-units-strip">${unitsStrip}</div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="empty-state"><span>Tài khoản ${escapeHtml(p.riot_id)} chưa có trận Đấu Trường Chân Lý Mùa 19 nào. Hãy chọn một đội hình ở cột giữa để Lắp thử lên bàn cờ 4×7!</span></div>`;
+
+    dom.playerMatchesCard.innerHTML = `
+      <h3 class="coach-card-title">
+        <span>Lịch sử đấu Mùa 19</span>
+        <span class="panel-meta">${matches.length} trận gần nhất</span>
+      </h3>
+      <div class="player-matches-list">${matchesHtml}</div>
+    `;
+  }
+
+  async function handlePlayerLookup(forceRefresh = false) {
+    const rawId = dom.riotIdInput ? dom.riotIdInput.value : "";
+    const region = dom.playerRegion ? dom.playerRegion.value : "vn";
+    let parsed;
+    try {
+      parsed = parseRiotIdClient(rawId);
+    } catch (err) {
+      state.lastSearchedRiotId = rawId.trim();
+      state.playerError = err.message;
+      state.isPlayerLoading = false;
+      renderPlayerCoach();
+      return;
+    }
+
+    const formattedId = `${parsed.name}#${parsed.tag}`;
+    state.lastSearchedRiotId = formattedId;
+    state.lastSearchedRegion = region;
+    state.isPlayerLoading = true;
+    state.playerError = null;
+    if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = true;
+    if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = true;
+    renderPlayerCoach();
+
+    try {
+      let result;
+      if (state.staticMode) {
+        result = await fetchStaticPlayerFromMetaTFT(parsed.name, parsed.tag, region, forceRefresh);
+      } else {
+        const params = new URLSearchParams({
+          riot_id: formattedId,
+          region,
+          refresh: forceRefresh ? "true" : "false",
+        });
+        result = await fetchJson(`/api/player?${params.toString()}`);
+      }
+      state.playerAnalysis = result;
+      state.playerError = null;
+    } catch (err) {
+      state.playerError = err.message || "Không thể tra cứu thông số tài khoản.";
+    } finally {
+      state.isPlayerLoading = false;
+      if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = false;
+      if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = false;
+      renderPlayerCoach();
+    }
+  }
+
+  function loadMatchOntoBoard(matchIdx) {
+    const matches = state.playerAnalysis?.matches || [];
+    const match = matches[Number(matchIdx)];
+    if (!match) return;
+
+    state.board.fill(null);
+    state.selectedHex = null;
+    state.previewCompId = null;
+
+    const loadedIds = [];
+    for (const u of match.units || []) {
+      const champ = resolveChamp(u.id) || resolveChamp(u.name);
+      if (champ && !loadedIds.includes(champ.id)) {
+        loadedIds.push(champ.id);
+      }
+    }
+    loadedIds.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));
+    for (const cid of loadedIds) {
+      const slot = findOptimalEmptySlot(cid);
+      if (slot !== -1) state.board[slot] = cid;
+    }
+    state.level = Math.min(10, Math.max(3, Number(match.level) || 7));
+    if (dom.levelSelect) dom.levelSelect.value = String(state.level);
+    onBoardChanged();
+
+    if (window.innerWidth < 768) {
+      switchMobileTab("panelBoard");
+    } else if (dom.hexBoard) {
+      dom.hexBoard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
   // Boot
+  if (dom.playerSearchForm) {
+    dom.playerSearchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      handlePlayerLookup(false);
+    });
+  }
+  if (dom.refreshPlayerBtn) {
+    dom.refreshPlayerBtn.addEventListener("click", () => {
+      if (state.lastSearchedRiotId && dom.riotIdInput) {
+        dom.riotIdInput.value = state.lastSearchedRiotId;
+      }
+      handlePlayerLookup(true);
+    });
+  }
+  if (dom.closePlayerBtn) {
+    dom.closePlayerBtn.addEventListener("click", () => {
+      state.playerAnalysis = null;
+      state.playerError = null;
+      state.isPlayerLoading = false;
+      renderPlayerCoach();
+    });
+  }
+  if (dom.playerRecsCard) {
+    dom.playerRecsCard.addEventListener("click", (e) => {
+      const prevBtn = e.target.closest("[data-coach-preview]");
+      if (prevBtn) {
+        togglePreviewComp(prevBtn.dataset.coachPreview);
+        if (window.innerWidth >= 768 && dom.hexBoard) {
+          dom.hexBoard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        return;
+      }
+      const detBtn = e.target.closest("[data-coach-detail]");
+      if (detBtn) {
+        openCompModal(detBtn.dataset.coachDetail, detBtn);
+      }
+    });
+  }
+  if (dom.playerMatchesCard) {
+    dom.playerMatchesCard.addEventListener("click", (e) => {
+      const loadBtn = e.target.closest("[data-load-match]");
+      if (loadBtn) {
+        loadMatchOntoBoard(loadBtn.dataset.loadMatch);
+      }
+    });
+  }
+
   loadInitialData();
 })();

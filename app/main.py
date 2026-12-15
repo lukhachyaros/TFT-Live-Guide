@@ -19,11 +19,18 @@ from scripts.verify_assets import verify_assets_integrity
 
 from .config import Settings, get_settings
 from .logging_config import configure_logging
+from .player import (
+    PlayerLookupUnavailableError,
+    PlayerNotFoundError,
+    build_player_analysis,
+    fetch_player_raw,
+)
 from .schemas import (
     Champion,
     Comp,
     HealthResponse,
     Item,
+    PlayerAnalysisResponse,
     SourceStatus,
     SuggestRequest,
     SuggestResponse,
@@ -271,6 +278,39 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(503, f"Recommendation data unavailable: {exc}") from exc
         return suggest_comps(req, bundle.comps, catalog, patch=bundle.patch)
+
+    @application.get("/api/player", response_model=PlayerAnalysisResponse)
+    async def analyze_player(
+        riot_id: str = Query(..., min_length=3, max_length=60, description="Riot ID formatted as Name#Tag"),
+        region: str = Query(default="vn", max_length=10, description="Region code (vn, sg, kr, na, euw, tw, jp, oce, auto)"),
+        refresh: bool = Query(default=False, description="Force bypass player lookup cache"),
+    ) -> PlayerAnalysisResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+
+        try:
+            raw_bundle = await fetch_player_raw(
+                riot_id=riot_id,
+                region=region,
+                refresh=refresh,
+                settings=active.settings,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except PlayerNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except PlayerLookupUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+        return await build_player_analysis(
+            raw_bundle,
+            bundle.comps,
+            catalog,
+            gemini_api_key=active.settings.gemini_api_key,
+        )
 
     @application.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:

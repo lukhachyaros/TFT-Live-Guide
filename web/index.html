@@ -25,6 +25,38 @@
       </div>
     </div>
 
+    <form class="player-search-form" id="playerSearchForm" role="search" aria-label="Tra cứu hồ sơ người chơi theo Riot ID">
+      <label for="playerRegion" class="sr-only">Chọn máy chủ</label>
+      <select id="playerRegion" class="player-region-select" aria-label="Chọn máy chủ Riot">
+        <option value="vn" selected>VN</option>
+        <option value="auto">Tự động</option>
+        <option value="sg">SG</option>
+        <option value="kr">KR</option>
+        <option value="na">NA</option>
+        <option value="euw">EUW</option>
+        <option value="tw">TW</option>
+        <option value="jp">JP</option>
+        <option value="oce">OCE</option>
+      </select>
+      <label for="riotIdInput" class="sr-only">Nhập Riot ID dạng Tên#Tag</label>
+      <input
+        type="search"
+        id="riotIdInput"
+        class="player-riot-input"
+        placeholder="Check acc Riot#ID (vd: baokho#2811)…"
+        aria-label="Nhập Riot ID định dạng Tên#Tag"
+        autocomplete="off"
+      >
+      <button
+        type="submit"
+        class="btn btn-sm btn-primary"
+        id="analyzePlayerBtn"
+        aria-label="Phân tích thông số tài khoản và lịch sử đấu"
+      >
+        Check Acc
+      </button>
+    </form>
+
     <div class="header-actions">
       <button
         type="button"
@@ -83,6 +115,51 @@
       Thử lại
     </button>
   </div>
+
+  <section
+    id="playerCoachSection"
+    class="player-coach-section"
+    aria-label="Phân tích thông số tài khoản, lịch sử đấu và gợi ý cải thiện"
+    hidden
+  >
+    <div class="player-coach-header">
+      <div class="player-identity" id="playerIdentity"></div>
+      <div class="player-coach-actions">
+        <button
+          type="button"
+          class="btn btn-sm"
+          id="refreshPlayerBtn"
+          aria-label="Cập nhật lại dữ liệu tài khoản này"
+        >
+          Cập nhật lại
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          id="closePlayerBtn"
+          aria-label="Đóng bảng phân tích tài khoản"
+        >
+          Đóng ✕
+        </button>
+      </div>
+    </div>
+
+    <div id="playerCoachStatus" class="player-coach-status" role="status" aria-live="polite" hidden></div>
+
+    <div class="player-coach-grid" id="playerCoachBody">
+      <div class="coach-col">
+        <div class="coach-card" id="playerRanksCard"></div>
+        <div class="coach-card" id="playerMetricsCard"></div>
+      </div>
+      <div class="coach-col">
+        <div class="coach-card" id="playerTipsCard"></div>
+        <div class="coach-card" id="playerRecsCard"></div>
+      </div>
+      <div class="coach-col coach-col-matches">
+        <div class="coach-card" id="playerMatchesCard"></div>
+      </div>
+    </div>
+  </section>
 
   <nav class="mobile-tabs" role="tablist" aria-label="Chuyển bảng điều khiển trên di động">
     <button
