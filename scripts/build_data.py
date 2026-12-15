@@ -1,109 +1,121 @@
 #!/usr/bin/env python3
-"""Fetch the current TFT set from CommunityDragon and write static JSON for the web UI.
+"""Build offline JSON bundles in web/data/ from Set 19 static & comps snapshots.
 
-Output: web/data/set.json (champions, traits, breakpoints, icon URLs) and web/data/comps.json.
-Env: TFT_SET (force a set number), CDRAGON_SOURCE (URL or local path, for offline runs).
+Reads `data/snapshots/static_set19.json` and `data/snapshots/comps_set19.json`
+(falling back to `data/comps.json`, and fetching Set 19 static catalog from
+Riot Data Dragon / MetaTFT lookups only if static_set19.json does not exist).
+Never accesses Set 18 CommunityDragon payloads.
 """
+
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-import shutil
 import sys
-import time
-import urllib.request
 from pathlib import Path
 from typing import Any
 
-SRC = os.getenv("CDRAGON_SOURCE", "https://raw.communitydragon.org/latest/cdragon/tft/en_us.json")
-GAME = "https://raw.communitydragon.org/latest/game/"
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "web" / "data"
-MIN_CHAMPIONS, MIN_TRAITS = 40, 8
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.config import get_settings  # noqa: E402
+from app.static_data import StaticCatalog, get_static_catalog, load_static_snapshot  # noqa: E402
+
+MIN_CHAMPIONS = 94
+MIN_TRAITS = 50
+MIN_ITEMS = 171
 
 
-def asset(path: str | None) -> str | None:
-    if not path:
-        return None
-    p = path.lower()
-    for ext in (".tex", ".dds"):
-        if p.endswith(ext):
-            p = p[: -len(ext)] + ".png"
-    return GAME + p
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
 
 
-def load_raw() -> dict[str, Any]:
-    if SRC.startswith(("http://", "https://")):
-        req = urllib.request.Request(SRC, headers={"User-Agent": "TFT-Live-Guide/1.0"})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            return json.load(r)
-    return json.loads(Path(SRC).read_text(encoding="utf-8"))
+def _load_static(snapshot_dir: Path) -> StaticCatalog:
+    static_path = snapshot_dir / "static_set19.json"
+    if static_path.is_file():
+        return load_static_snapshot(static_path)
+    return asyncio.run(get_static_catalog(force_refresh=False))
 
 
-def pick_set(raw: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    cands: dict[int, dict[str, Any]] = {}
-    for key, val in (raw.get("sets") or {}).items():
-        if str(key).isdigit() and isinstance(val, dict) and val.get("champions"):
-            cands[int(key)] = val
-    for val in raw.get("setData") or []:
-        num = val.get("number")
-        if isinstance(num, int) and val.get("champions") and num not in cands:
-            cands[num] = val
-    if not cands:
-        raise SystemExit(f"no usable set in payload; top-level keys: {sorted(raw)}")
-    forced = os.getenv("TFT_SET")
-    if forced:
-        if not forced.isdigit() or int(forced) not in cands:
-            raise SystemExit(f"TFT_SET={forced} not found; available: {sorted(cands)}")
-        return int(forced), cands[int(forced)]
-    num = max(cands)
-    return num, cands[num]
-
-
-def normalize(raw: dict[str, Any]) -> dict[str, Any]:
-    number, data = pick_set(raw)
-    traits = []
-    for t in data.get("traits") or []:
-        bps = sorted({int(e["minUnits"]) for e in t.get("effects") or [] if e.get("minUnits")})
-        if bps and t.get("name"):
-            traits.append({"name": t["name"], "icon": asset(t.get("icon")), "breakpoints": bps})
-    champions, seen = [], set()
-    for c in data.get("champions") or []:
-        name, cost, tr = c.get("name"), c.get("cost"), c.get("traits") or []
-        if not name or not cost or not tr or name in seen:
+def _load_comps(snapshot_dir: Path, fallback_comps_file: Path) -> dict[str, Any]:
+    for candidate in (snapshot_dir / "comps_set19.json", fallback_comps_file):
+        if not candidate.is_file():
             continue
-        seen.add(name)
-        stats = c.get("stats") or {}
-        rng = stats.get("range")
-        champions.append(
-            {
-                "name": name,
-                "cost": int(cost),
-                "icon": asset(c.get("squareIcon") or c.get("tileIcon") or c.get("icon")),
-                "traits": list(tr),
-                "range": int(rng) if isinstance(rng, (int, float)) else None,
-                "role": c.get("role"),
+        payload = json.loads(candidate.read_text(encoding="utf-8"))
+        if isinstance(payload, list) and payload:
+            return {
+                "set": 19,
+                "set_name": "Prismatic Tour",
+                "patch": "19.1c",
+                "comps": payload,
             }
-        )
-    if len(champions) < MIN_CHAMPIONS or len(traits) < MIN_TRAITS:
-        raise SystemExit(f"suspicious data: {len(champions)} champions, {len(traits)} traits (set {number})")
-    champions.sort(key=lambda c: (c["cost"], c["name"]))
-    traits.sort(key=lambda t: t["name"])
-    return {
-        "set": number,
-        "name": data.get("name") or f"Set {number}",
-        "fetched_at": int(time.time()),
-        "champions": champions,
-        "traits": traits,
-    }
+        if isinstance(payload, dict) and isinstance(payload.get("comps"), list) and payload["comps"]:
+            return payload
+    raise SystemExit("No valid Set 19 compositions snapshot found in data/snapshots/comps_set19.json or data/comps.json")
+
+
+def _validate_offline_payloads(catalog: StaticCatalog, comps_payload: dict[str, Any]) -> None:
+    if catalog.set != 19:
+        raise SystemExit(f"Expected TFT Set 19, got Set {catalog.set}")
+    if len(catalog.champions) < MIN_CHAMPIONS:
+        raise SystemExit(f"Expected >= {MIN_CHAMPIONS} champions, got {len(catalog.champions)}")
+    if len(catalog.traits) < MIN_TRAITS:
+        raise SystemExit(f"Expected >= {MIN_TRAITS} traits, got {len(catalog.traits)}")
+    if len(catalog.items) < MIN_ITEMS:
+        raise SystemExit(f"Expected >= {MIN_ITEMS} items, got {len(catalog.items)}")
+
+    for group in (catalog.champions.values(), catalog.traits.values(), catalog.items.values()):
+        for entity in group:
+            if entity.icon_url.startswith(("http://", "https://")):
+                raise SystemExit(f"External icon_url forbidden in offline bundle: {entity.icon_url}")
+
+    comps = comps_payload.get("comps") or []
+    if not comps:
+        raise SystemExit("Compositions list is empty")
 
 
 def main() -> int:
-    out = normalize(load_raw())
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "set.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    shutil.copyfile(ROOT / "data" / "comps.json", OUT / "comps.json")
-    print(f"set {out['set']} ({out['name']}): {len(out['champions'])} champions, {len(out['traits'])} traits")
+    cfg = get_settings()
+    out_dir = cfg.web_dir / "data"
+
+    catalog = _load_static(cfg.snapshot_dir)
+    comps_payload = _load_comps(cfg.snapshot_dir, cfg.comps_file)
+    _validate_offline_payloads(catalog, comps_payload)
+
+    static_dict = catalog.to_snapshot_dict()
+    augments_list = [
+        {
+            "id": aid,
+            "name": name_vi,
+            "name_vi": name_vi,
+            "name_en": catalog._augment_en.get(aid, name_vi),
+        }
+        for aid, name_vi in sorted(catalog.augments.items(), key=lambda kv: kv[1])
+    ]
+
+    _write_json(out_dir / "static_set19.json", static_dict)
+    _write_json(out_dir / "champions.json", static_dict["champions"])
+    _write_json(out_dir / "traits.json", static_dict["traits"])
+    _write_json(out_dir / "items.json", static_dict["items"])
+    _write_json(out_dir / "augments.json", augments_list)
+    _write_json(out_dir / "comps_set19.json", comps_payload)
+    _write_json(out_dir / "comps.json", comps_payload)
+
+    print(
+        f"Generated web/data/ for Set {catalog.set} ({catalog.set_name}, Patch {catalog.patch}): "
+        f"{len(catalog.champions)} champions, {len(catalog.traits)} traits, "
+        f"{len(catalog.items)} items, {len(catalog.augments)} augments, "
+        f"{len(comps_payload['comps'])} comps"
+    )
     return 0
 
 

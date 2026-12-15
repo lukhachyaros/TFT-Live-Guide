@@ -1,178 +1,470 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta charset="utf-8">
-<title>TFT Live Guide – Set 19 Prismatic Tour</title>
-<meta name="claude:search" content="Công cụ gợi ý đội hình Teamfight Tactics Set 19. Bàn cờ lục giác kéo thả tướng, thanh tìm kiếm thu gọn, bảng tộc hệ, danh sách đội hình meta theo Top 4 và nút lắp thử hiển thị vị trí tướng mờ trên bàn cờ. Giao diện tối giống MetaTFT.">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<style>
-:root{--bg:#f0f0f2;--panel:#fff;--p2:#f4f4f6;--hex:#e6e6ea;--line:#cfcfd6;--tx:#1b1b20;--mut:#767683;--acc:#7c4dff;--ok:#16a06b;--c1:#8b8fa3;--c2:#2ea86b;--c3:#3b82f6;--c4:#a855f7;--c5:#f5b400;--c7:#f43f5e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181b;--panel:#202125;--p2:#28292e;--hex:#1c1d21;--line:#35363c;--tx:#ececf0;--mut:#8d8e99;--acc:#9b7bff;--ok:#3ddc97}}
-:root[data-theme="dark"]{--bg:#17181b;--panel:#202125;--p2:#28292e;--hex:#1c1d21;--line:#35363c;--tx:#ececf0;--mut:#8d8e99;--acc:#9b7bff;--ok:#3ddc97}
-*{box-sizing:border-box}html,body{margin:0}
-body{background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
-header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
-header h1{font-size:16px;margin:0}.badge{font-size:11px;padding:3px 9px;border-radius:20px;border:1px solid var(--line);color:var(--mut)}
-main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px;align-items:start}
-@media(max-width:1000px){main{grid-template-columns:1fr}}
-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
-h2{font-size:12px;text-align:center;color:var(--tx);margin:0 0 8px;font-weight:600}
-.stage{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px}
-@media(max-width:640px){.stage{grid-template-columns:1fr}}
-.traits{background:var(--p2);border-radius:8px;padding:8px;min-height:150px;display:flex;flex-direction:column;gap:4px;max-height:420px;overflow:auto}
-.traits .empty{margin:auto;text-align:center;color:var(--mut);font-size:11px}
-.tr{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mut);padding:3px 4px;border-radius:6px}
-.tr b{min-width:20px;text-align:center;border-radius:5px;background:var(--line);color:var(--tx);padding:0 4px}
-.tr.on{color:var(--tx)}.tr.on b{background:var(--ok);color:#06231a}.tr span{flex:1;font-weight:600}.tr em{font-style:normal;font-size:10px}
-.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
-button{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--p2);color:var(--tx);cursor:pointer}
-button:hover{border-color:var(--acc)}button.on{background:var(--acc);border-color:var(--acc);color:#fff}
-.ib{width:34px;height:34px;padding:0;display:grid;place-items:center;font-size:16px}
-.tryBar{display:none;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-bottom:8px;border:1px dashed var(--acc);border-radius:8px;font-size:12px;background:color-mix(in srgb,var(--acc) 12%,transparent)}
-.tryBar.show{display:flex}
-.board{display:flex;flex-direction:column;padding:4px}
-.row{display:flex;margin-top:-3.85%}.row:first-child{margin-top:0}.row:nth-child(even){margin-left:calc(100%/15)}
-.cell{flex:0 0 calc(100%/7.5);aspect-ratio:.866;position:relative;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:var(--line)}
-.cell>.hx{position:absolute;inset:2px;clip-path:inherit;background:var(--hex)}
-.cell.has{background:var(--cc)}.cell.over{background:var(--acc)}.cell.over>.hx{background:color-mix(in srgb,var(--acc) 25%,var(--hex))}
-.hx img,.gh img{display:block;width:100%;height:100%;object-fit:cover}
-.hx.dr{cursor:grab}
-.gh{position:absolute;inset:2px;clip-path:inherit;pointer-events:none;z-index:2;background:#0004}
-.gh img{opacity:.5;filter:saturate(.8)}
-.gh i{position:absolute;right:20%;bottom:14%;font-style:normal;font-size:11px;font-weight:700;color:#fff;background:var(--ok);border-radius:8px;padding:0 4px}
-.cell .x{position:absolute;top:8%;right:14%;width:16px;height:16px;border-radius:50%;background:#e5484d;color:#fff;font-size:11px;line-height:16px;text-align:center;cursor:pointer;display:none;z-index:3}
-.cell:hover .x{display:block}
-.c1{--cc:var(--c1)}.c2{--cc:var(--c2)}.c3{--cc:var(--c3)}.c4{--cc:var(--c4)}.c5{--cc:var(--c5)}.c7{--cc:var(--c7)}
-.drawer{display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:10px}.drawer.show{display:block}
-input[type=search]{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--p2);color:var(--tx);font:inherit}
-input[type=search]:focus{outline:2px solid var(--acc);outline-offset:1px}
-.tray{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;max-height:190px;overflow:auto;padding:2px}
-.tray .note{margin:4px}
-.u{width:52px;cursor:grab;user-select:none;text-align:center;font-size:10px;font-weight:600;line-height:1.1;position:relative}
-.u .im{display:block;aspect-ratio:.866;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);background:var(--cc);padding:2px}
-.u .im img{display:block;width:100%;height:100%;clip-path:inherit;object-fit:cover}
-.u:hover .im{filter:brightness(1.15)}.u.used{opacity:.35}
-.u span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tips{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
-.tips li{padding:7px 10px;border-left:3px solid var(--acc);background:var(--p2);border-radius:0 7px 7px 0;font-size:13px}
-.comp{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:9px;background:var(--p2)}
-.comp.act{border-color:var(--acc)}
-.ch2{display:flex;justify-content:space-between;align-items:center;gap:6px}
-.tier{font-weight:800;font-size:12px;padding:2px 9px;border-radius:7px;color:#fff;background:var(--c1)}.tier.Sp{background:linear-gradient(90deg,#e0359b,var(--c5))}.tier.S{background:var(--acc)}.tier.A{background:var(--c2)}
-.stats{display:flex;gap:12px;color:var(--mut);font-size:12px;margin:4px 0 6px;flex-wrap:wrap}.stats b{color:var(--tx)}
-.wr{height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:8px}.wr div{height:100%;background:linear-gradient(90deg,var(--ok),var(--acc))}
-.mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:8px}
-.mini .u{width:36px;opacity:.5;cursor:default}.mini .u.have{opacity:1}.mini .u span{display:none}
-.mini .tx{padding:2px 8px;border-radius:12px;font-size:11px;border:1px dashed var(--line);color:var(--mut)}
-.err{display:none;margin-bottom:8px;padding:8px 10px;border-radius:8px;border:1px solid #e5484d;color:#e5484d;font-size:12px}
-.ti{width:16px;height:16px;background:#555;border-radius:4px;padding:1px}
-.note{color:var(--mut);font-size:11px}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="TFT Live Guide Set 19 Prismatic Tour (Patch 19.1c) — Bàn cờ 4x7 kéo thả mượt, tra cứu tướng tiếng Việt không dấu, gợi ý đội hình theo Win Rate đa nguồn.">
+  <title>TFT Live Guide — Set 19 Prismatic Tour (19.1c)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%236857EE'/%3E%3Cpath d='M12 3.5L19.4 7.75V16.25L12 20.5L4.6 16.25V7.75L12 3.5Z' stroke='%23FFFFFF' stroke-width='2' fill='none'/%3E%3Cpath d='M12 7.5L15.9 9.75V14.25L12 16.5L8.1 14.25V9.75L12 7.5Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header><h1 id="ttl">TFT Live Guide</h1><span class="badge" id="stamp"></span></header>
-<main>
-<section aria-label="Bàn cờ">
-<div class="bar">
-<button class="ib" id="sb" title="Tìm tướng" aria-label="Tìm tướng">🔍</button>
-<button id="auto">Tự động xếp vị trí</button><button id="clear">Xoá bàn</button><span id="cnt" class="note"></span>
-</div>
-<div class="err" id="err"></div>
-<div class="tryBar" id="tryBar"><span id="tryTxt"></span><button id="tryOff">Thoát lắp thử</button></div>
-<div class="stage">
-<div><h2>Tộc/Hệ</h2><div class="traits" id="traits"></div></div>
-<div><div class="board" id="board"></div></div>
-</div>
-<div class="drawer" id="drawer">
-<input type="search" id="q" placeholder="Nhập tên tướng hoặc tộc hệ…" autocomplete="off">
-<div class="tray" id="tray"></div>
-</div>
-<ul class="tips" id="tips"></ul>
-</section>
-<section aria-label="Gợi ý đội hình">
-<h2 id="compH">Đội hình meta</h2>
-<div class="bar"><label class="note"><input type="checkbox" id="fit"> Chỉ hiện đội hình khớp bàn cờ</label></div>
-<div id="comps"></div>
-<p class="note" id="src"></p>
-</section>
-</main>
-<script>
-let R=[],COMPS=[],META={};const BY={},TR={};
-const AV={};
-function av(n){if(AV[n])return AV[n];let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))%360;
-const ini=n.split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase();
-const s=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h},70%,58%)"/><stop offset="1" stop-color="hsl(${(h+50)%360},65%,28%)"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><circle cx="32" cy="24" r="11" fill="#fff" opacity=".18"/><path d="M8 64c2-16 14-22 24-22s22 6 24 22z" fill="#fff" opacity=".18"/><text x="32" y="40" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="22" fill="#fff" stroke="#0005" stroke-width=".8">${ini}</text></svg>`;
-return AV[n]="data:image/svg+xml;utf8,"+encodeURIComponent(s)}
-const cost=n=>BY[n]?BY[n].c:1;
-const role=n=>{const c=BY[n];if(!c)return 1;const r=(c.role||"").toLowerCase();
-if(c.t.some(x=>["Bodyguard","Frontman","Juggernaut","Rock"].includes(x))||r.includes("tank"))return 0;
-if(c.range!=null)return c.range<=1?2:1;return r.includes("fighter")?2:1};
-function layout(names){const out=Array(28).fill(null),cnt=[0,0,0,0];
-[...names].sort((a,b)=>role(a)-role(b)).forEach(n=>{const k=role(n);let r=k===0?0:k===1?3:2;if(cnt[r]>=7)r=Math.min(r+1,3);let c=cnt[r]++;if(k===2)c=c%2?6:0;let i=r*7+c;while(out[i])i=(i+1)%28;out[i]=n});return out}
-const state=Array(28).fill(null);let tryName=null;
-const $=s=>document.querySelector(s);
-const IMG=n=>`<img src="${(BY[n]&&BY[n].icon)||av(n)}" alt="${n}" draggable="false" onerror="this.onerror=null;this.src=av(this.alt)">`;
-const HEX=n=>`<div class="im">${IMG(n)}</div>`;
-function chip(n,drag){const e=document.createElement("div");e.className="u c"+cost(n);e.dataset.n=n;e.draggable=!!drag;e.title=n+(BY[n]?" · "+BY[n].c+" vàng · "+(BY[n].t.join(", ")||"—"):"");e.innerHTML=HEX(n)+`<span>${n}</span>`;return e}
-function tray(){const q=$("#q").value.trim().toLowerCase(),t=$("#tray");t.innerHTML="";
-if(!q){t.innerHTML='<span class="note">Nhập tên để hiện danh sách tướng, sau đó kéo lên bàn cờ.</span>';return}
-const l=R.filter(x=>x.n.toLowerCase().includes(q)||x.t.some(z=>z.toLowerCase().includes(q)));
-if(!l.length)t.innerHTML='<span class="note">Không tìm thấy tướng phù hợp.</span>';
-l.forEach(x=>{const e=chip(x.n,true);if(state.includes(x.n))e.classList.add("used");
-e.ondragstart=ev=>ev.dataTransfer.setData("text/plain",JSON.stringify({n:x.n,from:-1}));
-e.onclick=()=>{const i=state.indexOf(null);if(i>-1&&!state.includes(x.n)){state[i]=x.n;render()}};t.append(e)})}
-function board(){const b=$("#board");b.innerHTML="";const GL=tryName?layout(COMPS.find(c=>c.n===tryName).u):null;
-for(let r=0;r<4;r++){const row=document.createElement("div");row.className="row";
-for(let k=0;k<7;k++){const i=r*7+k,n=state[i],c=document.createElement("div");c.className="cell"+(n?" has c"+cost(n):"");
-const hx=document.createElement("div");hx.className="hx";c.append(hx);
-c.ondragover=e=>{e.preventDefault();c.classList.add("over")};c.ondragleave=()=>c.classList.remove("over");
-c.ondrop=e=>{e.preventDefault();c.classList.remove("over");let d;try{d=JSON.parse(e.dataTransfer.getData("text/plain"))}catch{return}
-if(!BY[d.n])return;if(d.from>=0){const t=state[i];state[i]=d.n;state[d.from]=t}else if(!state.includes(d.n))state[i]=d.n;render()};
-if(n){hx.classList.add("dr");hx.draggable=true;hx.title=n;hx.innerHTML=IMG(n);
-hx.ondragstart=ev=>ev.dataTransfer.setData("text/plain",JSON.stringify({n,from:i}));
-const x=document.createElement("span");x.className="x";x.textContent="×";x.onclick=()=>{state[i]=null;render()};c.append(x)}
-if(GL&&GL[i]){const g=document.createElement("div");g.className="gh";g.title="Lắp thử: "+GL[i];g.innerHTML=IMG(GL[i])+(state.includes(GL[i])?"<i>✓</i>":"");c.append(g)}
-row.append(c)}b.append(row)}}
-const have=()=>state.filter(Boolean);
-function traits(){const m={};have().forEach(n=>BY[n].t.forEach(t=>m[t]=(m[t]||0)+1));
-const rows=Object.keys(m).map(t=>{const bp=(TR[t]&&TR[t].breakpoints)||[],k=m[t];return{t,k,b:bp.filter(v=>k>=v).pop(),nx:bp.find(v=>v>k),ic:TR[t]&&TR[t].icon}}).sort((a,b)=>(!!b.b-!!a.b)||b.k-a.k);
-$("#traits").innerHTML=rows.length?rows.map(r=>`<div class="tr ${r.b?"on":""}"><b>${r.k}</b>${r.ic?`<img class="ti" src="${r.ic}" alt="" onerror="this.remove()">`:""}<span>${r.t}</span><em>${r.b?"mốc "+r.b:r.nx?"cần "+(r.nx-r.k):""}</em></div>`).join(""):'<div class="empty">Thêm tướng để xem Tộc/Hệ đang kích hoạt.</div>'}
-function tips(){const h=have(),L=[];
-if(!h.length)L.push("Bấm 🔍, tìm tướng rồi kéo lên bàn cờ để nhận gợi ý xếp vị trí.");
-else{const g=k=>h.filter(n=>role(n)===k);
-if(g(0).length)L.push(`Hàng trước: ${g(0).join(", ")}.`);
-if(g(2).length)L.push(`Cận chiến không đỡ đòn, đặt hai góc để áp sát backline: ${g(2).join(", ")}.`);
-if(g(1).length)L.push(`Hàng sau: ${g(1).join(", ")}.`);
-if(!g(0).length&&h.length>=3)L.push("Chưa có tướng đỡ đòn, hàng trước sẽ vỡ rất nhanh.")}
-$("#tips").innerHTML=L.map(x=>`<li>${x}</li>`).join("")}
-function comps(){const h=new Set(have()),only=$("#fit").checked;
-const list=COMPS.map(c=>({...c,m:c.u.filter(x=>h.has(x)).length})).filter(c=>!only||!h.size||c.m>=Math.min(2,h.size));
-const box=$("#comps");box.innerHTML="";
-if(!list.length)box.innerHTML='<div class="note">Không có đội hình khớp.</div>';
-list.forEach(c=>{const d=document.createElement("div");d.className="comp"+(tryName===c.n?" act":"");
-d.innerHTML=`<div class="ch2"><strong>${c.n}</strong><span class="tier ${c.tier==="S+"?"Sp":c.tier}">${c.tier}</span></div>
-<div class="stats"><span>Top 4 <b>${c.t4}%</b></span><span>Hạng TB <b>${c.ap.toFixed(2)}</b></span><span>Khớp <b>${c.m}/${c.u.length}</b></span></div>
-<div class="wr"><div style="width:${c.t4}%"></div></div><div class="mini"></div>`;
-const mini=d.querySelector(".mini");c.u.forEach(n=>{if(BY[n]){const e=chip(n,false);if(h.has(n))e.classList.add("have");mini.append(e)}else{const s=document.createElement("span");s.className="tx";s.textContent=n;mini.append(s)}});
-const b=document.createElement("button");b.textContent=tryName===c.n?"Đang lắp thử · tắt":"Lắp thử";if(tryName===c.n)b.className="on";
-b.onclick=()=>{tryName=tryName===c.n?null:c.n;render()};d.append(b);box.append(d)})}
-function bar(){const t=$("#tryBar");t.classList.toggle("show",!!tryName);if(!tryName)return;
-const c=COMPS.find(x=>x.n===tryName),miss=c.u.filter(x=>!state.includes(x)).length;
-$("#tryTxt").textContent=`Lắp thử "${c.n}": hình mờ là vị trí đề xuất, còn thiếu ${miss}/${c.u.length} tướng. Bàn cờ của bạn không bị thay đổi.`}
-function render(){tray();board();traits();tips();comps();bar();$("#cnt").textContent=have().length+" tướng"}
-$("#sb").onclick=()=>{const d=$("#drawer");d.classList.toggle("show");$("#sb").classList.toggle("on",d.classList.contains("show"));if(d.classList.contains("show"))$("#q").focus()};
-$("#q").oninput=tray;$("#fit").onchange=comps;$("#tryOff").onclick=()=>{tryName=null;render()};
-$("#clear").onclick=()=>{state.fill(null);render()};
-$("#auto").onclick=()=>{const l=layout(have());state.splice(0,28,...l);render()};
-(async()=>{try{
-const [S,C]=await Promise.all(["data/set.json","data/comps.json"].map(u=>fetch(u).then(r=>{if(!r.ok)throw new Error(u+" "+r.status);return r.json()})));
-META=S;R=S.champions.map(x=>({n:x.name,c:x.cost,t:x.traits,icon:x.icon,range:x.range,role:x.role}));R.forEach(x=>BY[x.n]=x);S.traits.forEach(t=>TR[t.name]=t);
-COMPS=C.comps.map(x=>({n:x.name,tier:x.tier,ap:x.avg_place,t4:x.top4,u:x.units})).sort((a,b)=>b.t4-a.t4);
-$("#ttl").textContent="TFT Live Guide · "+S.name;$("#compH").textContent="Đội hình meta · patch "+C.patch;
-$("#stamp").textContent="Set "+S.set+" · dữ liệu "+new Date(S.fetched_at*1000).toLocaleDateString("vi-VN");
-$("#src").textContent="Đội hình: "+C.source+" (cập nhật "+C.updated+"). Tướng, tộc hệ và ảnh: CommunityDragon. Vị trí khi lắp thử do công cụ tự đề xuất theo vai trò tướng, không phải dữ liệu từ nguồn."
-}catch(e){const x=$("#err");x.textContent="Không tải được dữ liệu mùa hiện tại: "+e.message;x.style.display="block"}
-render()})();
-</script>
+  <a class="skip-link" href="#mainWorkspace">Bỏ qua đến nội dung chính</a>
+
+  <header class="app-header">
+    <div class="brand-group">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" stroke="currentColor" stroke-width="2.2" fill="none"/>
+          <path d="M12 7L16.33 9.5V14.5L12 17L7.67 14.5V9.5L12 7Z" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 class="brand-title">TFT Live Guide</h1>
+        <p class="brand-subtitle" id="headerSubtitle">Set 19 · Prismatic Tour · Patch 19.1c</p>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button
+        type="button"
+        class="status-btn"
+        id="healthBtn"
+        aria-label="Xem trạng thái các nguồn dữ liệu"
+        aria-haspopup="dialog"
+        aria-expanded="false"
+        aria-controls="healthPopover"
+      >
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="healthLabel">Đang kết nối…</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-sm"
+        id="refreshBtn"
+        aria-label="Làm mới dữ liệu đội hình từ các nguồn"
+      >
+        Làm mới dữ liệu
+      </button>
+
+      <div
+        id="healthPopover"
+        class="health-popover"
+        role="dialog"
+        aria-label="Chi tiết trạng thái nguồn dữ liệu"
+        hidden
+      >
+        <div class="popover-head">
+          <h2 class="popover-title">Trạng thái nguồn dữ liệu</h2>
+          <button
+            type="button"
+            class="btn btn-sm btn-icon"
+            id="closeHealthBtn"
+            aria-label="Đóng bảng trạng thái nguồn dữ liệu"
+          >
+            ✕
+          </button>
+        </div>
+        <div class="popover-meta" id="healthMeta"></div>
+        <div class="source-status-list" id="healthSourcesList"></div>
+      </div>
+    </div>
+  </header>
+
+  <div class="global-banner" id="globalError" role="alert" hidden>
+    <span class="global-banner-text" id="globalErrorMsg"></span>
+    <button
+      type="button"
+      class="btn btn-sm btn-danger-outline"
+      id="retryBtn"
+      aria-label="Thử tải lại dữ liệu từ máy chủ"
+    >
+      Thử lại
+    </button>
+  </div>
+
+  <nav class="mobile-tabs" role="tablist" aria-label="Chuyển bảng điều khiển trên di động">
+    <button
+      type="button"
+      class="mobile-tab-btn"
+      role="tab"
+      id="tabBtnCatalog"
+      data-panel="panelCatalog"
+      aria-selected="true"
+      aria-controls="panelCatalog"
+      aria-label="Mở bảng Tướng và Tộc Hệ"
+    >
+      <span>Tướng &amp; Tộc</span>
+      <span class="mobile-tab-badge" id="mobileBadgeCatalog">0</span>
+    </button>
+    <button
+      type="button"
+      class="mobile-tab-btn"
+      role="tab"
+      id="tabBtnBoard"
+      data-panel="panelBoard"
+      aria-selected="false"
+      aria-controls="panelBoard"
+      aria-label="Mở bảng Bàn cờ 4x7"
+    >
+      <span>Bàn cờ</span>
+      <span class="mobile-tab-badge" id="mobileBadgeBoard">0/7</span>
+    </button>
+    <button
+      type="button"
+      class="mobile-tab-btn"
+      role="tab"
+      id="tabBtnComps"
+      data-panel="panelComps"
+      aria-selected="false"
+      aria-controls="panelComps"
+      aria-label="Mở bảng Đội hình gợi ý"
+    >
+      <span>Đội hình</span>
+      <span class="mobile-tab-badge" id="mobileBadgeComps">0</span>
+    </button>
+  </nav>
+
+  <main id="mainWorkspace" class="workspace">
+    <!-- Panel 1: Tìm tướng, Trang bị & Tộc/Hệ -->
+    <section
+      id="panelCatalog"
+      class="panel panel-catalog is-mobile-active"
+      aria-label="Tìm tướng, trang bị đang có và tộc hệ đang kích hoạt"
+    >
+      <div class="panel-head">
+        <h2 class="panel-title">Tìm tướng &amp; Tộc/Hệ</h2>
+        <span class="panel-meta" id="catalogCount">Đang tải…</span>
+      </div>
+
+      <div class="search-box">
+        <label for="champSearch" class="sr-only">Tìm kiếm tướng hoặc tộc hệ</label>
+        <input
+          type="search"
+          id="champSearch"
+          class="search-input"
+          placeholder="Tìm tướng, tộc/hệ (vd: Ahri, Hư Không, hoa)…"
+          autocomplete="off"
+          aria-label="Tìm kiếm tướng hoặc tộc hệ theo tiếng Việt hoặc tiếng Anh"
+        >
+        <button
+          type="button"
+          id="clearSearchBtn"
+          class="search-clear"
+          aria-label="Xoá từ khoá tìm kiếm tướng"
+          hidden
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="filter-row">
+        <div class="cost-chips" role="group" aria-label="Lọc tướng theo giá vàng">
+          <button type="button" class="chip-btn" data-cost="all" aria-pressed="true" aria-label="Hiện tất cả giá tướng">Tất cả</button>
+          <button type="button" class="chip-btn" data-cost="1" aria-pressed="false" aria-label="Lọc tướng 1 vàng">1 vàng</button>
+          <button type="button" class="chip-btn" data-cost="2" aria-pressed="false" aria-label="Lọc tướng 2 vàng">2 vàng</button>
+          <button type="button" class="chip-btn" data-cost="3" aria-pressed="false" aria-label="Lọc tướng 3 vàng">3 vàng</button>
+          <button type="button" class="chip-btn" data-cost="4" aria-pressed="false" aria-label="Lọc tướng 4 vàng">4 vàng</button>
+          <button type="button" class="chip-btn" data-cost="5+" aria-pressed="false" aria-label="Lọc tướng 5 vàng trở lên">5+ vàng</button>
+        </div>
+
+        <div>
+          <label for="traitFilter" class="sr-only">Lọc theo tộc hệ</label>
+          <select id="traitFilter" class="trait-select" aria-label="Lọc danh sách tướng theo tộc hệ">
+            <option value="all">Tất cả Tộc/Hệ</option>
+          </select>
+        </div>
+      </div>
+
+      <div
+        id="championGrid"
+        class="champion-grid"
+        role="region"
+        aria-label="Lưới tướng Set 19 — nhấn hoặc kéo vào bàn cờ"
+      ></div>
+
+      <div class="owned-section">
+        <button
+          type="button"
+          id="ownedToggle"
+          class="owned-toggle"
+          aria-expanded="false"
+          aria-controls="ownedDrawer"
+          aria-label="Mở rộng hoặc thu gọn mục Trang bị và Lõi nâng cấp đang có"
+        >
+          <span>Trang bị &amp; Lõi nâng cấp đang có</span>
+          <span class="owned-count-pill" id="ownedSummaryPill">0 đã chọn</span>
+        </button>
+
+        <div id="ownedDrawer" class="owned-drawer" hidden>
+          <div>
+            <div class="owned-subhead">
+              <span>Trang bị đang có</span>
+              <button
+                type="button"
+                id="clearOwnedBtn"
+                class="btn btn-sm"
+                aria-label="Xoá tất cả trang bị và lõi nâng cấp đã chọn"
+              >
+                Bỏ chọn hết
+              </button>
+            </div>
+            <label for="itemSearch" class="sr-only">Lọc trang bị</label>
+            <input
+              type="search"
+              id="itemSearch"
+              class="mini-search"
+              placeholder="Tìm trang bị…"
+              autocomplete="off"
+              aria-label="Lọc trang bị đang có"
+            >
+            <div
+              id="itemsPicker"
+              class="items-picker"
+              role="group"
+              aria-label="Chọn các trang bị bạn đang sở hữu"
+            ></div>
+          </div>
+
+          <div>
+            <div class="owned-subhead">
+              <span>Lõi nâng cấp (tối đa 6)</span>
+              <span id="augmentCountLabel">0/6</span>
+            </div>
+            <label for="augmentSearch" class="sr-only">Lọc lõi nâng cấp</label>
+            <input
+              type="search"
+              id="augmentSearch"
+              class="mini-search"
+              placeholder="Tìm lõi nâng cấp…"
+              autocomplete="off"
+              aria-label="Lọc lõi nâng cấp đang có"
+            >
+            <div
+              id="augmentsPicker"
+              class="augments-picker"
+              role="group"
+              aria-label="Chọn các lõi nâng cấp bạn đang sở hữu"
+            ></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="traits-section">
+        <div class="traits-title-row">
+          <span>Tộc/Hệ đang kích hoạt</span>
+          <span class="panel-meta" id="traitsSummaryCount">0 tộc/hệ</span>
+        </div>
+        <div
+          id="activeTraitsList"
+          class="active-traits-list"
+          role="region"
+          aria-label="Danh sách tộc hệ đang kích hoạt và các mốc"
+        ></div>
+      </div>
+    </section>
+
+    <!-- Panel 2: Bàn cờ 4x7 & Vị trí -->
+    <section
+      id="panelBoard"
+      class="panel panel-board"
+      aria-label="Bàn cờ lục giác 4x7 và xếp vị trí tướng"
+    >
+      <div class="panel-head">
+        <h2 class="panel-title">Bàn cờ 4x7 &amp; Vị trí</h2>
+        <span class="board-count-pill is-ok" id="boardCounter" aria-live="polite">0 / 7 tướng</span>
+      </div>
+
+      <div class="board-controls">
+        <div class="level-control">
+          <span class="level-label">Cấp độ</span>
+          <button
+            type="button"
+            id="levelDownBtn"
+            class="btn btn-sm btn-icon"
+            aria-label="Giảm cấp độ linh thú"
+          >
+            −
+          </button>
+          <label for="levelSelect" class="sr-only">Chọn cấp độ</label>
+          <select id="levelSelect" class="level-select" aria-label="Chọn cấp độ linh thú">
+            <option value="3">Level 3</option>
+            <option value="4">Level 4</option>
+            <option value="5">Level 5</option>
+            <option value="6">Level 6</option>
+            <option value="7" selected>Level 7</option>
+            <option value="8">Level 8</option>
+            <option value="9">Level 9</option>
+            <option value="10">Level 10</option>
+          </select>
+          <button
+            type="button"
+            id="levelUpBtn"
+            class="btn btn-sm btn-icon"
+            aria-label="Tăng cấp độ linh thú"
+          >
+            +
+          </button>
+        </div>
+
+        <div class="board-actions">
+          <button
+            type="button"
+            id="autoPositionBtn"
+            class="btn btn-sm"
+            aria-label="Tự động xếp vị trí các tướng trên bàn cờ"
+          >
+            Tự động xếp
+          </button>
+          <button
+            type="button"
+            id="clearBoardBtn"
+            class="btn btn-sm btn-danger-outline"
+            aria-label="Xoá toàn bộ tướng khỏi bàn cờ"
+          >
+            Xoá bàn
+          </button>
+        </div>
+      </div>
+
+      <div id="overLevelBanner" class="alert-banner" role="alert" hidden>
+        <span class="alert-badge">Cảnh báo</span>
+        <span id="overLevelText">Vượt giới hạn cấp độ!</span>
+      </div>
+
+      <div id="previewBanner" class="preview-banner" role="status" hidden>
+        <span id="previewBannerText"></span>
+        <button
+          type="button"
+          id="clearPreviewBtn"
+          class="btn btn-sm"
+          aria-label="Thoát chế độ lắp thử đội hình"
+        >
+          Thoát lắp thử
+        </button>
+      </div>
+
+      <div class="board-legend" aria-hidden="true">
+        <span class="legend-item">
+          <span class="legend-swatch front"></span>
+          Hàng 1–2: Gợi ý Chống chịu / Đấu sĩ
+        </span>
+        <span class="legend-item">
+          <span class="legend-swatch back"></span>
+          Hàng 3–4: Gợi ý Chủ lực / Pháp sư
+        </span>
+      </div>
+
+      <div class="hex-board-wrap">
+        <div
+          id="hexBoard"
+          class="hex-board"
+          role="grid"
+          aria-label="Bàn cờ TFT 4 hàng 7 cột — kéo thả hoặc dùng phím mũi tên, Enter để chọn và đặt tướng, Delete để gỡ"
+        ></div>
+      </div>
+
+      <ul id="positioningTips" class="tips-list" aria-label="Gợi ý xếp vị trí tướng"></ul>
+    </section>
+
+    <!-- Panel 3: Đội hình gợi ý -->
+    <section
+      id="panelComps"
+      class="panel panel-comps"
+      aria-label="Danh sách đội hình gợi ý theo tỷ lệ thắng"
+    >
+      <div class="panel-head">
+        <h2 class="panel-title">Đội hình gợi ý</h2>
+        <span class="panel-meta" id="compsCountLabel">Đang tải…</span>
+      </div>
+
+      <div class="match-tabs" role="tablist" aria-label="Lọc đội hình theo độ khớp">
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          data-min-match="0"
+          aria-selected="true"
+          aria-label="Hiện tất cả đội hình"
+        >
+          Tất cả
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          data-min-match="55"
+          aria-selected="false"
+          aria-label="Chỉ hiện đội hình khớp cao từ 55 phần trăm trở lên"
+        >
+          Khớp cao ≥55%
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          data-min-match="25"
+          aria-selected="false"
+          aria-label="Hiện đội hình khớp vừa từ 25 phần trăm trở lên"
+        >
+          Khớp vừa ≥25%
+        </button>
+      </div>
+
+      <p class="sort-note">Sắp xếp theo Win Rate (tỷ lệ thắng) giảm dần · Patch 19.1c</p>
+
+      <div
+        id="compsList"
+        class="comps-list"
+        role="region"
+        aria-label="Danh sách thẻ đội hình meta và độ khớp"
+      ></div>
+    </section>
+  </main>
+
+  <!-- Rich Champion Tooltip -->
+  <div id="champTooltip" class="champ-tooltip" role="tooltip" hidden></div>
+
+  <!-- Accessible Comp Detail Modal -->
+  <div
+    id="compModal"
+    class="modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modalTitle"
+    hidden
+  >
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <span id="modalTierBadge" class="tier-badge">S</span>
+          <h2 id="modalTitle" class="modal-title">Chi tiết đội hình</h2>
+          <span id="modalMatchPill" class="match-pill"></span>
+        </div>
+        <div class="comp-actions">
+          <button
+            type="button"
+            id="modalPreviewBtn"
+            class="btn btn-sm btn-primary"
+            aria-label="Lắp thử đội hình này lên bàn cờ"
+          >
+            Lắp thử
+          </button>
+          <button
+            type="button"
+            id="closeModalBtn"
+            class="btn btn-sm"
+            aria-label="Đóng cửa sổ chi tiết đội hình"
+          >
+            Đóng ✕
+          </button>
+        </div>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script defer src="/app.js"></script>
 </body>
 </html>
