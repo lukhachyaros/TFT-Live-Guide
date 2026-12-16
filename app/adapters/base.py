@@ -17,7 +17,17 @@ if TYPE_CHECKING:
     from app.static_data import StaticCatalog
 
 
-PATCH_DEFAULT = "19.1c"
+PATCH_DEFAULT = ""
+
+
+def patch_sort_key(patch: str | None) -> tuple[int, int, str]:
+    """Comparable sort key for TFT patch strings like '19.1c', '19.2', '19.10a'."""
+    if not patch:
+        return (0, 0, "")
+    m = re.search(r"(\d+)\.(\d+)([a-z]*)", str(patch).strip().lower())
+    if not m:
+        return (0, 0, str(patch))
+    return (int(m.group(1)), int(m.group(2)), m.group(3) or "")
 
 _TIER_MAP = {
     "S+": "S+",

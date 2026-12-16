@@ -1,4 +1,4 @@
-"""TFTAcademy curated tierlist adapter for TFT Set 19 (Patch 19.1c)."""
+"""TFTAcademy curated tierlist adapter for TFT Set 19."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from app.adapters.base import (
     dedupe_preserve_order,
     derive_positioning,
     normalize_tier,
+    patch_sort_key,
     utc_iso_now,
 )
 from app.http_client import PoliteHttpClient
@@ -30,6 +31,7 @@ class TftAcademyAdapter(CompSourceAdapter):
     async def fetch(self, client: PoliteHttpClient, catalog: StaticCatalog) -> AdapterResult:
         t0 = time.perf_counter()
         fetched_at = utc_iso_now()
+        fallback_patch = catalog.patch or ""
         try:
             payload = await client.get_json(self.api_url)
         except Exception as exc:
@@ -38,7 +40,7 @@ class TftAcademyAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch="19.1c",
+                patch=fallback_patch,
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error=str(exc),
@@ -46,7 +48,7 @@ class TftAcademyAdapter(CompSourceAdapter):
 
         guides: list[dict[str, Any]] = payload.get("guides") or []
         comps: list[RawComp] = []
-        detected_patch = "19.1c"
+        detected_patch = fallback_patch
 
         for guide in guides:
             if guide.get("set") not in (19, "19"):
@@ -54,8 +56,9 @@ class TftAcademyAdapter(CompSourceAdapter):
             if guide.get("isPublic") is False:
                 continue
 
-            patch = str(guide.get("patch") or "19.1c")
-            detected_patch = patch
+            patch = str(guide.get("patch") or fallback_patch)
+            if patch and patch_sort_key(patch) > patch_sort_key(detected_patch):
+                detected_patch = patch
 
             title = str(guide.get("title") or guide.get("metaTitle") or guide.get("compSlug") or "").strip()
             if not title:

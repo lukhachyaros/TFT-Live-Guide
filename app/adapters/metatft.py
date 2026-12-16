@@ -1,4 +1,4 @@
-"""MetaTFT live telemetry adapter for TFT Set 19 (Patch 19.1c)."""
+"""MetaTFT live telemetry adapter for TFT Set 19."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ class MetaTftAdapter(CompSourceAdapter):
     async def fetch(self, client: PoliteHttpClient, catalog: StaticCatalog) -> AdapterResult:
         t0 = time.perf_counter()
         fetched_at = utc_iso_now()
+        fallback_patch = catalog.patch or ""
         try:
             data_payload = await client.get_json(self.comps_data_url)
             stats_payload = await client.get_json(self.comps_stats_url)
@@ -43,7 +44,7 @@ class MetaTftAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch="19.1c",
+                patch=fallback_patch,
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error=str(exc),
@@ -56,7 +57,7 @@ class MetaTftAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch="19.1c",
+                patch=fallback_patch,
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error=f"Unexpected MetaTFT set {tft_set!r}, expected 'TFTSet19'",
@@ -66,7 +67,7 @@ class MetaTftAdapter(CompSourceAdapter):
         if isinstance(resolved_patch, dict) and resolved_patch.get("patch"):
             patch = f"{resolved_patch['patch']}{resolved_patch.get('b_patch_version', '')}"
         else:
-            patch = "19.1c"
+            patch = fallback_patch
 
         stats_rows: list[dict[str, Any]] = stats_payload.get("results") or []
         total_boards = 0

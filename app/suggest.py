@@ -42,7 +42,7 @@ class CatalogProtocol(Protocol):
     champions: dict[str, Champion]
     traits: dict[str, Trait]
     items: dict[str, Item]
-    augments: dict[str, str]
+    augments: dict[str, Any]
 
     def resolve_champion(self, ref: str) -> Champion | None: ...
 
@@ -544,9 +544,10 @@ def suggest_comps(
     req: SuggestRequest,
     comps: list[Comp],
     catalog: CatalogProtocol,
-    patch: str = "19.1c",
+    patch: str = "",
 ) -> SuggestResponse:
     """Score, filter, and sort meta compositions by win_rate descending."""
+    resolved_patch = patch or getattr(catalog, "patch", "") or (comps[0].patch if comps else "")
     slot_ids, unique_board_ids = _resolve_board(catalog, req.champions)
     active_traits = catalog.compute_traits(unique_board_ids) if unique_board_ids else []
     owned_items, owned_item_names = _resolve_owned_items(catalog, req.items)
@@ -571,7 +572,7 @@ def suggest_comps(
 
     board_count = len(slot_ids)
     return SuggestResponse(
-        patch=patch,
+        patch=resolved_patch,
         level=req.level,
         board_count=board_count,
         over_level_limit=board_count > req.level,

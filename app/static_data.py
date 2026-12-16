@@ -1,37 +1,51 @@
-"""Static catalog loader, normalizer, and entity resolver for TFT Set 19 (Prismatic Tour)."""
+"""Static catalog loader, dynamic version discovery, normalizer, and entity resolver for TFT Set 19."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import re
+import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 
-from .schemas import Champion, ChampionSkill, CompTraitSummary, Item, Trait
+from .http_client import make_async_transport
+from .schemas import Augment, Champion, ChampionSkill, CompTraitSummary, Item, Trait
+
+log = logging.getLogger("tft.static_data")
 
 ROOT = Path(__file__).resolve().parent.parent
-DDRAGON_VERSION = os.getenv("TFT_DDRAGON_VERSION", "16.24.1")
 TFT_SET = 19
 TFT_SET_NAME = "Prismatic Tour"
-TFT_PATCH = os.getenv("TFT_PATCH", "19.1c")
 
-DD_BASE = f"https://ddragon.leagueoflegends.com/cdn/{DDRAGON_VERSION}"
-DD_CHAMP_EN_URL = f"{DD_BASE}/data/en_US/tft-champion.json"
-DD_CHAMP_VI_URL = f"{DD_BASE}/data/vi_VN/tft-champion.json"
-DD_TRAIT_EN_URL = f"{DD_BASE}/data/en_US/tft-trait.json"
-DD_TRAIT_VI_URL = f"{DD_BASE}/data/vi_VN/tft-trait.json"
-DD_ITEM_EN_URL = f"{DD_BASE}/data/en_US/tft-item.json"
-DD_ITEM_VI_URL = f"{DD_BASE}/data/vi_VN/tft-item.json"
-MT_EN_URL = "https://data.metatft.com/lookups/TFTSet19_latest_en_us.json"
-MT_VI_URL = "https://data.metatft.com/lookups/TFTSet19_latest_vi_vn.json"
+DDRAGON_VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
+DDRAGON_CDN_BASE = "https://ddragon.leagueoflegends.com/cdn"
+METATFT_CDN_BASE = "https://cdn.metatft.com/file/metatft"
+
+MT_LIVE_EN_URL = "https://data.metatft.com/lookups/TFTSet19_latest_en_us.json"
+MT_LIVE_VI_URL = "https://data.metatft.com/lookups/TFTSet19_latest_vi_vn.json"
+MT_PBE_EN_URL = "https://data.metatft.com/lookups/TFTSet19_pbe_en_us.json"
+MT_PBE_VI_URL = "https://data.metatft.com/lookups/TFTSet19_pbe_vi_vn.json"
+
+# Backward-compatible aliases
+MT_EN_URL = MT_LIVE_EN_URL
+MT_VI_URL = MT_LIVE_VI_URL
+
+TRUSTED_ICON_PREFIXES: tuple[str, ...] = (
+    "/static/assets/",
+    "https://ddragon.leagueoflegends.com/",
+    "https://cdn.metatft.com/",
+)
 
 # Riot's TFTSet19_latest trait JSON carries a sentinel minUnits=0 for Beach Pop;
-# live Set 19 Patch 19.1c activates Beach Pop at 3 / 5 / 7 units.
+# live Set 19 activates Beach Pop at 3 / 5 / 7 units.
 TRAIT_BREAKPOINT_OVERRIDES: dict[str, list[int]] = {
     "DA_OceanSong19": [3, 5, 7],
 }
@@ -107,6 +121,23 @@ ITEM_ALIASES: dict[str, str] = {
     "tftitemrapidfirecannon": "DA_Artifact_RapidFirecannon",
 }
 
+AUGMENT_ALIASES: dict[str, str] = {
+    "bundleoshroomsgold": "DA_BundleOShrooms",
+    "bundleoshroomssilver": "DA_BundleOShrooms",
+    "bundleoshroomsii": "DA_BundleOShrooms",
+    "bundleoshrooms": "DA_BundleOShrooms",
+    "bonamii": "DA_BundleOShrooms",
+    "bonam": "DA_BundleOShrooms",
+    "critruneplus": "DA_CritQuintessence",
+    "ngocchimangplus": "DA_CritQuintessence",
+    "feelingluckyplus": "DA_FeelingLucky",
+    "camthaymaymanplus": "DA_FeelingLucky",
+    "gain21gold": "DA_GainGold",
+    "gain28gold": "DA_GainGold",
+    "knowledgedownloadii": "DA_GainGold",
+    "taixuongtrithucii": "DA_GainGold",
+}
+
 ROLE_LABELS: dict[str, str] = {
     "DA_Role_MagicTank": "Magic Tank",
     "DA_Role_AttackTank": "Attack Tank",
@@ -126,21 +157,73 @@ ROLE_LABELS: dict[str, str] = {
     "DA_Role_AttackSpecialist_Time": "Attack Specialist",
 }
 
+_VERSION_NUM_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_RELEASE_VER_RE = re.compile(r"(\d+\.\d+)(?:\.(\d+))?")
 
-def get_snapshot_path() -> Path:
-    """Resolve the path to `data/snapshots/static_set19.json`."""
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _web_dir(override: Path | None = None) -> Path:
+    if override is not None:
+        return override
+    raw = os.getenv("WEB_DIR", "").strip()
+    if raw:
+        path = Path(raw)
+        return path if path.is_absolute() else (ROOT / path)
+    return ROOT / "web"
+
+
+def get_snapshot_path(env: str = "live") -> Path:
+    """Resolve the path to `data/snapshots/static_set19.json` (or PBE variant)."""
+    filename = "static_set19_pbe.json" if env == "pbe" else "static_set19.json"
     raw_dir = os.getenv("SNAPSHOT_DIR", "").strip()
     if raw_dir:
         base = Path(raw_dir)
         if not base.is_absolute():
             base = ROOT / base
-        return base / "static_set19.json"
-    return ROOT / "data" / "snapshots" / "static_set19.json"
+        return base / filename
+    return ROOT / "data" / "snapshots" / filename
 
 
 def safe_asset_id(raw_id: str) -> str:
     """Convert an entity ID into a deterministic filesystem/URL-safe token."""
     return re.sub(r"[^A-Za-z0-9_-]", "_", raw_id.strip())
+
+
+def parse_release_version(release: str | None) -> tuple[str, str]:
+    """Parse MetaTFT `_metadata.release` (e.g. `rls-19.2.0.6144448...`) -> (`19.2.0`, `19.2`)."""
+    if not release:
+        return "", ""
+    m = _RELEASE_VER_RE.search(str(release))
+    if not m:
+        return "", ""
+    patch = m.group(1)
+    micro = m.group(2)
+    full_ver = f"{patch}.{micro}" if micro is not None else patch
+    return full_ver, patch
+
+
+def resolve_icon_url(
+    kind: str,
+    sid: str,
+    online_url: str,
+    *,
+    web_dir: Path | None = None,
+) -> str:
+    """Prefer authentic local WebP when present on disk, otherwise return authentic online CDN URL."""
+    wdir = _web_dir(web_dir)
+    local_file = wdir / "static" / "assets" / kind / f"{sid}.webp"
+    if local_file.is_file() and local_file.stat().st_size > 0:
+        return f"/static/assets/{kind}/{sid}.webp"
+    return online_url or f"/static/assets/{kind}/{sid}.webp"
+
+
+def ddragon_img_url(dd_version: str, group: str, filename: str) -> str:
+    """Construct a properly URL-encoded Riot Data Dragon CDN icon URL (`+` -> `%2B`)."""
+    encoded = quote(filename, safe="")
+    return f"{DDRAGON_CDN_BASE}/{dd_version}/img/{group}/{encoded}"
 
 
 def strip_accents(text: str) -> str:
@@ -195,7 +278,6 @@ def _format_series(values: list[float], fmt: str | None = None, precision: int |
     """Format star-level values (1/2/3-star) concisely, collapsing constant series."""
     if not values:
         return ""
-    # Champions typically carry 3 playable star levels (+ optional 4-star); show 1..3 when distinct.
     trimmed = values[:3] if len(values) >= 3 else values
     rendered = [_format_number(float(v), fmt=fmt, precision=precision) for v in trimmed]
     if len(set(rendered)) == 1:
@@ -231,13 +313,11 @@ def _extract_curve_series(
     if column is not None:
         if column in by_star:
             return [by_star[column]]
-        # Nearest lower key <= column
         candidates = [k for k in sorted(by_star) if k <= column]
         if candidates:
             return [by_star[candidates[-1]]]
         return [next(iter(by_star.values()))]
 
-    # Expand star levels 1..3 if sparse (e.g. [[1, 6], [4, 6]] -> [6, 6, 6])
     max_star = max(by_star)
     if max_star <= 1:
         return [by_star[max_star]]
@@ -298,7 +378,6 @@ def clean_tft_text(
     text = raw.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"<TFTCurveTable\b[^>]*/?>", replace_curve, text, flags=re.IGNORECASE)
     text = re.sub(r"<TFTAttribute\b[^>]*/?>", replace_attr, text, flags=re.IGNORECASE)
-    # Remove dynamic in-game "Current: ..." / "Hiện tại: ..." counter lines that only apply mid-match.
     text = re.sub(
         r"(?:<Rules>)?\s*(?:Current|Hiện tại):[^\n]*(?:</>|)",
         "",
@@ -358,33 +437,96 @@ def _classify_item(item_id: str, name_en: str, tags: list[str], components: list
     return "special"
 
 
+def _normalize_augments_dict(
+    raw_augments: dict[str, Augment] | dict[str, str] | list[Augment] | list[dict[str, Any]],
+    augment_en: dict[str, str] | None = None,
+) -> dict[str, Augment]:
+    """Normalize either structured Augment objects or legacy {id: name_vi} mappings."""
+    en_map = augment_en or {}
+    out: dict[str, Augment] = {}
+    if isinstance(raw_augments, list):
+        for entry in raw_augments:
+            aug = entry if isinstance(entry, Augment) else Augment.model_validate(entry)
+            out[aug.id] = aug
+        return out
+
+    for aid, val in (raw_augments or {}).items():
+        if isinstance(val, Augment):
+            out[aid] = val
+        elif isinstance(val, dict):
+            item = dict(val)
+            item.setdefault("id", str(aid))
+            out[str(aid)] = Augment.model_validate(item)
+        else:
+            name_vi = str(val or aid)
+            name_en = str(en_map.get(str(aid)) or name_vi)
+            sid = safe_asset_id(str(aid))
+            out[str(aid)] = Augment(
+                id=str(aid),
+                name=name_vi,
+                name_en=name_en,
+                name_vi=name_vi,
+                icon_url=f"/static/assets/augments/{sid}.webp",
+                online_icon_url="",
+            )
+    return out
+
+
 class StaticCatalog:
-    """In-memory Set 19 catalog with fast resolution and trait calculation."""
+    """In-memory Set 19 catalog (Live or PBE) with fast resolution and trait calculation."""
 
     def __init__(
         self,
         champions: dict[str, Champion],
         traits: dict[str, Trait],
         items: dict[str, Item],
-        augments: dict[str, str],
+        augments: dict[str, Augment] | dict[str, str] | list[Augment],
         *,
         set_number: int = TFT_SET,
         set_name: str = TFT_SET_NAME,
-        patch: str = TFT_PATCH,
+        patch: str = "",
         updated_at: str = "",
         champion_aliases: dict[str, str] | None = None,
         augment_en: dict[str, str] | None = None,
+        ddragon_version: str = "",
+        ddragon_prev_version: str = "",
+        live_version: str = "",
+        live_release: str = "",
+        pbe_version: str = "",
+        pbe_release: str = "",
+        live_etag: str = "",
+        live_last_modified: str = "",
+        pbe_etag: str = "",
+        pbe_last_modified: str = "",
+        synced_at: str = "",
+        env: Literal["live", "pbe"] = "live",
     ) -> None:
         self.set = set_number
         self.set_name = set_name
         self.patch = patch
-        self.updated_at = updated_at or datetime.now(timezone.utc).isoformat()
+        self.updated_at = updated_at or _utc_now_iso()
+        self.synced_at = synced_at or self.updated_at
+        self.ddragon_version = ddragon_version
+        self.ddragon_prev_version = ddragon_prev_version
+        self.live_version = live_version
+        self.live_release = live_release
+        self.pbe_version = pbe_version
+        self.pbe_release = pbe_release
+        self.live_etag = live_etag
+        self.live_last_modified = live_last_modified
+        self.pbe_etag = pbe_etag
+        self.pbe_last_modified = pbe_last_modified
+        self.env: Literal["live", "pbe"] = env
+
         self.champions = champions
         self.traits = traits
         self.items = items
-        self.augments = augments
+        self.augments: dict[str, Augment] = _normalize_augments_dict(augments, augment_en=augment_en)
         self._champion_aliases = champion_aliases or {}
-        self._augment_en = augment_en or {}
+        self._augment_en: dict[str, str] = {
+            aid: (aug.name_en or aug.name)
+            for aid, aug in self.augments.items()
+        }
 
         self._champ_exact: dict[str, Champion] = {}
         self._champ_compact: dict[str, Champion] = {}
@@ -393,7 +535,8 @@ class StaticCatalog:
         self._trait_compact: dict[str, Trait] = {}
         self._item_exact: dict[str, Item] = {}
         self._item_compact: dict[str, Item] = {}
-        self._augment_index: dict[str, str] = {}
+        self._augment_exact: dict[str, Augment] = {}
+        self._augment_compact: dict[str, Augment] = {}
         self._build_indexes()
 
     def _build_indexes(self) -> None:
@@ -413,7 +556,6 @@ class StaticCatalog:
                 if c_label:
                     self._champ_compact.setdefault(c_label, champ)
 
-        # Register explicit assetName/characterName aliases (e.g., DA_Ahri19 -> DA_19_Ahri)
         for alias, cid in self._champion_aliases.items():
             champ = self.champions.get(cid)
             if not champ:
@@ -421,7 +563,6 @@ class StaticCatalog:
             self._champ_exact.setdefault(alias.lower(), champ)
             self._champ_compact.setdefault(compact_key(alias), champ)
 
-        # Register stripped ID fallbacks only when unambiguous (low priority)
         for cid, champ in self.champions.items():
             stripped = re.sub(r"^(?:da_19_|da_|tft19_|tft_)", "", cid.lower())
             stripped = re.sub(r"(?:_?19)$", "", stripped)
@@ -482,21 +623,41 @@ class StaticCatalog:
                 self._item_compact[compact_key(alias)] = item
 
         # 4. Augments
-        for aid, name_vi in self.augments.items():
-            display = name_vi or self._augment_en.get(aid) or aid
-            self._augment_index[aid] = display
-            self._augment_index[aid.lower()] = display
-            self._augment_index[compact_key(aid)] = display
-            stripped = re.sub(r"^(?:da_19_|da_|tft19_augment_|tft_augment_|tft_)", "", aid.lower())
+        for aid, aug in self.augments.items():
+            self._augment_exact[aid] = aug
+            self._augment_exact[aid.lower()] = aug
+            self._augment_compact[compact_key(aid)] = aug
+
+            stripped = re.sub(r"^(?:da_19_|da_18_|da_|tft19_augment_|tft_augment_|tft_)", "", aid.lower())
             if stripped:
-                self._augment_index.setdefault(compact_key(stripped), display)
-            if name_vi:
-                self._augment_index.setdefault(norm_text(name_vi), display)
-                self._augment_index.setdefault(compact_key(name_vi), display)
-            name_en = self._augment_en.get(aid)
-            if name_en:
-                self._augment_index.setdefault(norm_text(name_en), display)
-                self._augment_index.setdefault(compact_key(name_en), display)
+                self._augment_compact.setdefault(compact_key(stripped), aug)
+
+            for label in (aug.name, aug.name_vi, aug.name_en, *aug.aliases):
+                if not label:
+                    continue
+                n_label = norm_text(label)
+                c_label = compact_key(label)
+                if n_label:
+                    self._augment_exact.setdefault(n_label, aug)
+                if c_label:
+                    self._augment_compact.setdefault(c_label, aug)
+
+        for alias, aid in AUGMENT_ALIASES.items():
+            aug = self.augments.get(aid)
+            if aug:
+                self._augment_compact[compact_key(alias)] = aug
+
+    def refresh_local_icon_urls(self, web_dir: Path | None = None) -> None:
+        """Re-check local WebP availability on disk so icon_url stays 100% accurate."""
+        wdir = _web_dir(web_dir)
+        for cid, champ in self.champions.items():
+            champ.icon_url = resolve_icon_url("champions", safe_asset_id(cid), champ.online_icon_url, web_dir=wdir)
+        for tid, trait in self.traits.items():
+            trait.icon_url = resolve_icon_url("traits", safe_asset_id(tid), trait.online_icon_url, web_dir=wdir)
+        for iid, item in self.items.items():
+            item.icon_url = resolve_icon_url("items", safe_asset_id(iid), item.online_icon_url, web_dir=wdir)
+        for aid, aug in self.augments.items():
+            aug.icon_url = resolve_icon_url("augments", safe_asset_id(aid), aug.online_icon_url, web_dir=wdir)
 
     def resolve_champion(self, ref: str) -> Champion | None:
         """Resolve a champion by canonical ID, legacy/short ID, EN/VI name, unaccented VI, or slug."""
@@ -522,7 +683,6 @@ class StaticCatalog:
         if c_key in self._champ_fallback:
             return self._champ_fallback[c_key]
 
-        # Dynamic prefix/suffix stripping for unseen source prefixes (TFT19_*, DA_19_*, etc.)
         dyn = re.sub(r"^(?:da19|da|tft19|tft|set19)", "", c_key)
         dyn = re.sub(r"19$", "", dyn)
         if dyn:
@@ -587,6 +747,39 @@ class StaticCatalog:
             return self._item_compact[dyn]
         return None
 
+    def resolve_augment_obj(self, ref: str) -> Augment | None:
+        """Resolve an augment by canonical ID, EN/VI name, alias, or stripped ID."""
+        if not ref or not isinstance(ref, str):
+            return None
+        raw = ref.strip()
+        if not raw:
+            return None
+
+        if raw in self._augment_exact:
+            return self._augment_exact[raw]
+        low = raw.lower()
+        if low in self._augment_exact:
+            return self._augment_exact[low]
+
+        n_key = norm_text(raw)
+        if n_key in self._augment_exact:
+            return self._augment_exact[n_key]
+
+        c_key = compact_key(raw)
+        if c_key in self._augment_compact:
+            return self._augment_compact[c_key]
+
+        # Handle trailing tier qualifier (e.g. "Bundle O Shrooms Gold" / "Silver" / "Prismatic")
+        no_tier = re.sub(r"(?:gold|silver|prismatic)$", "", c_key)
+        if no_tier and no_tier != c_key and no_tier in self._augment_compact:
+            return self._augment_compact[no_tier]
+
+        dyn = re.sub(r"^(?:da19|da18|da|tft19augment|tftaugment|tft)", "", c_key)
+        if dyn and dyn in self._augment_compact:
+            return self._augment_compact[dyn]
+
+        return None
+
     def resolve_augment(self, ref: str) -> str:
         """Resolve an augment ID/name to its canonical localized display name, or clean input fallback."""
         if not ref or not isinstance(ref, str):
@@ -595,27 +788,12 @@ class StaticCatalog:
         if not raw:
             return ""
 
-        if raw in self._augment_index:
-            return self._augment_index[raw]
-        low = raw.lower()
-        if low in self._augment_index:
-            return self._augment_index[low]
+        aug = self.resolve_augment_obj(raw)
+        if aug is not None:
+            return aug.name
 
-        n_key = norm_text(raw)
-        if n_key in self._augment_index:
-            return self._augment_index[n_key]
-
-        c_key = compact_key(raw)
-        if c_key in self._augment_index:
-            return self._augment_index[c_key]
-
-        dyn = re.sub(r"^(?:da19|da|tft19augment|tftaugment|tft)", "", c_key)
-        if dyn and dyn in self._augment_index:
-            return self._augment_index[dyn]
-
-        # Clean human-readable fallback if an unknown augment ID appears
         if raw.startswith(("DA_", "TFT_")):
-            cleaned = re.sub(r"^(?:DA_19_|DA_|TFT19_Augment_|TFT_Augment_|TFT_)", "", raw)
+            cleaned = re.sub(r"^(?:DA_19_|DA_18_|DA_|TFT19_Augment_|TFT_Augment_|TFT_)", "", raw)
             return re.sub(r"(?<!^)([A-Z])", r" \1", cleaned).replace("_", " ").strip()
         return raw
 
@@ -646,6 +824,7 @@ class StaticCatalog:
                     active_breakpoint=active_bp,
                     breakpoints=list(trait.breakpoints),
                     icon_url=trait.icon_url,
+                    online_icon_url=trait.online_icon_url,
                 )
             )
 
@@ -660,64 +839,183 @@ class StaticCatalog:
         return summaries
 
     def to_snapshot_dict(self) -> dict[str, Any]:
-        """Serialize the static catalog into a JSON-safe snapshot dict (zero external URLs)."""
+        """Serialize the static catalog into a JSON-safe snapshot dict."""
         return {
+            "env": self.env,
             "set": self.set,
             "set_name": self.set_name,
             "patch": self.patch,
-            "ddragon_version": DDRAGON_VERSION,
+            "ddragon_version": self.ddragon_version,
+            "ddragon_prev_version": self.ddragon_prev_version,
+            "live_version": self.live_version,
+            "live_release": self.live_release,
+            "pbe_version": self.pbe_version,
+            "pbe_release": self.pbe_release,
+            "live_etag": self.live_etag,
+            "live_last_modified": self.live_last_modified,
+            "pbe_etag": self.pbe_etag,
+            "pbe_last_modified": self.pbe_last_modified,
             "updated_at": self.updated_at,
+            "synced_at": self.synced_at,
             "champions": [c.model_dump() for c in sorted(self.champions.values(), key=lambda x: (x.cost, x.name))],
             "traits": [t.model_dump() for t in sorted(self.traits.values(), key=lambda x: x.name)],
             "items": [i.model_dump() for i in sorted(self.items.values(), key=lambda x: (x.category, x.name))],
-            "augments": dict(sorted(self.augments.items())),
+            "augments": [a.model_dump() for a in sorted(self.augments.values(), key=lambda x: x.name)],
+            "augment_map": {aid: aug.name for aid, aug in sorted(self.augments.items())},
             "augment_en": dict(sorted(self._augment_en.items())),
             "champion_aliases": dict(sorted(self._champion_aliases.items())),
         }
 
     @classmethod
     def from_snapshot_dict(cls, payload: dict[str, Any]) -> StaticCatalog:
-        """Hydrate a StaticCatalog from a serialized snapshot dict."""
+        """Hydrate a StaticCatalog from a serialized snapshot dict (supports legacy & enriched formats)."""
         champions = {c["id"]: Champion.model_validate(c) for c in payload.get("champions", [])}
         traits = {t["id"]: Trait.model_validate(t) for t in payload.get("traits", [])}
         items = {i["id"]: Item.model_validate(i) for i in payload.get("items", [])}
-        augments = {str(k): str(v) for k, v in (payload.get("augments") or {}).items()}
+        raw_augments = payload.get("augments")
         augment_en = {str(k): str(v) for k, v in (payload.get("augment_en") or {}).items()}
         champion_aliases = {str(k): str(v) for k, v in (payload.get("champion_aliases") or {}).items()}
-        return cls(
+        env_raw = str(payload.get("env") or "live")
+        env: Literal["live", "pbe"] = "pbe" if env_raw == "pbe" else "live"
+
+        catalog = cls(
             champions=champions,
             traits=traits,
             items=items,
-            augments=augments,
+            augments=raw_augments if raw_augments is not None else {},
             set_number=int(payload.get("set", TFT_SET)),
             set_name=str(payload.get("set_name", TFT_SET_NAME)),
-            patch=str(payload.get("patch", TFT_PATCH)),
-            updated_at=str(payload.get("updated_at", "")),
+            patch=str(payload.get("patch") or ""),
+            updated_at=str(payload.get("updated_at") or ""),
+            synced_at=str(payload.get("synced_at") or payload.get("updated_at") or ""),
             champion_aliases=champion_aliases,
             augment_en=augment_en,
+            ddragon_version=str(payload.get("ddragon_version") or ""),
+            ddragon_prev_version=str(payload.get("ddragon_prev_version") or ""),
+            live_version=str(payload.get("live_version") or ""),
+            live_release=str(payload.get("live_release") or ""),
+            pbe_version=str(payload.get("pbe_version") or ""),
+            pbe_release=str(payload.get("pbe_release") or ""),
+            live_etag=str(payload.get("live_etag") or ""),
+            live_last_modified=str(payload.get("live_last_modified") or ""),
+            pbe_etag=str(payload.get("pbe_etag") or ""),
+            pbe_last_modified=str(payload.get("pbe_last_modified") or ""),
+            env=env,
         )
+        return catalog
+
+
+async def discover_ddragon_versions(
+    client: httpx.AsyncClient | None = None,
+    timeout_seconds: float = 15.0,
+) -> tuple[str, str]:
+    """Dynamically fetch latest and previous Riot Data Dragon versions (IPv4)."""
+    override = os.getenv("TFT_DDRAGON_VERSION", "").strip()
+    headers = {"User-Agent": os.getenv("USER_AGENT", "TFT-Live-Guide/2.0 (+local-analytics)")}
+
+    async def _fetch(c: httpx.AsyncClient) -> list[str]:
+        resp = await c.get(DDRAGON_VERSIONS_URL)
+        resp.raise_for_status()
+        raw = resp.json()
+        if not isinstance(raw, list):
+            raise ValueError("Unexpected DDragon versions.json payload")
+        return [str(v) for v in raw if isinstance(v, str) and _VERSION_NUM_RE.match(v)]
+
+    if client is not None:
+        versions = await _fetch(client)
+    else:
+        async with httpx.AsyncClient(
+            timeout=timeout_seconds,
+            headers=headers,
+            follow_redirects=True,
+            transport=make_async_transport(),
+        ) as own_client:
+            versions = await _fetch(own_client)
+
+    if not versions:
+        raise RuntimeError("No valid numeric versions returned by Riot Data Dragon")
+
+    if override:
+        latest = override
+        if override in versions:
+            idx = versions.index(override)
+            prev = versions[idx + 1] if idx + 1 < len(versions) else versions[-1]
+        else:
+            prev = versions[0]
+        return latest, prev
+
+    latest = versions[0]
+    prev = versions[1] if len(versions) > 1 else versions[0]
+    return latest, prev
+
+
+async def check_upstream_version_fingerprint(
+    timeout_seconds: float = 12.0,
+) -> dict[str, str]:
+    """Lightweight version probe: DDragon versions.json + HEAD ETags on MetaTFT live/PBE."""
+    headers = {"User-Agent": os.getenv("USER_AGENT", "TFT-Live-Guide/2.0 (+local-analytics)")}
+    async with httpx.AsyncClient(
+        timeout=timeout_seconds,
+        headers=headers,
+        follow_redirects=True,
+        transport=make_async_transport(),
+    ) as client:
+        dd_task = discover_ddragon_versions(client=client, timeout_seconds=timeout_seconds)
+        live_head_task = client.head(MT_LIVE_EN_URL)
+        pbe_head_task = client.head(MT_PBE_EN_URL)
+        dd_res, live_head, pbe_head = await asyncio.gather(
+            dd_task, live_head_task, pbe_head_task, return_exceptions=True
+        )
+
+    out: dict[str, str] = {
+        "ddragon_version": "",
+        "ddragon_prev_version": "",
+        "live_etag": "",
+        "live_last_modified": "",
+        "pbe_etag": "",
+        "pbe_last_modified": "",
+    }
+    if not isinstance(dd_res, Exception):
+        out["ddragon_version"], out["ddragon_prev_version"] = dd_res
+    if isinstance(live_head, httpx.Response) and live_head.status_code < 400:
+        out["live_etag"] = live_head.headers.get("etag", "")
+        out["live_last_modified"] = live_head.headers.get("last-modified", "")
+    if isinstance(pbe_head, httpx.Response) and pbe_head.status_code < 400:
+        out["pbe_etag"] = pbe_head.headers.get("etag", "")
+        out["pbe_last_modified"] = pbe_head.headers.get("last-modified", "")
+    return out
 
 
 def _disambiguate_champion_names(
+    champ_ids: list[str],
     dd_champ_en: dict[str, Any],
     dd_champ_vi: dict[str, Any],
     mt_units_en: dict[str, dict[str, Any]],
+    mt_units_vi: dict[str, dict[str, Any]],
     traits_by_id: dict[str, Trait],
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Disambiguate duplicate champion names (e.g. Akali K/DA vs True Damage) via distinguishing trait."""
     en_counts: dict[str, int] = {}
     vi_counts: dict[str, int] = {}
-    for cid, entry in dd_champ_en.items():
-        en_name = str(entry.get("name") or cid).strip()
-        vi_name = str((dd_champ_vi.get(cid) or {}).get("name") or en_name).strip()
+    raw_en: dict[str, str] = {}
+    raw_vi: dict[str, str] = {}
+    for cid in champ_ids:
+        d_en = dd_champ_en.get(cid) or {}
+        d_vi = dd_champ_vi.get(cid) or {}
+        m_en = mt_units_en.get(cid) or {}
+        m_vi = mt_units_vi.get(cid) or {}
+        en_name = str(d_en.get("name") or m_en.get("name") or cid).strip()
+        vi_name = str(d_vi.get("name") or m_vi.get("name") or en_name).strip()
+        raw_en[cid] = en_name
+        raw_vi[cid] = vi_name
         en_counts[en_name] = en_counts.get(en_name, 0) + 1
         vi_counts[vi_name] = vi_counts.get(vi_name, 0) + 1
 
     resolved_en: dict[str, str] = {}
     resolved_vi: dict[str, str] = {}
-    for cid, entry in dd_champ_en.items():
-        en_name = str(entry.get("name") or cid).strip()
-        vi_name = str((dd_champ_vi.get(cid) or {}).get("name") or en_name).strip()
+    for cid in champ_ids:
+        en_name = raw_en[cid]
+        vi_name = raw_vi[cid]
         unit_traits = list((mt_units_en.get(cid) or {}).get("traitApiNames") or [])
         primary_tid = unit_traits[0] if unit_traits else ""
         trait = traits_by_id.get(primary_tid)
@@ -732,27 +1030,107 @@ def _disambiguate_champion_names(
     return resolved_en, resolved_vi
 
 
+def _extract_champion_stats(raw_stats: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(raw_stats, dict):
+        return {}
+    keys = ("hp", "armor", "magicResist", "damage", "attackSpeed", "mana", "initialMana", "range", "critChance", "critMultiplier")
+    out: dict[str, Any] = {}
+    for k in keys:
+        val = raw_stats.get(k)
+        if val is not None:
+            out[k] = round(val, 4) if isinstance(val, float) else val
+    return out
+
+
 async def build_static_catalog_from_remote(
     timeout_seconds: float = 30.0,
+    *,
+    env: Literal["live", "pbe"] = "live",
+    web_dir: Path | None = None,
 ) -> tuple[StaticCatalog, dict[str, dict[str, str]]]:
-    """Fetch Set 19 metadata from Riot Data Dragon 16.24.1 and MetaTFT lookups."""
-    urls = {
-        "dd_champ_en": DD_CHAMP_EN_URL,
-        "dd_champ_vi": DD_CHAMP_VI_URL,
-        "dd_trait_en": DD_TRAIT_EN_URL,
-        "dd_trait_vi": DD_TRAIT_VI_URL,
-        "dd_item_en": DD_ITEM_EN_URL,
-        "dd_item_vi": DD_ITEM_VI_URL,
-        "mt_en": MT_EN_URL,
-        "mt_vi": MT_VI_URL,
-    }
+    """Fetch Set 19 metadata dynamically from Riot Data Dragon + MetaTFT Live/PBE lookups (IPv4)."""
     headers = {"User-Agent": os.getenv("USER_AGENT", "TFT-Live-Guide/2.0 (+local-analytics)")}
-    raw: dict[str, Any] = {}
-    async with httpx.AsyncClient(timeout=timeout_seconds, headers=headers, follow_redirects=True) as client:
-        for key, url in urls.items():
+    async with httpx.AsyncClient(
+        timeout=timeout_seconds,
+        headers=headers,
+        follow_redirects=True,
+        transport=make_async_transport(),
+    ) as client:
+        dd_version, dd_prev_version = await discover_ddragon_versions(client=client, timeout_seconds=timeout_seconds)
+        dd_base = f"{DDRAGON_CDN_BASE}/{dd_version}"
+        mt_en_url = MT_PBE_EN_URL if env == "pbe" else MT_LIVE_EN_URL
+        mt_vi_url = MT_PBE_VI_URL if env == "pbe" else MT_LIVE_VI_URL
+
+        urls = {
+            "dd_champ_en": f"{dd_base}/data/en_US/tft-champion.json",
+            "dd_champ_vi": f"{dd_base}/data/vi_VN/tft-champion.json",
+            "dd_trait_en": f"{dd_base}/data/en_US/tft-trait.json",
+            "dd_trait_vi": f"{dd_base}/data/vi_VN/tft-trait.json",
+            "dd_item_en": f"{dd_base}/data/en_US/tft-item.json",
+            "dd_item_vi": f"{dd_base}/data/vi_VN/tft-item.json",
+            "dd_aug_en": f"{dd_base}/data/en_US/tft-augments.json",
+            "dd_aug_vi": f"{dd_base}/data/vi_VN/tft-augments.json",
+            "mt_en": mt_en_url,
+            "mt_vi": mt_vi_url,
+        }
+
+        async def _get_entry(key: str, url: str) -> tuple[str, Any, dict[str, str]]:
             resp = await client.get(url)
             resp.raise_for_status()
-            raw[key] = resp.json()
+            return key, resp.json(), {
+                "etag": resp.headers.get("etag", ""),
+                "last_modified": resp.headers.get("last-modified", ""),
+            }
+
+        # Also fetch companion env metadata (PBE release when building live, or live release when building PBE)
+        other_mt_url = MT_LIVE_EN_URL if env == "pbe" else MT_PBE_EN_URL
+
+        primary_items = list(urls.items())
+        fetched_primary = await asyncio.gather(
+            *[_get_entry(k, u) for k, u in primary_items],
+        )
+        other_result: tuple[str, Any, dict[str, str]] | None = None
+        try:
+            other_result = await _get_entry("mt_other_en", other_mt_url)
+        except Exception as exc:
+            log.warning("companion lookup %s unavailable: %s", other_mt_url, exc)
+
+    raw: dict[str, Any] = {}
+    meta_headers: dict[str, dict[str, str]] = {}
+    for key, data, hdrs in fetched_primary:
+        raw[key] = data
+        meta_headers[key] = hdrs
+    if other_result is not None:
+        key, data, hdrs = other_result
+        raw[key] = data
+        meta_headers[key] = hdrs
+
+    mt_en_meta = raw["mt_en"].get("_metadata") or {}
+    mt_other_meta = (raw.get("mt_other_en") or {}).get("_metadata") or {}
+
+    if env == "live":
+        live_release = str(mt_en_meta.get("release") or "")
+        pbe_release = str(mt_other_meta.get("release") or "")
+        live_etag = meta_headers["mt_en"]["etag"]
+        live_lm = meta_headers["mt_en"]["last_modified"]
+        pbe_etag = meta_headers.get("mt_other_en", {}).get("etag", "")
+        pbe_lm = meta_headers.get("mt_other_en", {}).get("last_modified", "")
+    else:
+        pbe_release = str(mt_en_meta.get("release") or "")
+        live_release = str(mt_other_meta.get("release") or "")
+        pbe_etag = meta_headers["mt_en"]["etag"]
+        pbe_lm = meta_headers["mt_en"]["last_modified"]
+        live_etag = meta_headers.get("mt_other_en", {}).get("etag", "")
+        live_lm = meta_headers.get("mt_other_en", {}).get("last_modified", "")
+
+    live_version, live_patch = parse_release_version(live_release)
+    pbe_version, pbe_patch = parse_release_version(pbe_release)
+
+    env_patch_override = os.getenv("TFT_PATCH", "").strip()
+    if env == "pbe":
+        resolved_patch = pbe_patch or live_patch or env_patch_override
+    else:
+        resolved_patch = env_patch_override or live_patch or pbe_patch
 
     dd_champ_en: dict[str, Any] = raw["dd_champ_en"]["data"]
     dd_champ_vi: dict[str, Any] = raw["dd_champ_vi"]["data"]
@@ -760,6 +1138,8 @@ async def build_static_catalog_from_remote(
     dd_trait_vi: dict[str, Any] = raw["dd_trait_vi"]["data"]
     dd_item_en: dict[str, Any] = raw["dd_item_en"]["data"]
     dd_item_vi: dict[str, Any] = raw["dd_item_vi"]["data"]
+    dd_aug_en: dict[str, Any] = raw["dd_aug_en"]["data"]
+    dd_aug_vi: dict[str, Any] = raw["dd_aug_vi"]["data"]
 
     mt_units_en = {u["apiName"]: u for u in raw["mt_en"].get("units", []) if u.get("apiName")}
     mt_units_vi = {u["apiName"]: u for u in raw["mt_vi"].get("units", []) if u.get("apiName")}
@@ -768,11 +1148,19 @@ async def build_static_catalog_from_remote(
     mt_items_en = {i["apiName"]: i for i in raw["mt_en"].get("items", []) if i.get("apiName")}
     mt_items_vi = {i["apiName"]: i for i in raw["mt_vi"].get("items", []) if i.get("apiName")}
 
-    asset_sources: dict[str, dict[str, str]] = {"champions": {}, "traits": {}, "items": {}}
+    asset_sources: dict[str, dict[str, str]] = {
+        "champions": {},
+        "traits": {},
+        "items": {},
+        "augments": {},
+    }
+    wdir = _web_dir(web_dir)
 
-    # 1. Traits (canonical 50 traits from Data Dragon 16.24.1)
+    # 1. Traits (union of DDragon & MetaTFT so new PBE traits also appear automatically)
     traits: dict[str, Trait] = {}
-    for tid, d_en in dd_trait_en.items():
+    all_trait_ids = sorted(set(dd_trait_en.keys()) | set(mt_traits_en.keys()))
+    for tid in all_trait_ids:
+        d_en = dd_trait_en.get(tid) or {}
         d_vi = dd_trait_vi.get(tid) or {}
         m_en = mt_traits_en.get(tid) or {}
         m_vi = mt_traits_vi.get(tid) or {}
@@ -790,14 +1178,29 @@ async def build_static_catalog_from_remote(
         if not bps and tid in TRAIT_BREAKPOINT_OVERRIDES:
             bps = list(TRAIT_BREAKPOINT_OVERRIDES[tid])
 
-        raw_desc = m_vi.get("desc") or m_en.get("desc") or ""
-        curve_t = m_vi.get("curveTable") or m_en.get("curveTable")
-        curve_v = m_vi.get("curveValues") or m_en.get("curveValues")
-        desc = clean_tft_text(raw_desc, curve_table=curve_t, curve_values=curve_v)
+        desc_en = clean_tft_text(
+            m_en.get("desc") or "",
+            curve_table=m_en.get("curveTable"),
+            curve_values=m_en.get("curveValues"),
+        )
+        desc_vi = clean_tft_text(
+            m_vi.get("desc") or m_en.get("desc") or "",
+            curve_table=m_vi.get("curveTable") or m_en.get("curveTable"),
+            curve_values=m_vi.get("curveValues") or m_en.get("curveValues"),
+        )
 
         sid = safe_asset_id(tid)
-        img_full = (d_en.get("image") or {}).get("full") or f"{tid}.png"
-        asset_sources["traits"][sid] = f"{DD_BASE}/img/tft-trait/{img_full}"
+        # MetaTFT CDN provides crisp 256x256 trait PNGs; fall back to DDragon if needed.
+        img_full = (d_en.get("image") or {}).get("full") or ""
+        if tid in mt_traits_en:
+            online_url = f"{METATFT_CDN_BASE}/traits/{tid.lower()}.png"
+        elif img_full:
+            online_url = ddragon_img_url(dd_version, "tft-trait", img_full)
+        else:
+            online_url = f"{METATFT_CDN_BASE}/traits/{tid.lower()}.png"
+
+        asset_sources["traits"][sid] = online_url
+        icon_url = resolve_icon_url("traits", sid, online_url, web_dir=wdir)
 
         traits[tid] = Trait(
             id=tid,
@@ -805,18 +1208,25 @@ async def build_static_catalog_from_remote(
             name_en=name_en,
             name_vi=name_vi,
             breakpoints=bps,
-            icon_url=f"/static/assets/traits/{sid}.webp",
-            description=desc,
+            icon_url=icon_url,
+            online_icon_url=online_url,
+            description=desc_vi or desc_en,
+            description_en=desc_en,
+            description_vi=desc_vi or desc_en,
         )
 
-    # 2. Champions (strictly the 94 canonical Set 19 units from Data Dragon 16.24.1)
+    # 2. Champions (DDragon canonical units + any shopUnit=True in MetaTFT for PBE additions)
+    mt_shop_unit_ids = {cid for cid, u in mt_units_en.items() if u.get("shopUnit") is True}
+    all_champ_ids = sorted(set(dd_champ_en.keys()) | mt_shop_unit_ids)
+
     champ_names_en, champ_names_vi = _disambiguate_champion_names(
-        dd_champ_en, dd_champ_vi, mt_units_en, traits
+        all_champ_ids, dd_champ_en, dd_champ_vi, mt_units_en, mt_units_vi, traits
     )
     champions: dict[str, Champion] = {}
     champion_aliases: dict[str, str] = {}
 
-    for cid, d_en in dd_champ_en.items():
+    for cid in all_champ_ids:
+        d_en = dd_champ_en.get(cid) or {}
         m_en = mt_units_en.get(cid) or {}
         m_vi = mt_units_vi.get(cid) or {}
 
@@ -847,9 +1257,14 @@ async def build_static_catalog_from_remote(
 
         sid = safe_asset_id(cid)
         img_meta = d_en.get("image") or {}
-        # Prefer Data Dragon's 128x128 square portrait (`image.icon`) when available, falling back to `image.full`.
-        img_name = img_meta.get("icon") or img_meta.get("full") or f"{cid}.png"
-        asset_sources["champions"][sid] = f"{DD_BASE}/img/tft-champion/{img_name}"
+        img_name = img_meta.get("icon") or img_meta.get("full") or ""
+        if img_name:
+            online_url = ddragon_img_url(dd_version, "tft-champion", img_name)
+        else:
+            online_url = f"{METATFT_CDN_BASE}/champions/{cid.lower()}.png"
+
+        asset_sources["champions"][sid] = online_url
+        icon_url = resolve_icon_url("champions", sid, online_url, web_dir=wdir)
 
         for alias_name in m_en.get("assetNames") or []:
             if alias_name and alias_name != cid:
@@ -863,10 +1278,11 @@ async def build_static_catalog_from_remote(
             name=champ_names_vi[cid],
             name_en=champ_names_en[cid],
             name_vi=champ_names_vi[cid],
-            cost=int(d_en.get("cost") or m_en.get("cost") or 1),
+            cost=int(m_en.get("cost") if env == "pbe" and m_en.get("cost") else (d_en.get("cost") or m_en.get("cost") or 1)),
             traits=trait_ids,
             trait_names=trait_names,
-            icon_url=f"/static/assets/champions/{sid}.webp",
+            icon_url=icon_url,
+            online_icon_url=online_url,
             role=_format_role(m_en.get("role")),
             range=int(rng) if isinstance(rng, (int, float)) and rng > 0 else 1,
             skill=ChampionSkill(
@@ -876,9 +1292,10 @@ async def build_static_catalog_from_remote(
                 mana_max=mana_max,
             ),
             is_unlockable=bool(m_en.get("unlock")),
+            stats=_extract_champion_stats(stats),
         )
 
-    # 3. Items (all 171 Data Dragon items + extra Set 19 items/emblems in TFTSet19_latest)
+    # 3. Items (union of Data Dragon items + extra Set 19 items/emblems in MetaTFT)
     items: dict[str, Item] = {}
     all_item_ids = sorted(set(dd_item_en.keys()) | set(mt_items_en.keys()))
     for iid in all_item_ids:
@@ -892,46 +1309,162 @@ async def build_static_catalog_from_remote(
         components = [str(c) for c in (m_en.get("composition") or []) if c]
         tags = [str(t) for t in (m_en.get("tags") or []) if t]
 
-        raw_desc = m_vi.get("desc") or m_en.get("desc") or ""
-        desc = clean_tft_text(
-            raw_desc,
+        desc_en = clean_tft_text(
+            m_en.get("desc") or "",
+            curve_table=m_en.get("curveTable"),
+            curve_values=m_en.get("curveValues"),
+            attr_values=m_en.get("attributeValues"),
+        )
+        desc_vi = clean_tft_text(
+            m_vi.get("desc") or m_en.get("desc") or "",
             curve_table=m_vi.get("curveTable") or m_en.get("curveTable"),
             curve_values=m_vi.get("curveValues") or m_en.get("curveValues"),
             attr_values=m_vi.get("attributeValues") or m_en.get("attributeValues"),
         )
 
         sid = safe_asset_id(iid)
-        if iid in dd_item_en and (dd_item_en[iid].get("image") or {}).get("full"):
-            img_full = dd_item_en[iid]["image"]["full"]
-            asset_sources["items"][sid] = f"{DD_BASE}/img/tft-item/{img_full}"
+        img_full = (d_en.get("image") or {}).get("full") or ""
+        if img_full:
+            online_url = ddragon_img_url(dd_version, "tft-item", img_full)
         else:
-            # Items only present in TFTSet19_latest (e.g. DA_GlitterBomb19_Emblem, DA_Artifact_SnipersFocus)
-            asset_sources["items"][sid] = f"https://cdn.metatft.com/file/metatft/items/{iid.lower()}.png"
+            online_url = f"{METATFT_CDN_BASE}/items/{iid.lower()}.png"
+
+        asset_sources["items"][sid] = online_url
+        icon_url = resolve_icon_url("items", sid, online_url, web_dir=wdir)
 
         items[iid] = Item(
             id=iid,
             name=name_vi,
             name_en=name_en,
             name_vi=name_vi,
-            icon_url=f"/static/assets/items/{sid}.webp",
+            icon_url=icon_url,
+            online_icon_url=online_url,
             components=components,
-            desc=desc,
+            desc=desc_vi or desc_en,
+            desc_en=desc_en,
+            desc_vi=desc_vi or desc_en,
             category=_classify_item(iid, name_en, tags, components),
         )
 
-    # 4. Augments (372 Set 19 augments)
-    augments: dict[str, str] = {}
-    augment_en: dict[str, str] = {}
-    mt_aug_vi = {a["apiName"]: a for a in raw["mt_vi"].get("augments", []) if a.get("apiName")}
-    for aug in raw["mt_en"].get("augments", []):
-        aid = aug.get("apiName")
-        if not aid:
-            continue
-        name_en = str(aug.get("name") or aid).strip()
-        name_vi = str((mt_aug_vi.get(aid) or {}).get("name") or name_en).strip()
-        augments[aid] = name_vi
-        augment_en[aid] = name_en
+    # 4. Augments (union of all ~368+ Set 19 augments from DDragon + MetaTFT)
+    mt_augs_en_grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in raw["mt_en"].get("augments", []):
+        aid = row.get("apiName")
+        if aid:
+            mt_augs_en_grouped.setdefault(str(aid), []).append(row)
 
+    mt_augs_vi_grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in raw["mt_vi"].get("augments", []):
+        aid = row.get("apiName")
+        if aid:
+            mt_augs_vi_grouped.setdefault(str(aid), []).append(row)
+
+    augments: dict[str, Augment] = {}
+    all_aug_ids = sorted(set(dd_aug_en.keys()) | set(mt_augs_en_grouped.keys()))
+    for aid in all_aug_ids:
+        d_en = dd_aug_en.get(aid) or {}
+        d_vi = dd_aug_vi.get(aid) or {}
+        m_en_rows = mt_augs_en_grouped.get(aid) or []
+        m_vi_rows = mt_augs_vi_grouped.get(aid) or []
+
+        # Pick primary MetaTFT row matching DDragon name when duplicates exist, else first row
+        dd_en_name = str(d_en.get("name") or "").strip()
+        m_en_primary = next(
+            (r for r in m_en_rows if dd_en_name and str(r.get("name") or "").strip().lower() == dd_en_name.lower()),
+            m_en_rows[0] if m_en_rows else {},
+        )
+        m_vi_primary = next(
+            (
+                r
+                for r in m_vi_rows
+                if r.get("rarity") == m_en_primary.get("rarity") and r.get("rounds") == m_en_primary.get("rounds")
+            ),
+            m_vi_rows[0] if m_vi_rows else {},
+        )
+
+        name_en = str(d_en.get("name") or m_en_primary.get("name") or aid).strip()
+        name_vi = str(d_vi.get("name") or m_vi_primary.get("name") or name_en).strip()
+
+        tier = str(m_en_primary.get("rarity") or "").strip()
+        rounds_set: list[str] = []
+        for r in m_en_rows:
+            for rnd in r.get("rounds") or []:
+                s_rnd = str(rnd)
+                if s_rnd and s_rnd not in rounds_set:
+                    rounds_set.append(s_rnd)
+
+        mt_desc_en = clean_tft_text(
+            m_en_primary.get("desc") or "",
+            curve_table=m_en_primary.get("curveTable"),
+            curve_values=m_en_primary.get("curveValues"),
+            attr_values=m_en_primary.get("attributeValues"),
+        )
+        mt_desc_vi = clean_tft_text(
+            m_vi_primary.get("desc") or m_en_primary.get("desc") or "",
+            curve_table=m_vi_primary.get("curveTable") or m_en_primary.get("curveTable"),
+            curve_values=m_vi_primary.get("curveValues") or m_en_primary.get("curveValues"),
+            attr_values=m_vi_primary.get("attributeValues") or m_en_primary.get("attributeValues"),
+        )
+        dd_desc_en = clean_tft_text(d_en.get("description") or "")
+        dd_desc_vi = clean_tft_text(d_vi.get("description") or "")
+
+        if env == "pbe":
+            desc_en = mt_desc_en or dd_desc_en
+            desc_vi = mt_desc_vi or dd_desc_vi or desc_en
+        else:
+            desc_en = dd_desc_en or mt_desc_en
+            desc_vi = dd_desc_vi or mt_desc_vi or desc_en
+
+        # Collect variant aliases (handles duplicate apiNames & rarity-suffixed strings like "Bundle O Shrooms Gold/Silver")
+        aliases: list[str] = []
+        seen_alias: set[str] = {name_en.lower(), name_vi.lower()}
+        for rows in (m_en_rows, m_vi_rows):
+            for r in rows:
+                r_name = str(r.get("name") or "").strip()
+                if r_name and r_name.lower() not in seen_alias:
+                    aliases.append(r_name)
+                    seen_alias.add(r_name.lower())
+        if len(m_en_rows) > 1:
+            base_clean = re.sub(r"\s+(?:I+|II+|\+)$", "", name_en).strip()
+            for r in m_en_rows:
+                rarity = str(r.get("rarity") or "").strip()
+                if rarity and base_clean:
+                    for variant in (f"{base_clean} {rarity}", f"{base_clean.replace(chr(39), '')} {rarity}"):
+                        if variant.lower() not in seen_alias:
+                            aliases.append(variant)
+                            seen_alias.add(variant.lower())
+        if aid == "DA_BundleOShrooms":
+            for extra in ("Bundle O Shrooms Gold", "Bundle O Shrooms Silver"):
+                if extra.lower() not in seen_alias:
+                    aliases.append(extra)
+                    seen_alias.add(extra.lower())
+
+        sid = safe_asset_id(aid)
+        img_full = (d_en.get("image") or {}).get("full") or ""
+        if img_full:
+            online_url = ddragon_img_url(dd_version, "tft-augment", img_full)
+        else:
+            online_url = f"{METATFT_CDN_BASE}/augments/{aid.lower()}.png"
+
+        asset_sources["augments"][sid] = online_url
+        icon_url = resolve_icon_url("augments", sid, online_url, web_dir=wdir)
+
+        augments[aid] = Augment(
+            id=aid,
+            name=name_vi,
+            name_en=name_en,
+            name_vi=name_vi,
+            tier=tier,
+            desc=desc_vi or desc_en,
+            desc_en=desc_en,
+            desc_vi=desc_vi or desc_en,
+            rounds=rounds_set,
+            icon_url=icon_url,
+            online_icon_url=online_url,
+            aliases=aliases,
+        )
+
+    now_iso = _utc_now_iso()
     catalog = StaticCatalog(
         champions=champions,
         traits=traits,
@@ -939,17 +1472,28 @@ async def build_static_catalog_from_remote(
         augments=augments,
         set_number=TFT_SET,
         set_name=TFT_SET_NAME,
-        patch=TFT_PATCH,
-        updated_at=datetime.now(timezone.utc).isoformat(),
+        patch=resolved_patch,
+        updated_at=now_iso,
+        synced_at=now_iso,
         champion_aliases=champion_aliases,
-        augment_en=augment_en,
+        ddragon_version=dd_version,
+        ddragon_prev_version=dd_prev_version,
+        live_version=live_version,
+        live_release=live_release,
+        pbe_version=pbe_version,
+        pbe_release=pbe_release,
+        live_etag=live_etag,
+        live_last_modified=live_lm,
+        pbe_etag=pbe_etag,
+        pbe_last_modified=pbe_lm,
+        env=env,
     )
     return catalog, asset_sources
 
 
 def save_static_snapshot(catalog: StaticCatalog, path: Path | None = None) -> Path:
-    """Persist StaticCatalog atomically to `data/snapshots/static_set19.json`."""
-    target = path or get_snapshot_path()
+    """Persist StaticCatalog atomically to disk."""
+    target = path or get_snapshot_path(catalog.env)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".tmp")
     tmp.write_text(json.dumps(catalog.to_snapshot_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -957,63 +1501,213 @@ def save_static_snapshot(catalog: StaticCatalog, path: Path | None = None) -> Pa
     return target
 
 
-def load_static_snapshot(path: Path | None = None) -> StaticCatalog:
-    """Load StaticCatalog from `data/snapshots/static_set19.json`."""
-    target = path or get_snapshot_path()
+def load_static_snapshot(path: Path | None = None, *, env: str = "live") -> StaticCatalog:
+    """Load StaticCatalog from disk snapshot."""
+    target = path or get_snapshot_path(env)
     payload = json.loads(target.read_text(encoding="utf-8"))
-    return StaticCatalog.from_snapshot_dict(payload)
+    catalog = StaticCatalog.from_snapshot_dict(payload)
+    catalog.refresh_local_icon_urls()
+    return catalog
+
+
+def _is_trusted_icon_url(url: str) -> bool:
+    if not url:
+        return False
+    return url.startswith(TRUSTED_ICON_PREFIXES)
 
 
 def _snapshot_is_valid(catalog: StaticCatalog) -> bool:
-    """Sanity-check loaded snapshot counts and guarantee zero external icon URLs."""
+    """Sanity-check loaded snapshot counts and ensure authentic icon URLs."""
     if len(catalog.champions) < 90 or len(catalog.traits) < 45 or len(catalog.items) < 150:
         return False
-    for group in (catalog.champions.values(), catalog.traits.values(), catalog.items.values()):
+    if len(catalog.augments) < 300:
+        return False
+    # Require enriched metadata (online_icon_url + ddragon_version + structured augments)
+    if not catalog.ddragon_version:
+        return False
+    for group in (
+        catalog.champions.values(),
+        catalog.traits.values(),
+        catalog.items.values(),
+        catalog.augments.values(),
+    ):
         for obj in group:
-            if obj.icon_url.startswith(("http://", "https://")):
+            if not _is_trusted_icon_url(obj.icon_url):
+                return False
+            if obj.online_icon_url and not obj.online_icon_url.startswith(
+                ("https://ddragon.leagueoflegends.com/", "https://cdn.metatft.com/")
+            ):
                 return False
     return True
 
 
-_CATALOG_CACHE: tuple[float, StaticCatalog] | None = None
+def _snapshot_age_seconds(snap_path: Path, catalog: StaticCatalog) -> float:
+    """Compute elapsed seconds since catalog sync (prefers synced_at/updated_at over file mtime)."""
+    for ts in (catalog.synced_at, catalog.updated_at):
+        if ts:
+            try:
+                parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                return max(0.0, (datetime.now(timezone.utc) - parsed).total_seconds())
+            except ValueError:
+                pass
+    return max(0.0, time.time() - snap_path.stat().st_mtime)
 
 
-async def get_static_catalog(force_refresh: bool = False) -> StaticCatalog:
-    """Return the Set 19 StaticCatalog, reading from snapshot or fetching live when needed."""
-    global _CATALOG_CACHE
-    snap_path = get_snapshot_path()
+_CATALOG_CACHE: dict[str, tuple[float, float, StaticCatalog]] = {}
+# env -> (disk_mtime, last_upstream_check_monotonic, catalog)
+_VERSION_CHECK_COOLDOWN_SEC = 120.0
+
+
+async def _upstream_has_changed(catalog: StaticCatalog, env: Literal["live", "pbe"]) -> tuple[bool, dict[str, str]]:
+    """Return (changed, fingerprint) by comparing lightweight DDragon version + MetaTFT ETag."""
+    fp = await check_upstream_version_fingerprint(timeout_seconds=10.0)
+    dd_latest = fp.get("ddragon_version") or ""
+    if dd_latest and catalog.ddragon_version and dd_latest != catalog.ddragon_version:
+        log.info(
+            "upstream ddragon version changed: %s -> %s",
+            catalog.ddragon_version,
+            dd_latest,
+        )
+        return True, fp
+
+    if env == "live":
+        up_etag = fp.get("live_etag") or ""
+        if up_etag and catalog.live_etag and up_etag != catalog.live_etag:
+            log.info("upstream MetaTFT live lookup ETag changed")
+            return True, fp
+    else:
+        up_etag = fp.get("pbe_etag") or ""
+        if up_etag and catalog.pbe_etag and up_etag != catalog.pbe_etag:
+            log.info("upstream MetaTFT PBE lookup ETag changed")
+            return True, fp
+
+    return False, fp
+
+
+async def get_static_catalog(
+    force_refresh: bool = False,
+    *,
+    ttl_seconds: float | None = None,
+    check_upstream: bool = True,
+    env: Literal["live", "pbe"] = "live",
+) -> StaticCatalog:
+    """Return Set 19 StaticCatalog (Live or PBE), respecting TTL & automatic upstream version checks."""
+    snap_path = get_snapshot_path(env)
+    effective_ttl = (
+        float(ttl_seconds)
+        if ttl_seconds is not None
+        else float(os.getenv("STATIC_TTL_SECONDS", "21600"))
+    )
+
+    cached_catalog: StaticCatalog | None = None
+    last_check_at = 0.0
+    disk_mtime = 0.0
 
     if not force_refresh and snap_path.is_file():
-        mtime = snap_path.stat().st_mtime
-        if _CATALOG_CACHE is not None and _CATALOG_CACHE[0] == mtime:
-            return _CATALOG_CACHE[1]
-        catalog = load_static_snapshot(snap_path)
-        if _snapshot_is_valid(catalog):
-            _CATALOG_CACHE = (mtime, catalog)
-            return catalog
+        disk_mtime = snap_path.stat().st_mtime
+        mem = _CATALOG_CACHE.get(env)
+        if mem is not None and mem[0] == disk_mtime:
+            last_check_at = mem[1]
+            cached_catalog = mem[2]
+        else:
+            try:
+                loaded = load_static_snapshot(snap_path, env=env)
+                if _snapshot_is_valid(loaded):
+                    cached_catalog = loaded
+                    _CATALOG_CACHE[env] = (disk_mtime, 0.0, loaded)
+            except Exception as exc:
+                log.warning("failed to load static snapshot %s: %s", snap_path, exc)
+
+    if not force_refresh and cached_catalog is not None:
+        age = _snapshot_age_seconds(snap_path, cached_catalog)
+        now_mono = time.monotonic()
+        expired = effective_ttl > 0 and age >= effective_ttl
+
+        if not expired:
+            # Periodic lightweight upstream check so new patches sync automatically 1:1,
+            # while avoiding redundant probes when the disk snapshot was just synced.
+            recently_synced = age < _VERSION_CHECK_COOLDOWN_SEC
+            if check_upstream and not recently_synced and (now_mono - last_check_at) >= _VERSION_CHECK_COOLDOWN_SEC:
+                try:
+                    changed, _ = await _upstream_has_changed(cached_catalog, env)
+                    _CATALOG_CACHE[env] = (disk_mtime, now_mono, cached_catalog)
+                    if not changed:
+                        return cached_catalog
+                except Exception as exc:
+                    log.debug("upstream version check skipped (%s): %s", env, exc)
+                    _CATALOG_CACHE[env] = (disk_mtime, now_mono, cached_catalog)
+                    return cached_catalog
+            else:
+                return cached_catalog
 
     try:
-        catalog, _ = await build_static_catalog_from_remote()
+        catalog, _ = await build_static_catalog_from_remote(env=env)
         save_static_snapshot(catalog, snap_path)
-        _CATALOG_CACHE = (snap_path.stat().st_mtime, catalog)
+        new_mtime = snap_path.stat().st_mtime
+        _CATALOG_CACHE[env] = (new_mtime, time.monotonic(), catalog)
         return catalog
-    except Exception:
+    except Exception as exc:
+        if cached_catalog is not None:
+            log.warning("remote catalog refresh failed (%s), using cached snapshot: %s", env, exc)
+            return cached_catalog
         if snap_path.is_file():
-            catalog = load_static_snapshot(snap_path)
-            _CATALOG_CACHE = (snap_path.stat().st_mtime, catalog)
+            catalog = load_static_snapshot(snap_path, env=env)
+            _CATALOG_CACHE[env] = (snap_path.stat().st_mtime, time.monotonic(), catalog)
             return catalog
         raise
 
 
+async def get_pbe_catalog(
+    force_refresh: bool = False,
+    *,
+    ttl_seconds: float | None = None,
+    check_upstream: bool = True,
+) -> StaticCatalog:
+    """Convenience wrapper returning the Set 19 PBE StaticCatalog."""
+    effective_ttl = (
+        float(ttl_seconds)
+        if ttl_seconds is not None
+        else float(os.getenv("PBE_TTL_SECONDS", "3600"))
+    )
+    return await get_static_catalog(
+        force_refresh=force_refresh,
+        ttl_seconds=effective_ttl,
+        check_upstream=check_upstream,
+        env="pbe",
+    )
+
+
 __all__ = [
+    "AUGMENT_ALIASES",
+    "DDRAGON_CDN_BASE",
+    "DDRAGON_VERSIONS_URL",
+    "ITEM_ALIASES",
+    "METATFT_CDN_BASE",
+    "MT_EN_URL",
+    "MT_LIVE_EN_URL",
+    "MT_LIVE_VI_URL",
+    "MT_PBE_EN_URL",
+    "MT_PBE_VI_URL",
+    "MT_VI_URL",
+    "ROLE_LABELS",
     "StaticCatalog",
+    "TFT_SET",
+    "TFT_SET_NAME",
+    "TRAIT_ALIASES",
+    "TRAIT_BREAKPOINT_OVERRIDES",
     "build_static_catalog_from_remote",
+    "check_upstream_version_fingerprint",
     "clean_tft_text",
     "compact_key",
+    "ddragon_img_url",
+    "discover_ddragon_versions",
+    "get_pbe_catalog",
     "get_snapshot_path",
     "get_static_catalog",
     "load_static_snapshot",
     "norm_text",
+    "parse_release_version",
+    "resolve_icon_url",
     "safe_asset_id",
     "save_static_snapshot",
     "strip_accents",

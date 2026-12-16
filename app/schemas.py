@@ -17,7 +17,7 @@ class ChampionSkill(BaseModel):
 
 
 class Champion(BaseModel):
-    """Canonical Set 19 champion metadata with localized names and local icon."""
+    """Canonical Set 19 champion metadata with localized names and authentic icons."""
 
     id: str
     name: str
@@ -27,10 +27,12 @@ class Champion(BaseModel):
     traits: list[str]
     trait_names: list[str] = Field(default_factory=list)
     icon_url: str
+    online_icon_url: str = ""
     role: str = "carry"
     range: int = 1
     skill: ChampionSkill
     is_unlockable: bool = False
+    stats: dict[str, Any] = Field(default_factory=dict)
 
 
 class Trait(BaseModel):
@@ -42,7 +44,10 @@ class Trait(BaseModel):
     name_vi: str
     breakpoints: list[int]
     icon_url: str
+    online_icon_url: str = ""
     description: str = ""
+    description_en: str = ""
+    description_vi: str = ""
 
 
 class Item(BaseModel):
@@ -53,9 +58,29 @@ class Item(BaseModel):
     name_en: str
     name_vi: str
     icon_url: str
+    online_icon_url: str = ""
     components: list[str] = Field(default_factory=list)
     desc: str = ""
+    desc_en: str = ""
+    desc_vi: str = ""
     category: str = "craftable"
+
+
+class Augment(BaseModel):
+    """Canonical Set 19 augment metadata with rarity, descriptions, and authentic icons."""
+
+    id: str
+    name: str
+    name_en: str
+    name_vi: str
+    tier: str = ""
+    desc: str = ""
+    desc_en: str = ""
+    desc_vi: str = ""
+    rounds: list[str] = Field(default_factory=list)
+    icon_url: str = ""
+    online_icon_url: str = ""
+    aliases: list[str] = Field(default_factory=list)
 
 
 class CompTraitSummary(BaseModel):
@@ -67,6 +92,7 @@ class CompTraitSummary(BaseModel):
     active_breakpoint: int | None = None
     breakpoints: list[int] = Field(default_factory=list)
     icon_url: str
+    online_icon_url: str = ""
 
 
 class LevelStep(BaseModel):
@@ -99,7 +125,7 @@ class Comp(BaseModel):
     source: str
     sources_contributing: list[str] = Field(default_factory=list)
     stats_formula: str = ""
-    patch: str = "19.1c"
+    patch: str = ""
     fetched_at: str
 
 
@@ -144,7 +170,7 @@ class SourceStatus(BaseModel):
     ok: bool
     comps_count: int = 0
     latency_ms: int | None = None
-    patch: str = "19.1c"
+    patch: str = ""
     fetched_at: str | None = None
     error: str | None = None
 
@@ -155,13 +181,117 @@ class HealthResponse(BaseModel):
     ok: bool
     set: int = 19
     set_name: str = "Prismatic Tour"
-    patch: str = "19.1c"
+    patch: str = ""
+    live_version: str = ""
+    pbe_version: str = ""
+    ddragon_version: str = ""
+    ddragon_prev_version: str = ""
+    live_release: str = ""
+    pbe_release: str = ""
+    synced_at: str = ""
+    auto_sync_interval_sec: int = 900
     updated_at: str
     cache_ttl_seconds: int
     using_snapshot: bool
     assets_verified: bool
     counts: dict[str, int]
     sources: dict[str, SourceStatus]
+
+
+class DiffField(BaseModel):
+    """Single structured before/after field difference for PBE or patch comparison."""
+
+    field: str
+    label: str
+    before: Any = None
+    after: Any = None
+    direction: Literal["buff", "nerf", "added", "removed", "changed"] = "changed"
+
+
+class ChangeEntry(BaseModel):
+    """Normalized patch-note or PBE-diff entry mapped to a canonical catalog entity."""
+
+    id: str
+    category: Literal["champions", "traits", "items", "artifacts", "augments", "systems"]
+    name: str
+    name_en: str = ""
+    name_vi: str = ""
+    icon_url: str = ""
+    online_icon_url: str = ""
+    change_type: Literal["added", "removed", "buffed", "nerfed", "adjusted"] = "adjusted"
+    cost: int | None = None
+    tier: str | None = None
+    notes_vi: list[str] = Field(default_factory=list)
+    notes_en: list[str] = Field(default_factory=list)
+    diffs: list[DiffField] = Field(default_factory=list)
+
+
+class PatchNotesSection(BaseModel):
+    """Latest official Riot TFT patch notes merged with DDragon prev -> latest diff."""
+
+    patch: str = ""
+    title_vi: str = ""
+    title_en: str = ""
+    url_vi: str = ""
+    url_en: str = ""
+    published_at: str = ""
+    ddragon_from: str = ""
+    ddragon_to: str = ""
+    summary: dict[str, int] = Field(default_factory=dict)
+    champions: list[ChangeEntry] = Field(default_factory=list)
+    traits: list[ChangeEntry] = Field(default_factory=list)
+    items: list[ChangeEntry] = Field(default_factory=list)
+    artifacts: list[ChangeEntry] = Field(default_factory=list)
+    augments: list[ChangeEntry] = Field(default_factory=list)
+    systems: list[ChangeEntry] = Field(default_factory=list)
+
+
+class PbeDiffSection(BaseModel):
+    """Automated 1:1 diff between Live and PBE Set 19 game data."""
+
+    live_version: str = ""
+    pbe_version: str = ""
+    live_release: str = ""
+    pbe_release: str = ""
+    summary: dict[str, int] = Field(default_factory=dict)
+    champions: list[ChangeEntry] = Field(default_factory=list)
+    traits: list[ChangeEntry] = Field(default_factory=list)
+    items: list[ChangeEntry] = Field(default_factory=list)
+    artifacts: list[ChangeEntry] = Field(default_factory=list)
+    augments: list[ChangeEntry] = Field(default_factory=list)
+
+
+class PbeChangesResponse(BaseModel):
+    """Combined payload returned by GET /api/pbe-changes and web/data/pbe_changes.json."""
+
+    set: int = 19
+    set_name: str = "Prismatic Tour"
+    live_patch: str = ""
+    live_version: str = ""
+    pbe_version: str = ""
+    ddragon_version: str = ""
+    ddragon_prev_version: str = ""
+    updated_at: str = ""
+    patch_notes: PatchNotesSection
+    pbe_diff: PbeDiffSection
+
+
+class PbeCatalogResponse(BaseModel):
+    """Full PBE catalog returned by GET /api/pbe/catalog and web/data/pbe_catalog.json."""
+
+    env: Literal["pbe"] = "pbe"
+    set: int = 19
+    set_name: str = "Prismatic Tour"
+    patch: str = ""
+    version: str = ""
+    release: str = ""
+    ddragon_version: str = ""
+    updated_at: str = ""
+    counts: dict[str, int] = Field(default_factory=dict)
+    champions: list[Champion] = Field(default_factory=list)
+    traits: list[Trait] = Field(default_factory=list)
+    items: list[Item] = Field(default_factory=list)
+    augments: list[Augment] = Field(default_factory=list)
 
 
 class PlayerRankInfo(BaseModel):
@@ -190,9 +320,11 @@ class MatchUnit(BaseModel):
     cost: int = 1
     star: int = 1
     icon_url: str
+    online_icon_url: str = ""
     items: list[str] = Field(default_factory=list)
     item_names: list[str] = Field(default_factory=list)
     item_icons: list[str] = Field(default_factory=list)
+    item_online_icons: list[str] = Field(default_factory=list)
 
 
 class MatchTrait(BaseModel):
@@ -203,6 +335,7 @@ class MatchTrait(BaseModel):
     count: int
     style: int = 1
     icon_url: str
+    online_icon_url: str = ""
 
 
 class PlayerMatch(BaseModel):
@@ -217,13 +350,14 @@ class PlayerMatch(BaseModel):
     damage_dealt: int = 0
     duration_seconds: int = 0
     queue_name: str = "Xếp hạng"
-    patch: str = "19.1c"
+    patch: str = ""
     matched_comp_id: str | None = None
     matched_comp_name: str | None = None
     bis_alignment: float | None = None
     units: list[MatchUnit] = Field(default_factory=list)
     traits: list[MatchTrait] = Field(default_factory=list)
     augments: list[str] = Field(default_factory=list)
+    augment_ids: list[str] = Field(default_factory=list)
 
 
 class PlaystyleMetric(BaseModel):
@@ -281,16 +415,23 @@ class PlayerAnalysisResponse(BaseModel):
 
 
 __all__ = [
+    "Augment",
     "Champion",
     "ChampionSkill",
+    "ChangeEntry",
     "CoachingTip",
     "Comp",
     "CompTraitSummary",
+    "DiffField",
     "HealthResponse",
     "Item",
     "LevelStep",
     "MatchTrait",
     "MatchUnit",
+    "PatchNotesSection",
+    "PbeCatalogResponse",
+    "PbeChangesResponse",
+    "PbeDiffSection",
     "PlayerAnalysisResponse",
     "PlayerCompRecommendation",
     "PlayerMatch",

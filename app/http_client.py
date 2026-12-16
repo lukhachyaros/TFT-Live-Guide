@@ -75,6 +75,25 @@ def _looks_like_captcha(response: httpx.Response) -> bool:
     return any(marker in snippet for marker in _CAPTCHA_MARKERS)
 
 
+def _force_ipv4_enabled() -> bool:
+    raw = os.getenv("HTTP_FORCE_IPV4", "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def make_async_transport() -> httpx.AsyncHTTPTransport:
+    """Create an async httpx transport preferring IPv4 (avoids IPv6 stalls to DDragon)."""
+    if _force_ipv4_enabled():
+        return httpx.AsyncHTTPTransport(local_address="0.0.0.0")
+    return httpx.AsyncHTTPTransport()
+
+
+def make_sync_transport() -> httpx.HTTPTransport:
+    """Create a sync httpx transport preferring IPv4 (avoids IPv6 stalls to DDragon)."""
+    if _force_ipv4_enabled():
+        return httpx.HTTPTransport(local_address="0.0.0.0")
+    return httpx.HTTPTransport()
+
+
 class PoliteHttpClient:
     """Async HTTP client enforcing explicit User-Agent, per-host rate limits, and backoff."""
 
@@ -106,6 +125,7 @@ class PoliteHttpClient:
         self.max_retries = max(0, int(max_retries))
         self.backoff_base = max(0.1, float(backoff_base))
 
+        effective_transport = transport if transport is not None else make_async_transport()
         self._client = httpx.AsyncClient(
             headers={
                 "User-Agent": self.user_agent,
@@ -114,7 +134,7 @@ class PoliteHttpClient:
             },
             timeout=httpx.Timeout(self.timeout),
             follow_redirects=True,
-            transport=transport,
+            transport=effective_transport,
         )
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._last_request_at: dict[str, float] = {}

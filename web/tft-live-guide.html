@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="TFT Live Guide Set 19 Prismatic Tour (Patch 19.1c) — Bàn cờ 4x7 kéo thả mượt, tra cứu tướng tiếng Việt không dấu, gợi ý đội hình theo Win Rate đa nguồn.">
-  <title>TFT Live Guide — Set 19 Prismatic Tour (19.1c)</title>
+  <meta name="description" content="TFT Live Guide Set 19 Prismatic Tour — Bàn cờ 4x7 kéo thả mượt, tra cứu tướng tiếng Việt không dấu, gợi ý đội hình theo Win Rate đa nguồn, đồng bộ 1:1 Live và PBE.">
+  <title>TFT Live Guide — Set 19 Prismatic Tour · Live &amp; PBE</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%236857EE'/%3E%3Cpath d='M12 3.5L19.4 7.75V16.25L12 20.5L4.6 16.25V7.75L12 3.5Z' stroke='%23FFFFFF' stroke-width='2' fill='none'/%3E%3Cpath d='M12 7.5L15.9 9.75V14.25L12 16.5L8.1 14.25V9.75L12 7.5Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -21,7 +21,7 @@
       </div>
       <div class="brand-text">
         <h1 class="brand-title">TFT Live Guide</h1>
-        <p class="brand-subtitle" id="headerSubtitle">Set 19 · Prismatic Tour · Patch 19.1c</p>
+        <p class="brand-subtitle" id="headerSubtitle">Set 19 · Prismatic Tour · Đang đồng bộ phiên bản…</p>
       </div>
     </div>
 
@@ -75,9 +75,9 @@
         type="button"
         class="btn btn-sm"
         id="refreshBtn"
-        aria-label="Làm mới dữ liệu đội hình từ các nguồn"
+        aria-label="Đồng bộ 1:1 toàn bộ dữ liệu Live, PBE và đội hình"
       >
-        Làm mới dữ liệu
+        Sync 1:1
       </button>
 
       <div
@@ -103,6 +103,106 @@
       </div>
     </div>
   </header>
+
+  <nav class="sync-nav-bar" aria-label="Điều hướng chính và thanh đồng bộ phiên bản Live PBE">
+    <div class="view-tabs" role="tablist" aria-label="Chuyển đổi giữa Bàn cờ Meta và Cập nhật phiên bản">
+      <button
+        type="button"
+        class="view-tab-btn"
+        role="tab"
+        id="viewTabWorkspace"
+        data-view="workspace"
+        aria-selected="true"
+        aria-controls="mainWorkspace"
+        aria-label="Mở không gian Bàn cờ 4x7 và Gợi ý đội hình Meta"
+      >
+        <span>Bàn cờ &amp; Meta</span>
+      </button>
+      <button
+        type="button"
+        class="view-tab-btn"
+        role="tab"
+        id="viewTabChanges"
+        data-view="changes"
+        aria-selected="false"
+        aria-controls="panelChanges"
+        aria-label="Mở bảng chi tiết bản cập nhật mới nhất và thay đổi trên máy chủ PBE"
+      >
+        <span id="changesTabLabel">Cập nhật &amp; PBE</span>
+        <span class="view-tab-badge" id="changesTabBadge">0</span>
+      </button>
+    </div>
+
+    <div class="sync-toolbar">
+      <div class="env-switcher" role="group" aria-label="Chuyển đổi nguồn dữ liệu giữa Live và PBE">
+        <button
+          type="button"
+          class="env-btn"
+          id="envLiveBtn"
+          data-env="live"
+          aria-pressed="true"
+          aria-label="Xem dữ liệu máy chủ chính thức Live"
+        >
+          Live
+        </button>
+        <button
+          type="button"
+          class="env-btn"
+          id="envPbeBtn"
+          data-env="pbe"
+          aria-pressed="false"
+          aria-label="Chuyển sang dữ liệu máy chủ thử nghiệm PBE"
+        >
+          PBE
+        </button>
+      </div>
+
+      <div class="sync-meta-pills" aria-live="polite">
+        <span class="sync-version-pill is-live" id="syncLiveBadge">Live: —</span>
+        <span class="sync-version-pill is-pbe" id="syncPbeBadge">PBE: —</span>
+        <span class="sync-time-text" id="syncLastTime">Đồng bộ: —</span>
+      </div>
+
+      <div class="sync-controls">
+        <button
+          type="button"
+          class="btn btn-sm auto-sync-btn is-on"
+          id="autoSyncBtn"
+          aria-pressed="true"
+          aria-label="Bật hoặc tắt tự động đồng bộ 1:1 mỗi 5 phút"
+          title="Tự động kiểm tra phiên bản mới và đồng bộ 1:1 mỗi 5 phút"
+        >
+          <span class="auto-sync-dot" aria-hidden="true"></span>
+          <span id="autoSyncLabel">Auto-Sync: Bật</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          id="syncNowBtn"
+          aria-label="Đồng bộ 1:1 ngay với Riot Data Dragon và MetaTFT"
+        >
+          Sync 1:1 ngay
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="pbe-mode-banner" id="pbeActiveBanner" role="status" aria-live="polite" hidden>
+    <div class="pbe-mode-banner-info">
+      <span class="pbe-mode-pill">PBE</span>
+      <span id="pbeActiveBannerText">Đang xem danh mục tướng, tộc/hệ, trang bị và lõi nâng cấp từ máy chủ thử nghiệm PBE.</span>
+    </div>
+    <button
+      type="button"
+      class="btn btn-sm"
+      id="switchBackLiveBtn"
+      aria-label="Quay lại dữ liệu máy chủ chính thức Live"
+    >
+      Quay về Live
+    </button>
+  </div>
+
+  <div class="sync-toast" id="syncToast" role="status" aria-live="polite" hidden></div>
 
   <div class="global-banner" id="globalError" role="alert" hidden>
     <span class="global-banner-text" id="globalErrorMsg"></span>
@@ -172,7 +272,7 @@
       aria-controls="panelCatalog"
       aria-label="Mở bảng Tướng và Tộc Hệ"
     >
-      <span>Tướng &amp; Tộc</span>
+      <span>Tướng</span>
       <span class="mobile-tab-badge" id="mobileBadgeCatalog">0</span>
     </button>
     <button
@@ -200,6 +300,19 @@
     >
       <span>Đội hình</span>
       <span class="mobile-tab-badge" id="mobileBadgeComps">0</span>
+    </button>
+    <button
+      type="button"
+      class="mobile-tab-btn"
+      role="tab"
+      id="tabBtnChanges"
+      data-panel="panelChanges"
+      aria-selected="false"
+      aria-controls="panelChanges"
+      aria-label="Mở bảng Cập nhật phiên bản và thay đổi PBE"
+    >
+      <span>Patch/PBE</span>
+      <span class="mobile-tab-badge" id="mobileBadgeChanges">0</span>
     </button>
   </nav>
 
@@ -489,13 +602,99 @@
         </button>
       </div>
 
-      <p class="sort-note">Sắp xếp theo Win Rate (tỷ lệ thắng) giảm dần · Patch 19.1c</p>
+      <p class="sort-note" id="compsSortNote">Sắp xếp theo Win Rate (tỷ lệ thắng) giảm dần</p>
 
       <div
         id="compsList"
         class="comps-list"
         role="region"
         aria-label="Danh sách thẻ đội hình meta và độ khớp"
+      ></div>
+    </section>
+
+    <!-- Panel 4: Bản cập nhật mới nhất & Thay đổi trên PBE -->
+    <section
+      id="panelChanges"
+      class="panel panel-changes"
+      aria-label="Chi tiết bản cập nhật mới nhất và thay đổi trên máy chủ PBE"
+      hidden
+    >
+      <div class="changes-header">
+        <div class="changes-title-block">
+          <h2 class="changes-title" id="changesMainTitle">Bản cập nhật mới nhất &amp; Thay đổi PBE</h2>
+          <p class="changes-subtitle" id="changesSubtitle">Đang tải dữ liệu bản cập nhật và so sánh 1:1 Live → PBE…</p>
+        </div>
+        <div class="changes-summary-stats" id="changesSummaryStats" aria-label="Tổng hợp số lượng thay đổi"></div>
+      </div>
+
+      <div class="changes-subtabs-row">
+        <div class="changes-subtabs" role="tablist" aria-label="Chọn bảng thay đổi bản cập nhật chính thức hoặc PBE">
+          <button
+            type="button"
+            class="changes-subtab-btn"
+            role="tab"
+            id="subtabPatchNotes"
+            data-changes-tab="patch"
+            aria-selected="true"
+            aria-controls="changesGrid"
+            aria-label="Xem ghi chú bản cập nhật chính thức mới nhất"
+          >
+            <span id="subtabPatchLabel">Bản cập nhật mới nhất</span>
+            <span class="changes-tab-count" id="subtabPatchCount">0</span>
+          </button>
+          <button
+            type="button"
+            class="changes-subtab-btn"
+            role="tab"
+            id="subtabPbeDiff"
+            data-changes-tab="pbe"
+            aria-selected="false"
+            aria-controls="changesGrid"
+            aria-label="Xem so sánh tự động 1:1 thay đổi trên máy chủ PBE"
+          >
+            <span id="subtabPbeLabel">Thay đổi trên PBE</span>
+            <span class="changes-tab-count" id="subtabPbeCount">0</span>
+          </button>
+        </div>
+
+        <div class="changes-search-wrap">
+          <label for="changesSearch" class="sr-only">Tìm kiếm thay đổi tướng, tộc hệ, trang bị, lõi công nghệ</label>
+          <input
+            type="search"
+            id="changesSearch"
+            class="search-input"
+            placeholder="Tìm tướng, tộc/hệ, trang bị, cổ vật, lõi công nghệ…"
+            autocomplete="off"
+            aria-label="Tìm kiếm thay đổi theo tên tiếng Việt hoặc tiếng Anh"
+          >
+        </div>
+      </div>
+
+      <div class="changes-filters-bar">
+        <div class="changes-filter-group" id="changesCatFilters" role="group" aria-label="Lọc thay đổi theo danh mục">
+          <button type="button" class="chip-btn" data-change-cat="all" aria-pressed="true" aria-label="Hiện tất cả danh mục thay đổi">Tất cả</button>
+          <button type="button" class="chip-btn" data-change-cat="champions" aria-pressed="false" aria-label="Lọc thay đổi tướng">Tướng</button>
+          <button type="button" class="chip-btn" data-change-cat="traits" aria-pressed="false" aria-label="Lọc thay đổi tộc hệ">Tộc/Hệ</button>
+          <button type="button" class="chip-btn" data-change-cat="items" aria-pressed="false" aria-label="Lọc thay đổi trang bị">Trang bị</button>
+          <button type="button" class="chip-btn" data-change-cat="artifacts" aria-pressed="false" aria-label="Lọc thay đổi cổ vật">Cổ vật</button>
+          <button type="button" class="chip-btn" data-change-cat="augments" aria-pressed="false" aria-label="Lọc thay đổi lõi công nghệ">Lõi công nghệ</button>
+          <button type="button" class="chip-btn" data-change-cat="systems" aria-pressed="false" aria-label="Lọc thay đổi hệ thống">Hệ thống</button>
+        </div>
+
+        <div class="changes-filter-group" id="changesTypeFilters" role="group" aria-label="Lọc theo hướng thay đổi">
+          <button type="button" class="chip-btn" data-change-type="all" aria-pressed="true" aria-label="Hiện tất cả loại thay đổi">Mọi thay đổi</button>
+          <button type="button" class="chip-btn" data-change-type="buffed" aria-pressed="false" aria-label="Chỉ hiện tăng sức mạnh Buff">Buff</button>
+          <button type="button" class="chip-btn" data-change-type="nerfed" aria-pressed="false" aria-label="Chỉ hiện giảm sức mạnh Nerf">Nerf</button>
+          <button type="button" class="chip-btn" data-change-type="new_removed" aria-pressed="false" aria-label="Chỉ hiện mục mới thêm hoặc đã xóa">Mới / Xóa</button>
+          <button type="button" class="chip-btn" data-change-type="adjusted" aria-pressed="false" aria-label="Chỉ hiện mục điều chỉnh khác">Chỉnh sửa</button>
+        </div>
+      </div>
+
+      <div
+        id="changesGrid"
+        class="changes-grid"
+        role="region"
+        aria-label="Danh sách chi tiết các thay đổi phiên bản"
       ></div>
     </section>
   </main>

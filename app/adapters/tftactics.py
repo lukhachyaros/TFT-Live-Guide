@@ -1,4 +1,4 @@
-"""TFTactics curated tierlist adapter for TFT Set 19 (Patch 19.1c)."""
+"""TFTactics curated tierlist adapter for TFT Set 19."""
 
 from __future__ import annotations
 
@@ -92,6 +92,7 @@ class TftacticsAdapter(CompSourceAdapter):
     async def fetch(self, client: PoliteHttpClient, catalog: StaticCatalog) -> AdapterResult:
         t0 = time.perf_counter()
         fetched_at = utc_iso_now()
+        fallback_patch = catalog.patch or ""
         try:
             html = await client.get_text(self.source_url)
             bundle_urls = self._find_bundle_urls(html)
@@ -112,13 +113,13 @@ class TftacticsAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch="19.1c",
+                patch=fallback_patch,
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error=str(exc),
             )
 
-        patch = self._extract_patch(bundle_text) or "19.1c"
+        patch = self._extract_patch(bundle_text) or fallback_patch
         raw_comps = self._extract_set19_comps(bundle_text)
         comps: list[RawComp] = []
 

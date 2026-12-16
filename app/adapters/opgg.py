@@ -1,4 +1,4 @@
-"""OP.GG (VN) live meta comps adapter for TFT Set 19 (Patch 19.1c)."""
+"""OP.GG (VN) live meta comps adapter for TFT Set 19."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ class _OpggHtmlFallbackParser(HTMLParser):
 
 
 class OpggAdapter(CompSourceAdapter):
-    """Extracts Set 19 (Patch 19.1c) comps and telemetry from OP.GG Vietnamese meta trends."""
+    """Extracts Set 19 live comps and telemetry from OP.GG Vietnamese meta trends."""
 
     name = "opgg"
     source_url = "https://op.gg/vi/tft/meta-trends/comps"
@@ -63,6 +63,7 @@ class OpggAdapter(CompSourceAdapter):
     async def fetch(self, client: PoliteHttpClient, catalog: StaticCatalog) -> AdapterResult:
         t0 = time.perf_counter()
         fetched_at = utc_iso_now()
+        fallback_patch = catalog.patch or ""
         try:
             html = await client.get_text(self.source_url)
         except Exception as exc:
@@ -71,7 +72,7 @@ class OpggAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch="19.1c",
+                patch=fallback_patch,
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error=str(exc),
@@ -86,7 +87,7 @@ class OpggAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch="19.1c",
+                patch=fallback_patch,
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error="OP.GG RSC comps payload not found in SSR HTML",
@@ -100,13 +101,13 @@ class OpggAdapter(CompSourceAdapter):
                 source_url=self.source_url,
                 ok=False,
                 comps=[],
-                patch=str(generation.get("patch") or "19.1c"),
+                patch=str(generation.get("patch") or fallback_patch),
                 fetched_at=fetched_at,
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 error=f"OP.GG payload set mismatch: {generation.get('set')!r}",
             )
 
-        patch = str(generation.get("patch") or "19.1c")
+        patch = str(generation.get("patch") or fallback_patch)
         tables = payload.get("tables") or {}
         table_champions: list[dict[str, Any]] = tables.get("champions") or []
         table_items: list[dict[str, Any]] = tables.get("items") or []

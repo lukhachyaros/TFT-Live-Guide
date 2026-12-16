@@ -21,6 +21,7 @@ import httpx
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+import app.static_data as static_data_mod
 from app.adapters import get_all_adapters
 from app.adapters.base import AdapterResult, CompSourceAdapter, RawComp
 from app.config import Settings
@@ -30,25 +31,45 @@ from app.main import create_app
 from app.merger import merge_adapter_results
 from app.player import build_player_analysis, normalize_region, parse_riot_id
 from app.schemas import (
+    Augment,
     Champion,
     ChampionSkill,
+    ChangeEntry,
     Comp,
     CompTraitSummary,
+    DiffField,
     HealthResponse,
     Item,
     LevelStep,
+    PatchNotesSection,
+    PbeCatalogResponse,
+    PbeChangesResponse,
+    PbeDiffSection,
     SourceStatus,
     SuggestedComp,
     SuggestRequest,
     SuggestResponse,
     Trait,
 )
-from app.sources import AllSourcesUnavailableError, CompsPipeline
-from app.static_data import StaticCatalog, load_static_snapshot
+from app.sources import AllSourcesUnavailableError, CompsBundle, CompsPipeline
+from app.static_data import (
+    StaticCatalog,
+    ddragon_img_url,
+    get_static_catalog,
+    load_static_snapshot,
+    save_static_snapshot,
+)
 from app.suggest import suggest_comps
 from scripts.verify_assets import verify_assets_integrity
 
 ROOT = Path(__file__).resolve().parent.parent
+PATCH_RE = re.compile(r"^19\.\d+[a-z]?$")
+TRUSTED_ONLINE_CDN_PREFIXES = (
+    "https://ddragon.leagueoflegends.com/",
+    "https://cdn.metatft.com/",
+)
+VALID_CHANGE_TYPES = {"added", "removed", "buffed", "nerfed", "adjusted"}
+VALID_DIFF_DIRECTIONS = {"buff", "nerf", "added", "removed", "changed"}
 
 
 def _build_synthetic_catalog() -> StaticCatalog:
@@ -61,6 +82,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_vi="Pháp Sư",
             breakpoints=[2, 4, 6],
             icon_url="/static/assets/traits/DA_Arcanist19.webp",
+            online_icon_url="https://cdn.metatft.com/file/metatft/traits/da_arcanist19.png",
             description="Bonus AP.",
         ),
         "DA_KDA19": Trait(
@@ -70,6 +92,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_vi="K/DA",
             breakpoints=[3, 5, 7],
             icon_url="/static/assets/traits/DA_KDA19.webp",
+            online_icon_url="https://cdn.metatft.com/file/metatft/traits/da_kda19.png",
             description="Light hex bonuses.",
         ),
         "DA_Defender19": Trait(
@@ -79,6 +102,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_vi="Vệ Binh",
             breakpoints=[2, 4, 6],
             icon_url="/static/assets/traits/DA_Defender19.webp",
+            online_icon_url="https://cdn.metatft.com/file/metatft/traits/da_defender19.png",
             description="Bonus Armor and MR.",
         ),
         "DA_Duelist19": Trait(
@@ -88,6 +112,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_vi="Song Đấu",
             breakpoints=[2, 4, 6],
             icon_url="/static/assets/traits/DA_Duelist19.webp",
+            online_icon_url="https://cdn.metatft.com/file/metatft/traits/da_duelist19.png",
             description="Attack speed per stack.",
         ),
     }
@@ -110,6 +135,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             traits=trait_ids,
             trait_names=[traits[t].name for t in trait_ids],
             icon_url=f"/static/assets/champions/{cid}.webp",
+            online_icon_url=f"https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-champion/{cid}.png",
             role=role,
             range=rng,
             skill=ChampionSkill(name=f"{name_en} Skill", desc="Deals damage.", mana_start=0, mana_max=60),
@@ -138,6 +164,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_en="B.F. Sword",
             name_vi="Kiếm B.F.",
             icon_url="/static/assets/items/DA_Component_BFSword.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_Component_BFSword.png",
             category="component",
         ),
         "DA_Component_TearOfTheGoddess": Item(
@@ -146,6 +173,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_en="Tear of the Goddess",
             name_vi="Nước Mắt Nữ Thần",
             icon_url="/static/assets/items/DA_Component_TearOfTheGoddess.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_Component_TearOfTheGoddess.png",
             category="component",
         ),
         "DA_SpearOfShojin": Item(
@@ -154,6 +182,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_en="Spear of Shojin",
             name_vi="Ngọn Giáo Shojin",
             icon_url="/static/assets/items/DA_SpearOfShojin.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_SpearOfShojin.png",
             components=["DA_Component_BFSword", "DA_Component_TearOfTheGoddess"],
             category="craftable",
         ),
@@ -163,6 +192,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_en="Jeweled Gauntlet",
             name_vi="Găng Bảo Thạch",
             icon_url="/static/assets/items/DA_JeweledGauntlet.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_JeweledGauntlet.png",
             category="craftable",
         ),
         "DA_WarmogsArmor": Item(
@@ -171,6 +201,7 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_en="Warmog's Armor",
             name_vi="Giáp Máu Warmog",
             icon_url="/static/assets/items/DA_WarmogsArmor.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_WarmogsArmor.png",
             category="craftable",
         ),
         "DA_GuinsoosRageblade": Item(
@@ -179,15 +210,78 @@ def _build_synthetic_catalog() -> StaticCatalog:
             name_en="Guinsoo's Rageblade",
             name_vi="Cuồng Đao Guinsoo",
             icon_url="/static/assets/items/DA_GuinsoosRageblade.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_GuinsoosRageblade.png",
             category="craftable",
         ),
     }
 
     augments = {
-        "DA_Augment_JeweledLotus": "Hoa Sen Bảo Thạch",
-        "DA_Augment_DuelistCrest": "Ấn Song Đấu",
+        "DA_Augment_JeweledLotus": Augment(
+            id="DA_Augment_JeweledLotus",
+            name="Hoa Sen Bảo Thạch",
+            name_en="Jeweled Lotus",
+            name_vi="Hoa Sen Bảo Thạch",
+            tier="Gold",
+            desc="Kỹ năng có thể chí mạng.",
+            desc_en="Abilities can critically strike.",
+            desc_vi="Kỹ năng có thể chí mạng.",
+            rounds=["2-1", "3-2"],
+            icon_url="/static/assets/augments/DA_Augment_JeweledLotus.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-augment/DA_Augment_JeweledLotus.png",
+        ),
+        "DA_Augment_DuelistCrest": Augment(
+            id="DA_Augment_DuelistCrest",
+            name="Ấn Song Đấu",
+            name_en="Duelist Crest",
+            name_vi="Ấn Song Đấu",
+            tier="Gold",
+            desc="Nhận 1 Ấn Song Đấu.",
+            desc_en="Gain a Duelist Emblem.",
+            desc_vi="Nhận 1 Ấn Song Đấu.",
+            rounds=["2-1"],
+            icon_url="/static/assets/augments/DA_Augment_DuelistCrest.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-augment/DA_Augment_DuelistCrest.png",
+        ),
+        "DA_AllThatShimmers+": Augment(
+            id="DA_AllThatShimmers+",
+            name="Kim Long Lấp Lánh+",
+            name_en="All That Shimmers+",
+            name_vi="Kim Long Lấp Lánh+",
+            tier="Gold",
+            desc="Chọn 1 Tạo Tác sinh vàng.",
+            desc_en="Choose a gold-generating Artifact.",
+            desc_vi="Chọn 1 Tạo Tác sinh vàng.",
+            rounds=["3-2"],
+            icon_url="/static/assets/augments/DA_AllThatShimmers_.webp",
+            online_icon_url=ddragon_img_url("16.24.1", "tft-augment", "DA_AllThatShimmers+.png"),
+        ),
+        "DA_BundleOShrooms": Augment(
+            id="DA_BundleOShrooms",
+            name="Bó Nấm II",
+            name_en="Bundle o' Shrooms II",
+            name_vi="Bó Nấm II",
+            tier="Gold",
+            desc="Nhận 11 nấm.",
+            desc_en="Gain 11 mushrooms.",
+            desc_vi="Nhận 11 nấm.",
+            rounds=["2-1"],
+            icon_url="/static/assets/augments/DA_BundleOShrooms.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-augment/DA_BundleOShrooms.png",
+            aliases=["Bundle O Shrooms Gold", "Bundle O Shrooms Silver"],
+        ),
     }
-    return StaticCatalog(champions=champions, traits=traits, items=items, augments=augments)
+    return StaticCatalog(
+        champions=champions,
+        traits=traits,
+        items=items,
+        augments=augments,
+        patch="19.2",
+        live_version="19.2.0",
+        pbe_version="19.3.0",
+        ddragon_version="16.24.1",
+        ddragon_prev_version="16.23.1",
+        synced_at="2026-12-16T12:00:00Z",
+    )
 
 
 class SchemaAndConfigTests(unittest.TestCase):
@@ -239,7 +333,22 @@ class SchemaAndConfigTests(unittest.TestCase):
             name_en="Spear of Shojin",
             name_vi="Ngọn Giáo Shojin",
             icon_url="/static/assets/items/DA_SpearOfShojin.webp",
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-item/DA_SpearOfShojin.png",
             components=["DA_Component_BFSword", "DA_Component_TearOfTheGoddess"],
+        )
+        augment = Augment(
+            id="DA_AllThatShimmers+",
+            name="Kim Long Lấp Lánh+",
+            name_en="All That Shimmers+",
+            name_vi="Kim Long Lấp Lánh+",
+            tier="Gold",
+            desc="Chọn 1 Tạo Tác sinh vàng.",
+            desc_en="Choose a gold-generating Artifact.",
+            desc_vi="Chọn 1 Tạo Tác sinh vàng.",
+            rounds=["3-2"],
+            icon_url="/static/assets/augments/DA_AllThatShimmers_.webp",
+            online_icon_url=ddragon_img_url("16.24.1", "tft-augment", "DA_AllThatShimmers+.png"),
+            aliases=[],
         )
         comp = Comp(
             id="comp-ahri",
@@ -259,6 +368,7 @@ class SchemaAndConfigTests(unittest.TestCase):
                     active_breakpoint=3,
                     breakpoints=trait.breakpoints,
                     icon_url=trait.icon_url,
+                    online_icon_url="https://cdn.metatft.com/file/metatft/traits/da_kda19.png",
                 )
             ],
             augments_suggested=["Jeweled Lotus"],
@@ -269,7 +379,8 @@ class SchemaAndConfigTests(unittest.TestCase):
             source="metatft",
             sources_contributing=["metatft"],
             stats_formula="weighted by max(pick_rate, 0.1)",
-            fetched_at="2026-12-15T00:00:00Z",
+            patch="19.2",
+            fetched_at="2026-12-16T00:00:00Z",
         )
         suggested = SuggestedComp(
             **comp.model_dump(),
@@ -281,7 +392,7 @@ class SchemaAndConfigTests(unittest.TestCase):
             missing_champions=[],
         )
         resp = SuggestResponse(
-            patch="19.1c",
+            patch="19.2",
             level=8,
             board_count=1,
             over_level_limit=False,
@@ -291,23 +402,76 @@ class SchemaAndConfigTests(unittest.TestCase):
         )
         health = HealthResponse(
             ok=True,
-            updated_at="2026-12-15T00:00:00Z",
+            patch="19.2",
+            live_version="19.2.0",
+            pbe_version="19.3.0",
+            ddragon_version="16.24.1",
+            ddragon_prev_version="16.23.1",
+            synced_at="2026-12-16T00:00:00Z",
+            auto_sync_interval_sec=900,
+            updated_at="2026-12-16T00:00:00Z",
             cache_ttl_seconds=1800,
             using_snapshot=False,
             assets_verified=True,
-            counts={"champions": 94, "traits": 50, "items": 171, "comps": 1},
+            counts={"champions": 94, "traits": 50, "items": 176, "augments": 368, "comps": 1},
             sources={"metatft": SourceStatus(name="metatft", url="https://www.metatft.com/comps", ok=True, comps_count=1)},
+        )
+        change = ChangeEntry(
+            id=champ.id,
+            category="champions",
+            name=champ.name,
+            name_en=champ.name_en,
+            name_vi=champ.name_vi,
+            icon_url=champ.icon_url,
+            online_icon_url="https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-champion/DA_19_Ahri.png",
+            change_type="buffed",
+            cost=4,
+            notes_vi=["SMCK: 50 → 55"],
+            diffs=[DiffField(field="damage", label="SMCK", before=50, after=55, direction="buff")],
+        )
+        pbe_changes = PbeChangesResponse(
+            live_patch="19.2",
+            live_version="19.2.0",
+            pbe_version="19.3.0",
+            ddragon_version="16.24.1",
+            ddragon_prev_version="16.23.1",
+            updated_at="2026-12-16T00:00:00Z",
+            patch_notes=PatchNotesSection(patch="19.2", summary={"champions": 1, "total": 1}, champions=[change]),
+            pbe_diff=PbeDiffSection(live_version="19.2.0", pbe_version="19.3.0", summary={"champions": 1, "total": 1}, champions=[change]),
+        )
+        pbe_catalog = PbeCatalogResponse(
+            patch="19.3",
+            version="19.3.0",
+            ddragon_version="16.24.1",
+            updated_at="2026-12-16T00:00:00Z",
+            counts={"champions": 1, "traits": 1, "items": 1, "augments": 1},
+            champions=[champ],
+            traits=[trait],
+            items=[item],
+            augments=[augment],
         )
         self.assertEqual(resp.results[0].match_level, "high")
         self.assertTrue(health.assets_verified)
+        self.assertIn("%2B", augment.online_icon_url)
+        self.assertEqual(pbe_changes.patch_notes.patch, "19.2")
+        self.assertEqual(pbe_catalog.env, "pbe")
 
     def test_settings_from_env_and_json_logging(self) -> None:
+        # Default TFT_PATCH must be empty (auto-discover live patch, no hardcoded 19.1c)
+        with mock.patch.dict(os.environ, {"TFT_PATCH": ""}, clear=False):
+            default_cfg = Settings.from_env()
+            self.assertEqual(default_cfg.tft_patch, "")
+            self.assertGreaterEqual(default_cfg.auto_sync_interval_sec, 0)
+            self.assertGreater(default_cfg.pbe_ttl_seconds, 0)
+
         with mock.patch.dict(
             os.environ,
             {
                 "TFT_SET": "19",
-                "TFT_PATCH": "19.1c",
+                "TFT_PATCH": "19.2",
                 "CACHE_TTL_SECONDS": "900",
+                "AUTO_SYNC_INTERVAL_SEC": "300",
+                "PBE_TTL_SECONDS": "1800",
                 "CORS_ORIGINS": "http://localhost:8000,http://127.0.0.1:8000",
                 "REFRESH_TOKEN": "secret-token",
             },
@@ -315,8 +479,10 @@ class SchemaAndConfigTests(unittest.TestCase):
         ):
             cfg = Settings.from_env()
             self.assertEqual(cfg.tft_set, 19)
-            self.assertEqual(cfg.tft_patch, "19.1c")
+            self.assertEqual(cfg.tft_patch, "19.2")
             self.assertEqual(cfg.cache_ttl_seconds, 900)
+            self.assertEqual(cfg.auto_sync_interval_sec, 300)
+            self.assertEqual(cfg.pbe_ttl_seconds, 1800)
             self.assertNotIn("*", cfg.cors_origins)
             self.assertEqual(cfg.refresh_token, "secret-token")
 
@@ -438,7 +604,7 @@ class MergerTests(unittest.TestCase):
             early_champions=["DA_19_Lillia"],
             level_up_plan=[],
             positioning={"DA_19_Ahri": 24, "DA_19_Neeko": 3},
-            patch="19.1c",
+            patch="19.2",
             source="metatft",
             fetched_at=now,
         )
@@ -456,7 +622,7 @@ class MergerTests(unittest.TestCase):
             early_champions=["DA_19_Lillia", "DA_19_Seraphine"],
             level_up_plan=[LevelStep(level="8", stage="4-2", gold_plan="30g", notes="Roll Ahri 2*")],
             positioning={},
-            patch="19.1c",
+            patch="19.2",
             source="opgg",
             fetched_at=now,
         )
@@ -475,7 +641,7 @@ class MergerTests(unittest.TestCase):
             early_champions=["DA_19_Lillia"],
             level_up_plan=[LevelStep(level="8", stage="4-2", gold_plan="Roll 30+", notes="Stabilize board")],
             positioning={"DA_19_Ahri": 27},
-            patch="19.1c",
+            patch="19.2",
             source="tftacademy",
             fetched_at=now,
         )
@@ -494,7 +660,7 @@ class MergerTests(unittest.TestCase):
             early_champions=["DA_19_Yasuo", "DA_19_Tristana"],
             level_up_plan=[],
             positioning={},
-            patch="19.1c",
+            patch="19.2",
             source="tftactics",
             fetched_at=now,
         )
@@ -513,7 +679,7 @@ class MergerTests(unittest.TestCase):
             early_champions=[],
             level_up_plan=[],
             positioning={},
-            patch="19.1c",
+            patch="19.2",
             source="metatft",
             fetched_at=now,
         )
@@ -575,7 +741,7 @@ class MergerTests(unittest.TestCase):
         self.assertTrue(any(t.id == "DA_KDA19" and t.active_breakpoint == 3 for t in ahri_comp.traits))
 
         curated_comp = next(c for c in merged if c.name == "Duelist Reroll")
-        self.assertIn("tier-calibrated baseline from Patch 19.1c telemetry", curated_comp.stats_formula)
+        self.assertIn("tier-calibrated baseline from Patch 19.2 telemetry", curated_comp.stats_formula)
         self.assertTrue(any(t.id == "DA_Duelist19" and t.active_breakpoint == 4 for t in curated_comp.traits))
 
 
@@ -704,9 +870,9 @@ class SuggestEngineTests(unittest.TestCase):
 
 
 class StaticCatalogAndAssetTests(unittest.TestCase):
-    """Validate Set 19 static catalog counts, unaccented resolution, and local WebP integrity."""
+    """Validate Set 19 static catalog counts, enriched augments, stale-cache invalidation, and local WebP integrity."""
 
-    def test_static_snapshot_counts_disambiguation_and_zero_external_urls(self) -> None:
+    def test_static_snapshot_counts_disambiguation_and_authentic_icons(self) -> None:
         snap_path = ROOT / "data" / "snapshots" / "static_set19.json"
         self.assertTrue(snap_path.is_file(), f"Missing static snapshot at {snap_path}")
         catalog = load_static_snapshot(snap_path)
@@ -714,7 +880,15 @@ class StaticCatalogAndAssetTests(unittest.TestCase):
         self.assertEqual(len(catalog.champions), 94)
         self.assertEqual(len(catalog.traits), 50)
         self.assertGreaterEqual(len(catalog.items), 171)
-        self.assertGreater(len(catalog.augments), 300)
+        self.assertGreaterEqual(len(catalog.augments), 340)
+
+        # Dynamic version metadata must be populated (no empty/hardcoded stale state)
+        self.assertRegex(catalog.patch, PATCH_RE)
+        self.assertTrue(catalog.live_version)
+        self.assertTrue(catalog.pbe_version)
+        self.assertTrue(catalog.ddragon_version)
+        self.assertTrue(catalog.ddragon_prev_version)
+        self.assertTrue(catalog.synced_at)
 
         # Disambiguated variants and unaccented Vietnamese resolution
         self.assertEqual(catalog.resolve_champion("Akali (K/DA)").id, "DA_AkaliKDA19")
@@ -723,14 +897,23 @@ class StaticCatalogAndAssetTests(unittest.TestCase):
         self.assertEqual(catalog.resolve_trait("bien dao").id, "DA_Choreographer19")
         self.assertIsNotNone(catalog.resolve_item("ngon giao shojin"))
 
-        for group in (catalog.champions.values(), catalog.traits.values(), catalog.items.values()):
+        # All 4 entity kinds must use authentic local WebPs + trusted official CDN online_icon_url
+        for group in (
+            catalog.champions.values(),
+            catalog.traits.values(),
+            catalog.items.values(),
+            catalog.augments.values(),
+        ):
             for entity in group:
-                self.assertFalse(
-                    entity.icon_url.startswith(("http://", "https://")),
-                    f"External icon_url found on {entity.id}: {entity.icon_url}",
+                self.assertTrue(
+                    entity.icon_url.startswith("/static/assets/") and entity.icon_url.endswith(".webp"),
+                    f"Expected local WebP icon_url on {entity.id}, got {entity.icon_url!r}",
                 )
-                self.assertTrue(entity.icon_url.startswith("/static/assets/"))
-                self.assertTrue(entity.icon_url.endswith(".webp"))
+                self.assertTrue(
+                    entity.online_icon_url.startswith(TRUSTED_ONLINE_CDN_PREFIXES),
+                    f"Expected trusted official online_icon_url on {entity.id}, got {entity.online_icon_url!r}",
+                )
+                self.assertNotIn("raw.communitydragon.org/latest/cdragon/tft", entity.online_icon_url.lower())
 
         ok, errors = verify_assets_integrity(catalog)
         self.assertTrue(ok, f"verify_assets_integrity errors: {errors}")
@@ -744,6 +927,197 @@ class StaticCatalogAndAssetTests(unittest.TestCase):
             ok_comps, comp_errors = verify_assets_integrity(catalog, comps=comps)
             self.assertTrue(ok_comps, f"Asset integrity error against {comps_file.name}: {comp_errors}")
 
+    def test_enriched_augments_encoding_and_alias_resolution(self) -> None:
+        snap_path = ROOT / "data" / "snapshots" / "static_set19.json"
+        catalog = load_static_snapshot(snap_path)
+
+        # Verify structured Augment objects carry all expected fields and rarities
+        tiers_seen: set[str] = set()
+        for aid, aug in catalog.augments.items():
+            self.assertIsInstance(aug, Augment)
+            self.assertEqual(aug.id, aid)
+            self.assertTrue(aug.name_vi)
+            self.assertTrue(aug.name_en)
+            self.assertTrue(aug.icon_url.startswith("/static/assets/augments/"))
+            self.assertTrue(aug.online_icon_url.startswith(TRUSTED_ONLINE_CDN_PREFIXES))
+            if aug.tier:
+                tiers_seen.add(aug.tier)
+        self.assertTrue({"Silver", "Gold", "Prismatic"}.issubset(tiers_seen))
+
+        # Verify %2B URL encoding and safe local WebP filename for DA_AllThatShimmers+
+        encoded_url = ddragon_img_url("16.24.1", "tft-augment", "DA_AllThatShimmers+.png")
+        self.assertEqual(
+            encoded_url,
+            "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-augment/DA_AllThatShimmers%2B.png",
+        )
+        shimmers = catalog.augments.get("DA_AllThatShimmers+")
+        self.assertIsNotNone(shimmers)
+        assert shimmers is not None
+        self.assertEqual(shimmers.icon_url, "/static/assets/augments/DA_AllThatShimmers_.webp")
+        self.assertIn("DA_AllThatShimmers%2B.png", shimmers.online_icon_url)
+        self.assertNotIn("DA_AllThatShimmers+.png", shimmers.online_icon_url)
+        self.assertTrue(shimmers.desc)
+        shimmers_file = ROOT / "web" / "static" / "assets" / "augments" / "DA_AllThatShimmers_.webp"
+        self.assertTrue(shimmers_file.is_file())
+        self.assertTrue(shimmers_file.read_bytes().startswith(b"RIFF"))
+
+        # Verify alias resolution for Bundle O Shrooms Gold / Silver -> DA_BundleOShrooms
+        gold_hit = catalog.resolve_augment_obj("Bundle O Shrooms Gold")
+        silver_hit = catalog.resolve_augment_obj("Bundle O Shrooms Silver")
+        self.assertIsNotNone(gold_hit)
+        self.assertIsNotNone(silver_hit)
+        assert gold_hit is not None and silver_hit is not None
+        self.assertEqual(gold_hit.id, "DA_BundleOShrooms")
+        self.assertEqual(silver_hit.id, "DA_BundleOShrooms")
+        self.assertEqual(gold_hit.icon_url, "/static/assets/augments/DA_BundleOShrooms.webp")
+        self.assertTrue(gold_hit.desc)
+        self.assertTrue(gold_hit.name_vi)
+        self.assertTrue(gold_hit.name_en)
+
+    def test_stale_cache_invalidation_refreshes_on_upstream_version_change(self) -> None:
+        real_snap = ROOT / "data" / "snapshots" / "static_set19.json"
+        self.assertTrue(real_snap.is_file())
+        base_payload = json.loads(real_snap.read_text(encoding="utf-8"))
+
+        stale_ts = "2026-12-16T00:00:00Z"  # Older than 120s cooldown
+        with tempfile.TemporaryDirectory() as td:
+            snap_dir = Path(td)
+            snap_file = snap_dir / "static_set19.json"
+
+            # Seed valid snapshot with older version & ETag
+            seeded = dict(base_payload)
+            seeded["ddragon_version"] = "16.23.1"
+            seeded["live_etag"] = '"etag-v1"'
+            seeded["patch"] = "19.1"
+            seeded["synced_at"] = stale_ts
+            seeded["updated_at"] = stale_ts
+            snap_file.write_text(json.dumps(seeded, ensure_ascii=False), encoding="utf-8")
+
+            refreshed_catalog = StaticCatalog.from_snapshot_dict(
+                {
+                    **base_payload,
+                    "ddragon_version": "16.25.1",
+                    "ddragon_prev_version": "16.24.1",
+                    "live_etag": '"etag-v2"',
+                    "patch": "19.3",
+                    "live_version": "19.3.0",
+                }
+            )
+
+            saved_cache = dict(static_data_mod._CATALOG_CACHE)
+            try:
+                with mock.patch.dict(os.environ, {"SNAPSHOT_DIR": str(snap_dir)}, clear=False):
+                    # 1. Same upstream version + ETag -> reuse disk snapshot without remote rebuild
+                    static_data_mod._CATALOG_CACHE.clear()
+                    fp_same = {
+                        "ddragon_version": "16.23.1",
+                        "ddragon_prev_version": "16.22.1",
+                        "live_etag": '"etag-v1"',
+                        "live_last_modified": "",
+                        "pbe_etag": "",
+                        "pbe_last_modified": "",
+                    }
+                    with (
+                        mock.patch.object(
+                            static_data_mod,
+                            "check_upstream_version_fingerprint",
+                            new=mock.AsyncMock(return_value=fp_same),
+                        ),
+                        mock.patch.object(
+                            static_data_mod,
+                            "build_static_catalog_from_remote",
+                            new=mock.AsyncMock(return_value=(refreshed_catalog, {})),
+                        ) as mock_build_same,
+                    ):
+                        cat_cached = asyncio.run(
+                            get_static_catalog(force_refresh=False, ttl_seconds=999999999.0, check_upstream=True)
+                        )
+                        self.assertEqual(cat_cached.ddragon_version, "16.23.1")
+                        mock_build_same.assert_not_called()
+
+                    # 2. Upstream DDragon version bumped -> triggers remote refresh and updates disk snapshot
+                    static_data_mod._CATALOG_CACHE.clear()
+                    fp_bumped = {
+                        "ddragon_version": "16.25.1",
+                        "ddragon_prev_version": "16.24.1",
+                        "live_etag": '"etag-v1"',
+                        "live_last_modified": "",
+                        "pbe_etag": "",
+                        "pbe_last_modified": "",
+                    }
+                    with (
+                        mock.patch.object(
+                            static_data_mod,
+                            "check_upstream_version_fingerprint",
+                            new=mock.AsyncMock(return_value=fp_bumped),
+                        ),
+                        mock.patch.object(
+                            static_data_mod,
+                            "build_static_catalog_from_remote",
+                            new=mock.AsyncMock(return_value=(refreshed_catalog, {})),
+                        ) as mock_build_bumped,
+                    ):
+                        cat_new = asyncio.run(
+                            get_static_catalog(force_refresh=False, ttl_seconds=999999999.0, check_upstream=True)
+                        )
+                        self.assertEqual(cat_new.ddragon_version, "16.25.1")
+                        self.assertEqual(cat_new.patch, "19.3")
+                        mock_build_bumped.assert_awaited_once()
+                        persisted = json.loads(snap_file.read_text(encoding="utf-8"))
+                        self.assertEqual(persisted["ddragon_version"], "16.25.1")
+
+                    # 3. Upstream MetaTFT ETag change (same DDragon version) -> also triggers refresh
+                    seeded_etag = {
+                        **base_payload,
+                        "ddragon_version": "16.25.1",
+                        "live_etag": '"etag-v2"',
+                        "synced_at": stale_ts,
+                        "updated_at": stale_ts,
+                    }
+                    snap_file.write_text(json.dumps(seeded_etag, ensure_ascii=False), encoding="utf-8")
+                    static_data_mod._CATALOG_CACHE.clear()
+                    fp_etag_changed = {
+                        "ddragon_version": "16.25.1",
+                        "ddragon_prev_version": "16.24.1",
+                        "live_etag": '"etag-v3"',
+                        "live_last_modified": "",
+                        "pbe_etag": "",
+                        "pbe_last_modified": "",
+                    }
+                    with (
+                        mock.patch.object(
+                            static_data_mod,
+                            "check_upstream_version_fingerprint",
+                            new=mock.AsyncMock(return_value=fp_etag_changed),
+                        ),
+                        mock.patch.object(
+                            static_data_mod,
+                            "build_static_catalog_from_remote",
+                            new=mock.AsyncMock(return_value=(refreshed_catalog, {})),
+                        ) as mock_build_etag,
+                    ):
+                        asyncio.run(
+                            get_static_catalog(force_refresh=False, ttl_seconds=999999999.0, check_upstream=True)
+                        )
+                        mock_build_etag.assert_awaited_once()
+
+                    # 4. Expired TTL -> refreshes even when check_upstream=False
+                    snap_file.write_text(json.dumps(seeded, ensure_ascii=False), encoding="utf-8")
+                    static_data_mod._CATALOG_CACHE.clear()
+                    with mock.patch.object(
+                        static_data_mod,
+                        "build_static_catalog_from_remote",
+                        new=mock.AsyncMock(return_value=(refreshed_catalog, {})),
+                    ) as mock_build_ttl:
+                        cat_ttl = asyncio.run(
+                            get_static_catalog(force_refresh=False, ttl_seconds=60.0, check_upstream=False)
+                        )
+                        self.assertEqual(cat_ttl.ddragon_version, "16.25.1")
+                        mock_build_ttl.assert_awaited_once()
+            finally:
+                static_data_mod._CATALOG_CACHE.clear()
+                static_data_mod._CATALOG_CACHE.update(saved_cache)
+
     def test_verify_assets_cli_passes(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "verify_assets.py")],
@@ -754,12 +1128,13 @@ class StaticCatalogAndAssetTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f"verify_assets.py failed:\n{proc.stdout}\n{proc.stderr}")
         self.assertIn("94 champions, 50 traits", proc.stdout)
+        self.assertIn("368 augments", proc.stdout)
 
 
 class LiveAdaptersIntegrationTests(unittest.TestCase):
-    """Verify all 4 live Set 19 (19.1c) adapters and multi-source merge."""
+    """Verify all 4 live Set 19 adapters return current dynamic patch and merge cleanly."""
 
-    def test_all_four_adapters_return_set19_19_1c_and_merge_cleanly(self) -> None:
+    def test_all_four_adapters_return_set19_live_patch_and_merge_cleanly(self) -> None:
         catalog = load_static_snapshot(ROOT / "data" / "snapshots" / "static_set19.json")
         adapters = get_all_adapters()
         self.assertEqual({a.name for a in adapters}, {"metatft", "opgg", "tftacademy", "tftactics"})
@@ -773,7 +1148,11 @@ class LiveAdaptersIntegrationTests(unittest.TestCase):
             self.assertTrue(res.ok, f"Adapter {res.source_name} failed: {res.error}")
             self.assertGreater(len(res.comps), 0, f"Adapter {res.source_name} returned 0 comps")
             for comp in res.comps:
-                self.assertTrue(comp.patch.startswith("19.1"), f"Unexpected patch {comp.patch!r} from {res.source_name}")
+                self.assertRegex(
+                    comp.patch,
+                    PATCH_RE,
+                    f"Unexpected Set 19 patch {comp.patch!r} from {res.source_name}",
+                )
                 self.assertGreater(len(comp.champions), 0)
                 for cid in comp.champions:
                     self.assertIn(cid, catalog.champions)
@@ -790,7 +1169,9 @@ class LiveAdaptersIntegrationTests(unittest.TestCase):
             self.assertTrue(comp.traits)
             self.assertTrue(comp.stats_formula)
             for tr in comp.traits:
-                self.assertFalse(tr.icon_url.startswith(("http://", "https://")))
+                self.assertTrue(tr.icon_url.startswith("/static/assets/"))
+                if tr.online_icon_url:
+                    self.assertTrue(tr.online_icon_url.startswith(TRUSTED_ONLINE_CDN_PREFIXES))
 
 
 class _StubAdapter(CompSourceAdapter):
@@ -818,8 +1199,8 @@ class _StubAdapter(CompSourceAdapter):
             source_url=self.source_url,
             ok=self._ok,
             comps=list(self._comps),
-            patch="19.1c",
-            fetched_at="2026-12-15T12:00:00Z",
+            patch="19.2",
+            fetched_at="2026-12-16T12:00:00Z",
             latency_ms=15,
             error=None if self._ok else f"{self.name} unavailable",
         )
@@ -840,9 +1221,9 @@ def _sample_raw_comp(source: str, name: str, win_rate: float, champs: list[str],
         early_champions=champs[:2],
         level_up_plan=[LevelStep(level="8", stage="4-2", gold_plan="30g", notes="Roll carry")],
         positioning={carry: 24},
-        patch="19.1c",
+        patch="19.2",
         source=source,
-        fetched_at="2026-12-15T12:00:00Z",
+        fetched_at="2026-12-16T12:00:00Z",
     )
 
 
@@ -951,7 +1332,7 @@ class GracefulDegradationAndSnapshotTests(unittest.TestCase):
 
 
 class FastAPITestClientTests(unittest.TestCase):
-    """Verify all FastAPI endpoints, static mounts, validation, and refresh auth via TestClient."""
+    """Verify all FastAPI endpoints, Live/PBE contracts, static mounts, validation, and refresh auth via TestClient."""
 
     def test_all_endpoints_and_validation(self) -> None:
         app = create_app()
@@ -962,11 +1343,19 @@ class FastAPITestClientTests(unittest.TestCase):
             self.assertTrue(health["ok"])
             self.assertEqual(health["set"], 19)
             self.assertEqual(health["set_name"], "Prismatic Tour")
-            self.assertEqual(health["patch"], "19.1c")
+            self.assertRegex(health["patch"], PATCH_RE)
+            self.assertTrue(health["live_version"])
+            self.assertTrue(health["pbe_version"])
+            self.assertTrue(health["ddragon_version"])
+            self.assertTrue(health["ddragon_prev_version"])
+            self.assertTrue(health["synced_at"])
+            self.assertIsInstance(health["auto_sync_interval_sec"], int)
+            self.assertGreaterEqual(health["auto_sync_interval_sec"], 0)
             self.assertTrue(health["assets_verified"])
             self.assertEqual(health["counts"]["champions"], 94)
             self.assertEqual(health["counts"]["traits"], 50)
             self.assertGreaterEqual(health["counts"]["items"], 171)
+            self.assertGreaterEqual(health["counts"]["augments"], 340)
             self.assertGreater(health["counts"]["comps"], 0)
             self.assertEqual(set(health["sources"].keys()), {"metatft", "opgg", "tftacademy", "tftactics"})
 
@@ -984,7 +1373,19 @@ class FastAPITestClientTests(unittest.TestCase):
             self.assertGreaterEqual(len(items), 171)
 
             augments = client.get("/api/augments").json()
-            self.assertGreater(len(augments), 300)
+            self.assertIsInstance(augments, list)
+            self.assertGreaterEqual(len(augments), 340)
+            gold_augs = client.get("/api/augments", params={"tier": "Gold"}).json()
+            self.assertGreater(len(gold_augs), 0)
+            self.assertTrue(all(a["tier"] == "Gold" for a in gold_augs))
+            shimmers = next((a for a in augments if a["id"] == "DA_AllThatShimmers+"), None)
+            self.assertIsNotNone(shimmers)
+            assert shimmers is not None
+            self.assertEqual(shimmers["icon_url"], "/static/assets/augments/DA_AllThatShimmers_.webp")
+            self.assertIn("DA_AllThatShimmers%2B.png", shimmers["online_icon_url"])
+            self.assertTrue(shimmers["name_vi"])
+            self.assertTrue(shimmers["name_en"])
+            self.assertTrue(shimmers["desc"])
 
             comps = client.get("/api/comps").json()
             self.assertGreater(len(comps), 0)
@@ -1006,7 +1407,7 @@ class FastAPITestClientTests(unittest.TestCase):
             )
             self.assertEqual(suggest_ok.status_code, 200)
             suggest_data = suggest_ok.json()
-            self.assertEqual(suggest_data["patch"], "19.1c")
+            self.assertEqual(suggest_data["patch"], health["patch"])
             self.assertEqual(suggest_data["board_count"], len(seed_champs))
             self.assertFalse(suggest_data["over_level_limit"])
             res_win_rates = [r["win_rate"] for r in suggest_data["results"]]
@@ -1045,7 +1446,7 @@ class FastAPITestClientTests(unittest.TestCase):
             )
             self.assertEqual(too_many_champs.status_code, 422)
 
-            # HTML & static asset endpoints
+            # HTML & static asset endpoints (all 4 kinds including DA_AllThatShimmers_)
             root_html = client.get("/")
             self.assertEqual(root_html.status_code, 200)
             self.assertIn("text/html", root_html.headers.get("content-type", ""))
@@ -1054,10 +1455,104 @@ class FastAPITestClientTests(unittest.TestCase):
             self.assertEqual(guide_html.status_code, 200)
             self.assertIn("text/html", guide_html.headers.get("content-type", ""))
 
-            for asset_url in (champs[0]["icon_url"], traits[0]["icon_url"], items[0]["icon_url"]):
+            for asset_url in (
+                champs[0]["icon_url"],
+                traits[0]["icon_url"],
+                items[0]["icon_url"],
+                augments[0]["icon_url"],
+                "/static/assets/augments/DA_AllThatShimmers_.webp",
+            ):
                 asset_resp = client.get(asset_url)
                 self.assertEqual(asset_resp.status_code, 200, f"Failed serving {asset_url}")
                 self.assertTrue(asset_resp.content.startswith(b"RIFF"), f"Not WebP payload at {asset_url}")
+
+    def test_live_and_pbe_catalog_endpoints(self) -> None:
+        app = create_app()
+        with TestClient(app) as client:
+            for endpoint, min_count in (
+                ("/api/champions", 94),
+                ("/api/traits", 50),
+                ("/api/items", 171),
+                ("/api/augments", 340),
+            ):
+                live_resp = client.get(endpoint, params={"env": "live"})
+                pbe_resp = client.get(endpoint, params={"env": "pbe"})
+                bad_resp = client.get(endpoint, params={"env": "invalid"})
+                self.assertEqual(live_resp.status_code, 200, f"{endpoint}?env=live failed")
+                self.assertEqual(pbe_resp.status_code, 200, f"{endpoint}?env=pbe failed")
+                self.assertEqual(bad_resp.status_code, 422, f"{endpoint}?env=invalid should return 422")
+                self.assertGreaterEqual(len(live_resp.json()), min_count)
+                self.assertGreaterEqual(len(pbe_resp.json()), min_count)
+
+            pbe_cat_resp = client.get("/api/pbe/catalog")
+            self.assertEqual(pbe_cat_resp.status_code, 200)
+            pbe_cat = pbe_cat_resp.json()
+            self.assertEqual(pbe_cat["env"], "pbe")
+            self.assertEqual(pbe_cat["set"], 19)
+            self.assertEqual(pbe_cat["set_name"], "Prismatic Tour")
+            self.assertTrue(pbe_cat["version"])
+            self.assertTrue(pbe_cat["ddragon_version"])
+            self.assertEqual(pbe_cat["counts"]["champions"], len(pbe_cat["champions"]))
+            self.assertEqual(pbe_cat["counts"]["traits"], len(pbe_cat["traits"]))
+            self.assertEqual(pbe_cat["counts"]["items"], len(pbe_cat["items"]))
+            self.assertEqual(pbe_cat["counts"]["augments"], len(pbe_cat["augments"]))
+            self.assertGreaterEqual(pbe_cat["counts"]["champions"], 94)
+            self.assertGreaterEqual(pbe_cat["counts"]["traits"], 50)
+            self.assertGreaterEqual(pbe_cat["counts"]["items"], 171)
+            self.assertGreaterEqual(pbe_cat["counts"]["augments"], 340)
+
+    def test_pbe_changes_endpoint_contract_and_icons(self) -> None:
+        app = create_app()
+        with TestClient(app) as client:
+            resp = client.get("/api/pbe-changes")
+            self.assertEqual(resp.status_code, 200, resp.text)
+            payload = resp.json()
+
+            self.assertEqual(payload["set"], 19)
+            self.assertEqual(payload["set_name"], "Prismatic Tour")
+            self.assertRegex(payload["live_patch"], PATCH_RE)
+            self.assertTrue(payload["live_version"])
+            self.assertTrue(payload["pbe_version"])
+            self.assertTrue(payload["ddragon_version"])
+            self.assertTrue(payload["ddragon_prev_version"])
+
+            patch_notes = payload["patch_notes"]
+            pbe_diff = payload["pbe_diff"]
+            self.assertRegex(patch_notes["patch"], PATCH_RE)
+            self.assertGreater(patch_notes["summary"].get("total", 0), 0)
+            self.assertGreater(len(patch_notes["champions"]), 0)
+            self.assertGreater(len(patch_notes["augments"]), 0)
+
+            self.assertTrue(pbe_diff["live_version"])
+            self.assertTrue(pbe_diff["pbe_version"])
+            self.assertIn("total", pbe_diff["summary"])
+
+            # Validate authentic icon URLs, valid change_types, and valid diff directions across all entries
+            for section_name, section in (("patch_notes", patch_notes), ("pbe_diff", pbe_diff)):
+                for cat in ("champions", "traits", "items", "artifacts", "augments", "systems"):
+                    for entry in section.get(cat, []):
+                        self.assertIn(
+                            entry["change_type"],
+                            VALID_CHANGE_TYPES,
+                            f"{section_name}.{cat}.{entry['id']} invalid change_type",
+                        )
+                        if cat != "systems":
+                            icon_url = entry.get("icon_url") or ""
+                            online_url = entry.get("online_icon_url") or ""
+                            self.assertTrue(
+                                icon_url.startswith("/static/assets/")
+                                or icon_url.startswith(TRUSTED_ONLINE_CDN_PREFIXES),
+                                f"{section_name}.{cat}.{entry['id']} missing/untrusted icon_url: {icon_url!r}",
+                            )
+                            self.assertFalse(icon_url.startswith("data:"))
+                            self.assertTrue(
+                                online_url.startswith(TRUSTED_ONLINE_CDN_PREFIXES),
+                                f"{section_name}.{cat}.{entry['id']} missing/untrusted online_icon_url: {online_url!r}",
+                            )
+                        for diff in entry.get("diffs", []):
+                            self.assertTrue(diff.get("field"))
+                            self.assertTrue(diff.get("label"))
+                            self.assertIn(diff.get("direction"), VALID_DIFF_DIRECTIONS)
 
     def test_refresh_token_auth_enforced(self) -> None:
         catalog = _build_synthetic_catalog()
@@ -1067,6 +1562,16 @@ class FastAPITestClientTests(unittest.TestCase):
 
         c1 = _sample_raw_comp(
             "metatft", "K/DA Ahri", 15.2, ["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia"], "DA_19_Ahri", "DA_SpearOfShojin"
+        )
+        empty_changes = PbeChangesResponse(
+            live_patch="19.2",
+            live_version="19.2.0",
+            pbe_version="19.3.0",
+            ddragon_version="16.24.1",
+            ddragon_prev_version="16.23.1",
+            updated_at="2026-12-16T12:00:00Z",
+            patch_notes=PatchNotesSection(patch="19.2", summary={"total": 0}),
+            pbe_diff=PbeDiffSection(live_version="19.2.0", pbe_version="19.3.0", summary={"total": 0}),
         )
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
@@ -1082,14 +1587,107 @@ class FastAPITestClientTests(unittest.TestCase):
                 app = create_app(cfg)
                 app.state.pipeline._explicit_adapters = [_StubAdapter("metatft", comps=[c1])]
                 app.state.pipeline._catalog_loader = cat_loader
-                with TestClient(app) as client:
+                with (
+                    mock.patch.object(
+                        app.state.pipeline, "get_pbe_catalog", new=mock.AsyncMock(return_value=catalog)
+                    ),
+                    mock.patch.object(
+                        app.state.pipeline, "get_pbe_changes", new=mock.AsyncMock(return_value=empty_changes)
+                    ),
+                    TestClient(app) as client,
+                ):
                     unauth = client.post("/api/refresh")
                     self.assertEqual(unauth.status_code, 401)
                     wrong = client.post("/api/refresh", headers={"X-Refresh-Token": "wrong"})
                     self.assertEqual(wrong.status_code, 401)
                     ok = client.post("/api/refresh", headers={"X-Refresh-Token": "verify-secret-123"})
                     self.assertEqual(ok.status_code, 200)
-                    self.assertEqual(ok.json()["counts"]["comps"], 1)
+                    body = ok.json()
+                    self.assertEqual(body["counts"]["comps"], 1)
+                    self.assertEqual(body["patch"], "19.2")
+                    self.assertEqual(body["ddragon_version"], "16.24.1")
+
+    def test_refresh_endpoint_with_mocked_pipeline(self) -> None:
+        catalog = _build_synthetic_catalog()
+        comp = Comp(
+            id="kda-ahri",
+            name="K/DA Ahri",
+            tier="S",
+            win_rate=15.5,
+            top4_rate=59.0,
+            avg_placement=3.9,
+            pick_rate=2.0,
+            champions=["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia"],
+            core_items={"DA_19_Ahri": ["DA_SpearOfShojin"]},
+            traits=catalog.compute_traits(["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia"]),
+            augments_suggested=["Hoa Sen Bảo Thạch"],
+            early_game="Play K/DA early.",
+            early_champions=["DA_19_Lillia"],
+            level_up_plan=[],
+            positioning={"DA_19_Ahri": 24},
+            source="metatft",
+            sources_contributing=["metatft"],
+            stats_formula="weighted",
+            patch="19.2",
+            fetched_at="2026-12-16T12:00:00Z",
+        )
+        bundle = CompsBundle(
+            set=19,
+            set_name="Prismatic Tour",
+            patch="19.2",
+            updated_at="2026-12-16T12:34:56Z",
+            using_snapshot=False,
+            sources={"metatft": SourceStatus(name="metatft", url="https://www.metatft.com/comps", ok=True, comps_count=1)},
+            comps=[comp],
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            cfg = Settings(
+                snapshot_dir=td_path / "snapshots",
+                data_dir=td_path / "data",
+                comps_file=td_path / "data" / "comps.json",
+                web_dir=ROOT / "web",
+                refresh_token=None,
+                auto_sync_interval_sec=0,
+                rate_limit_seconds=0.0,
+            )
+            with mock.patch.dict(os.environ, {"REFRESH_TOKEN": ""}, clear=False):
+                app = create_app(cfg)
+                pipe = app.state.pipeline
+                pipe.last_synced_at = "2026-12-16T12:34:56Z"
+
+                with (
+                    mock.patch.object(pipe, "refresh_all", new=mock.AsyncMock(return_value=bundle)) as mock_refresh,
+                    mock.patch.object(pipe, "get_catalog", new=mock.AsyncMock(return_value=catalog)),
+                    mock.patch.object(pipe, "get_bundle", new=mock.AsyncMock(return_value=bundle)),
+                    TestClient(app) as client,
+                ):
+                    resp = client.post("/api/refresh")
+                    self.assertEqual(resp.status_code, 200)
+                    mock_refresh.assert_awaited_once_with(force=True, refresh_static=True, refresh_pbe=True)
+                    data = resp.json()
+                    self.assertTrue(data["ok"])
+                    self.assertEqual(data["patch"], "19.2")
+                    self.assertEqual(data["live_version"], "19.2.0")
+                    self.assertEqual(data["pbe_version"], "19.3.0")
+                    self.assertEqual(data["ddragon_version"], "16.24.1")
+                    self.assertEqual(data["ddragon_prev_version"], "16.23.1")
+                    self.assertEqual(data["synced_at"], "2026-12-16T12:34:56Z")
+                    self.assertEqual(data["counts"]["augments"], len(catalog.augments))
+                    self.assertEqual(data["counts"]["comps"], 1)
+
+                # When all live sources fail, POST /api/refresh must return 503
+                with (
+                    mock.patch.object(
+                        pipe,
+                        "refresh_all",
+                        new=mock.AsyncMock(side_effect=AllSourcesUnavailableError("all down", sources={})),
+                    ),
+                    TestClient(app) as client,
+                ):
+                    fail_resp = client.post("/api/refresh")
+                    self.assertEqual(fail_resp.status_code, 503)
 
 
 class LiveUvicornHttpTests(unittest.TestCase):
@@ -1110,12 +1708,20 @@ class LiveUvicornHttpTests(unittest.TestCase):
             data_dir = td_path / "data"
             snap_dir.mkdir(parents=True, exist_ok=True)
             data_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / "data" / "snapshots" / "static_set19.json", snap_dir / "static_set19.json")
-            shutil.copy2(ROOT / "data" / "snapshots" / "comps_set19.json", snap_dir / "comps_set19.json")
+            for snap_name in (
+                "static_set19.json",
+                "static_set19_pbe.json",
+                "pbe_changes_set19.json",
+                "comps_set19.json",
+            ):
+                src_file = ROOT / "data" / "snapshots" / snap_name
+                if src_file.is_file():
+                    shutil.copy2(src_file, snap_dir / snap_name)
             shutil.copy2(ROOT / "data" / "comps.json", data_dir / "comps.json")
 
             env = os.environ.copy()
             env["REFRESH_TOKEN"] = "uvicorn-live-token"
+            env["AUTO_SYNC_INTERVAL_SEC"] = "0"
             env["SNAPSHOT_DIR"] = str(snap_dir)
             env["DATA_DIR"] = str(data_dir)
             env["COMPS_FILE"] = str(data_dir / "comps.json")
@@ -1152,20 +1758,43 @@ class LiveUvicornHttpTests(unittest.TestCase):
                         assert health_resp is not None
                         health = health_resp.json()
                         self.assertTrue(health["ok"])
-                        self.assertEqual(health["patch"], "19.1c")
+                        self.assertRegex(health["patch"], PATCH_RE)
+                        self.assertTrue(health["live_version"])
+                        self.assertTrue(health["pbe_version"])
+                        self.assertTrue(health["ddragon_version"])
+                        self.assertTrue(health["ddragon_prev_version"])
+                        self.assertTrue(health["synced_at"])
                         self.assertTrue(health["assets_verified"])
+                        self.assertGreaterEqual(health["counts"]["augments"], 340)
 
                         champs = client.get("/api/champions")
+                        champs_pbe = client.get("/api/champions", params={"env": "pbe"})
                         traits = client.get("/api/traits")
                         items = client.get("/api/items")
+                        augments = client.get("/api/augments")
                         comps = client.get("/api/comps")
-                        self.assertEqual(champs.status_code, 200)
-                        self.assertEqual(traits.status_code, 200)
-                        self.assertEqual(items.status_code, 200)
-                        self.assertEqual(comps.status_code, 200)
+                        pbe_cat = client.get("/api/pbe/catalog")
+                        pbe_changes = client.get("/api/pbe-changes")
+                        for name, resp in (
+                            ("/api/champions", champs),
+                            ("/api/champions?env=pbe", champs_pbe),
+                            ("/api/traits", traits),
+                            ("/api/items", items),
+                            ("/api/augments", augments),
+                            ("/api/comps", comps),
+                            ("/api/pbe/catalog", pbe_cat),
+                            ("/api/pbe-changes", pbe_changes),
+                        ):
+                            self.assertEqual(resp.status_code, 200, f"{name} returned {resp.status_code}")
+
                         self.assertEqual(len(champs.json()), 94)
+                        self.assertGreaterEqual(len(champs_pbe.json()), 94)
                         self.assertEqual(len(traits.json()), 50)
                         self.assertGreaterEqual(len(items.json()), 171)
+                        self.assertGreaterEqual(len(augments.json()), 340)
+                        self.assertEqual(pbe_cat.json()["env"], "pbe")
+                        self.assertIn("patch_notes", pbe_changes.json())
+                        self.assertIn("pbe_diff", pbe_changes.json())
 
                         comps_data = comps.json()
                         self.assertGreater(len(comps_data), 0)
@@ -1187,9 +1816,13 @@ class LiveUvicornHttpTests(unittest.TestCase):
 
                         self.assertEqual(client.get("/").status_code, 200)
                         self.assertEqual(client.get("/tft-live-guide.html").status_code, 200)
-                        asset = client.get(champs.json()[0]["icon_url"])
-                        self.assertEqual(asset.status_code, 200)
-                        self.assertTrue(asset.content.startswith(b"RIFF"))
+                        for asset_url in (
+                            champs.json()[0]["icon_url"],
+                            "/static/assets/augments/DA_AllThatShimmers_.webp",
+                        ):
+                            asset = client.get(asset_url)
+                            self.assertEqual(asset.status_code, 200, f"Failed serving {asset_url}")
+                            self.assertTrue(asset.content.startswith(b"RIFF"), f"Not WebP payload at {asset_url}")
                 finally:
                     if os.name == "nt":
                         subprocess.run(
@@ -1207,12 +1840,17 @@ class LiveUvicornHttpTests(unittest.TestCase):
 
 
 class StaticCodeHygieneTests(unittest.TestCase):
-    """Ensure zero TODO, FIXME, placeholder, NotImplementedError, or mock comp fixtures in app/scripts/web."""
+    """Ensure zero TODO, FIXME, hardcoded 19.1c, fallbackSvg, mock comp fixtures, or legacy Set 18 URLs."""
 
     def test_zero_forbidden_tokens_or_mock_fixtures(self) -> None:
         forbidden_re = re.compile(r"\b(?:TODO|FIXME|NotImplementedError)\b")
         mock_re = re.compile(r"\b(?:mock_comps|MOCK_COMPS|dummy_comp|fake_comp)\b", re.IGNORECASE)
         cdragon_set18_re = re.compile(r"raw\.communitydragon\.org/latest/cdragon/tft", re.IGNORECASE)
+        fallback_svg_re = re.compile(r"\b(?:fallbackSvg|svgFallbackCache)\b")
+        hardcoded_191c_re = re.compile(r"""["']19\.1c["']""")
+        anti_placeholder_re = re.compile(
+            r"(?:non-placeholder|synthesizes placeholder|low-detail/placeholder)", re.IGNORECASE
+        )
 
         violations: list[str] = []
         for folder in ("app", "scripts", "web"):
@@ -1227,12 +1865,25 @@ class StaticCodeHygieneTests(unittest.TestCase):
                         violations.append(f"{rel}:{lineno}: mock comp fixture in {line.strip()!r}")
                     if cdragon_set18_re.search(line):
                         violations.append(f"{rel}:{lineno}: Set 18 CommunityDragon URL in {line.strip()!r}")
+                    if fallback_svg_re.search(line):
+                        violations.append(f"{rel}:{lineno}: synthetic fallbackSvg reference in {line.strip()!r}")
+                    if hardcoded_191c_re.search(line):
+                        is_docstring_example = rel == "app/adapters/base.py" and "patch_sort_key" in line or (
+                            rel == "app/adapters/base.py" and "Comparable sort key" in line
+                        )
+                        if not is_docstring_example:
+                            violations.append(f"{rel}:{lineno}: hardcoded 19.1c in {line.strip()!r}")
                     if "placeholder" in line.lower():
-                        # Allow standard HTML input placeholder="..." attributes and CSS ::placeholder rules in web/
+                        # Allow standard HTML input placeholder="..." attributes, CSS ::placeholder rules,
+                        # and explicit anti-placeholder guardrails in asset fetch/verify scripts.
                         is_web_attr = rel.startswith("web/") and (
                             'placeholder="' in line or "::placeholder" in line
                         )
-                        if not is_web_attr:
+                        is_asset_guardrail = rel in (
+                            "scripts/fetch_assets.py",
+                            "scripts/verify_assets.py",
+                        ) and bool(anti_placeholder_re.search(line))
+                        if not (is_web_attr or is_asset_guardrail):
                             violations.append(f"{rel}:{lineno}: 'placeholder' found in {line.strip()!r}")
 
         self.assertEqual(violations, [], "Static hygiene violations:\n" + "\n".join(violations))
@@ -1271,8 +1922,18 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
             self.assertTrue(payload["sources_used"])
             self.assertGreaterEqual(len(payload["coaching_tips"]), 3)
             self.assertGreaterEqual(len(payload["recommended_comps"]), 1)
+
+            # Primary icon_urls must remain local WebPs; any online URLs must strictly be trusted official CDNs
             self.assertNotIn("http://", resp.text)
-            self.assertNotIn("https://", resp.text)
+            self.assertNotIn("data:image/svg", resp.text.lower())
+            for url in re.findall(r"""https?://[^\s"'<>]+""", resp.text):
+                self.assertTrue(
+                    url.startswith(TRUSTED_ONLINE_CDN_PREFIXES),
+                    f"Untrusted external URL in /api/player response: {url}",
+                )
+            for rec in payload["recommended_comps"]:
+                for tr in rec["comp"].get("traits", []):
+                    self.assertTrue(tr["icon_url"].startswith("/static/assets/"))
 
     def test_build_player_analysis_multi_match_coach_and_recommendations(self) -> None:
         catalog = _build_synthetic_catalog()
@@ -1295,7 +1956,8 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
             source="metatft",
             sources_contributing=["metatft"],
             stats_formula="weighted",
-            fetched_at="2026-12-15T10:00:00Z",
+            patch="19.2",
+            fetched_at="2026-12-16T10:00:00Z",
         )
         comp_duelist = Comp(
             id="duelist-vayne",
@@ -1316,7 +1978,8 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
             source="metatft",
             sources_contributing=["metatft"],
             stats_formula="weighted",
-            fetched_at="2026-12-15T10:00:00Z",
+            patch="19.2",
+            fetched_at="2026-12-16T10:00:00Z",
         )
         raw_bundle = {
             "riot_id": "TestCoach#VN",
@@ -1325,7 +1988,7 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
             "region": "vn",
             "summoner_level": 80,
             "profile_icon_id": 29,
-            "updated_at": "2026-12-15T15:00:00Z",
+            "updated_at": "2026-12-16T15:00:00Z",
             "sources_used": ["opgg", "metatft"],
             "ranks": [
                 {
@@ -1350,7 +2013,7 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
             "matches": [
                 {
                     "id": "VN2_1",
-                    "played_at": "2026-12-15T14:00:00Z",
+                    "played_at": "2026-12-16T14:00:00Z",
                     "placement": 7,
                     "level": 7,
                     "last_round": 29,
@@ -1358,18 +2021,18 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                     "damage_dealt": 50,
                     "duration_seconds": 1700,
                     "queue_name": "Xếp hạng",
-                    "patch": "19.1c",
+                    "patch": "19.2",
                     "units": [
                         {"key": "DA_19_Ahri", "name": "Ahri", "cost": 4, "star": 2, "items": ["DA_SpearOfShojin", "DA_JeweledGauntlet"]},
                         {"key": "DA_19_Neeko", "name": "Neeko", "cost": 3, "star": 2, "items": ["DA_WarmogsArmor"]},
                         {"key": "DA_19_Lillia", "name": "Lillia", "cost": 1, "star": 2, "items": []},
                     ],
                     "traits": [],
-                    "augments": [],
+                    "augments": ["DA_AllThatShimmers+", "Bundle O Shrooms Gold"],
                 },
                 {
                     "id": "VN2_2",
-                    "played_at": "2026-12-15T13:00:00Z",
+                    "played_at": "2026-12-16T13:00:00Z",
                     "placement": 8,
                     "level": 7,
                     "last_round": 26,
@@ -1377,7 +2040,7 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                     "damage_dealt": 40,
                     "duration_seconds": 1500,
                     "queue_name": "Xếp hạng",
-                    "patch": "19.1c",
+                    "patch": "19.2",
                     "units": [
                         {"key": "DA_19_Ahri", "name": "Ahri", "cost": 4, "star": 1, "items": ["DA_WarmogsArmor"]},
                         {"key": "DA_19_Lux", "name": "Lux", "cost": 3, "star": 2, "items": []},
@@ -1388,7 +2051,7 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                 },
                 {
                     "id": "VN2_3",
-                    "played_at": "2026-12-15T12:00:00Z",
+                    "played_at": "2026-12-16T12:00:00Z",
                     "placement": 2,
                     "level": 8,
                     "last_round": 35,
@@ -1396,7 +2059,7 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                     "damage_dealt": 120,
                     "duration_seconds": 2100,
                     "queue_name": "Xếp hạng",
-                    "patch": "19.1c",
+                    "patch": "19.2",
                     "units": [
                         {"key": "DA_19_Ahri", "name": "Ahri", "cost": 4, "star": 2, "items": ["DA_SpearOfShojin"]},
                         {"key": "DA_19_Neeko", "name": "Neeko", "cost": 3, "star": 2, "items": ["DA_WarmogsArmor"]},
@@ -1419,11 +2082,15 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
         self.assertTrue(any(rec.category == "remedy" for rec in analysis.recommended_comps))
         self.assertEqual(analysis.matches[0].matched_comp_id, "kda-ahri")
         self.assertEqual(analysis.matches[0].bis_alignment, 100.0)
+        self.assertEqual(analysis.matches[0].augment_ids, ["DA_AllThatShimmers+", "DA_BundleOShrooms"])
         for m in analysis.matches:
             for u in m.units:
                 self.assertTrue(u.icon_url.startswith("/static/assets/"))
+                self.assertTrue(u.online_icon_url.startswith(TRUSTED_ONLINE_CDN_PREFIXES))
                 for icon in u.item_icons:
                     self.assertTrue(icon.startswith("/static/assets/"))
+                for online_icon in u.item_online_icons:
+                    self.assertTrue(online_icon.startswith(TRUSTED_ONLINE_CDN_PREFIXES))
 
 
 if __name__ == "__main__":

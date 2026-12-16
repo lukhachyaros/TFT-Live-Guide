@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths: [web/**, scripts/**, data/**, app/**, requirements.txt, .github/workflows/pages.yml]
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 */3 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,9 +26,11 @@ jobs:
           python-version: "3.12"
           cache: "pip"
       - run: pip install -r requirements.txt
+      - run: python scripts/fetch_assets.py --only-missing
       - run: python scripts/build_data.py
         env:
           BUILD_LIVE_COMPS: "1"
+      - run: python scripts/verify_assets.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

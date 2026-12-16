@@ -11,6 +11,7 @@ from app.adapters.base import (
     dedupe_preserve_order,
     derive_positioning,
     normalize_tier,
+    patch_sort_key,
     slugify,
     utc_iso_now,
 )
@@ -145,7 +146,8 @@ def _merge_cluster(
     tiers = [normalize_tier(c.tier, c.avg_placement) for c in cluster]
     best_tier = min(tiers, key=lambda t: _TIER_ORDER.get(t, 9))
 
-    patch = next((c.patch for c in cluster if c.patch), "19.1c")
+    patch_candidates = [c.patch for c in cluster if c.patch]
+    patch = max(patch_candidates, key=patch_sort_key) if patch_candidates else (catalog.patch or "")
     fetched_at = max((c.fetched_at for c in cluster if c.fetched_at), default=utc_iso_now())
 
     if telemetry_members:

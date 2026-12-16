@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .config import Settings, get_settings
-from .http_client import CaptchaBlockedError, PoliteHttpClient, UpstreamHttpError
+from .http_client import CaptchaBlockedError, PoliteHttpClient, UpstreamHttpError, make_async_transport
 from .schemas import (
     CoachingTip,
     Comp,
@@ -488,7 +488,7 @@ def _normalize_raw_matches_and_ranks(
                 "damage_dealt": int(m.get("damage") or 0),
                 "duration_seconds": int(round(float(m.get("durationSeconds") or 0))),
                 "queue_name": str(m.get("queueName") or "Xếp hạng"),
-                "patch": str(m.get("version") or "19.1c"),
+                "patch": str(m.get("version") or ""),
                 "units": units_parsed,
                 "traits": traits_parsed,
                 "augments": [str(a) for a in (m.get("augments") or []) if a],
@@ -548,7 +548,7 @@ def _normalize_raw_matches_and_ranks(
                     "damage_dealt": int(summary.get("total_damage_to_players") or 0),
                     "duration_seconds": int(round(float(m.get("game_duration") or summary.get("time_eliminated") or 0))),
                     "queue_name": "Xếp hạng" if m.get("queue_id") == 1100 else "Đấu thường",
-                    "patch": str(m.get("patch") or "19.1c"),
+                    "patch": str(m.get("patch") or ""),
                     "units": mt_units,
                     "traits": mt_traits,
                     "augments": mt_augs,
@@ -776,10 +776,12 @@ async def _polish_summary_with_gemini(
     base_summary: str,
     tips: list[CoachingTip],
     stats_summary: dict[str, Any],
+    patch: str = "",
 ) -> str | None:
     """Optionally refine the Vietnamese coaching summary via Gemini API (graceful timeout)."""
+    patch_label = f" Patch {patch}" if patch else ""
     prompt = (
-        f"Bạn là huấn luyện viên TFT Set 19 Patch 19.1c. Hãy tóm tắt lại lời khuyên sau thành 2 câu "
+        f"Bạn là huấn luyện viên TFT Set 19{patch_label}. Hãy tóm tắt lại lời khuyên sau thành 2 câu "
         f"tiếng Việt súc tích, thực tế dựa đúng số liệu (không bịa thêm số):\n"
         f"Tài khoản: {riot_id}\nPhong cách: {playstyle_tag}\n"
         f"Số liệu: {json.dumps(stats_summary, ensure_ascii=False)}\n"
@@ -792,7 +794,7 @@ async def _polish_summary_with_gemini(
         "generationConfig": {"temperature": 0.3, "maxOutputTokens": 180},
     }
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=6.0, transport=make_async_transport()) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 return None
@@ -817,7 +819,8 @@ async def build_player_analysis(
     *,
     gemini_api_key: str | None = None,
 ) -> PlayerAnalysisResponse:
-    """Resolve entities to local assets, run quantitative diagnosis, and recommend comps."""
+    """Resolve entities to authentic assets, run quantitative diagnosis, and recommend comps."""
+    active_patch = catalog.patch or (comps[0].patch if comps and comps[0].patch else "") or "Set 19"
     ranks = [PlayerRankInfo(**r) for r in raw_bundle.get("ranks") or []]
     resolved_matches: list[PlayerMatch] = []
 
@@ -839,20 +842,24 @@ async def build_player_analysis(
             cname = champ.name if champ else str(ru.get("name") or cid)
             ccost = champ.cost if champ else int(ru.get("cost") or 1)
             cicon = champ.icon_url if champ else ""
+            conline = champ.online_icon_url if champ else ""
 
             item_ids: list[str] = []
             item_names: list[str] = []
             item_icons: list[str] = []
+            item_online_icons: list[str] = []
             for raw_item in ru.get("items") or []:
                 it = catalog.resolve_item(str(raw_item))
                 if it is not None:
                     item_ids.append(it.id)
                     item_names.append(it.name)
                     item_icons.append(it.icon_url)
+                    item_online_icons.append(it.online_icon_url)
                 else:
                     item_ids.append(str(raw_item))
                     item_names.append(str(raw_item))
                     item_icons.append("")
+                    item_online_icons.append("")
 
             if cid not in unit_ids:
                 unit_ids.append(cid)
@@ -867,9 +874,11 @@ async def build_player_analysis(
                     cost=ccost,
                     star=int(ru.get("star") or 1),
                     icon_url=cicon,
+                    online_icon_url=conline,
                     items=item_ids,
                     item_names=item_names,
                     item_icons=item_icons,
+                    item_online_icons=item_online_icons,
                 )
             )
 
@@ -887,6 +896,7 @@ async def build_player_analysis(
                             count=tr.count,
                             style=style,
                             icon_url=tr.icon_url,
+                            online_icon_url=tr.online_icon_url,
                         )
                     )
                     if tr.active_breakpoint is not None:
@@ -901,6 +911,7 @@ async def build_player_analysis(
                         count=int(rtr.get("count") or 1),
                         style=int(rtr.get("style") or 1),
                         icon_url=t_obj.icon_url if t_obj else "",
+                        online_icon_url=t_obj.online_icon_url if t_obj else "",
                     )
                 )
 
@@ -910,7 +921,16 @@ async def build_player_analysis(
         if bis_align is not None:
             bis_scores.append(bis_align)
 
-        augments_resolved = [catalog.resolve_augment(str(a)) for a in (rm.get("augments") or [])]
+        augments_resolved: list[str] = []
+        augment_ids_resolved: list[str] = []
+        for raw_aug in rm.get("augments") or []:
+            aug_obj = catalog.resolve_augment_obj(str(raw_aug)) if hasattr(catalog, "resolve_augment_obj") else None
+            if aug_obj is not None:
+                augments_resolved.append(aug_obj.name)
+                augment_ids_resolved.append(aug_obj.id)
+            else:
+                augments_resolved.append(catalog.resolve_augment(str(raw_aug)))
+                augment_ids_resolved.append(str(raw_aug))
 
         resolved_matches.append(
             PlayerMatch(
@@ -923,13 +943,14 @@ async def build_player_analysis(
                 damage_dealt=int(rm.get("damage_dealt") or 0),
                 duration_seconds=int(rm.get("duration_seconds") or 0),
                 queue_name=str(rm.get("queue_name") or "Xếp hạng"),
-                patch=str(rm.get("patch") or "19.1c"),
+                patch=str(rm.get("patch") or active_patch),
                 matched_comp_id=matched_comp.id if matched_comp else None,
                 matched_comp_name=matched_comp.name if matched_comp else None,
                 bis_alignment=bis_align,
                 units=units_out,
                 traits=traits_out[:6],
                 augments=augments_resolved,
+                augment_ids=augment_ids_resolved,
             )
         )
 
@@ -987,7 +1008,7 @@ async def build_player_analysis(
     tips: list[CoachingTip] = []
     metrics: list[PlaystyleMetric] = []
     recs: list[PlayerCompRecommendation] = []
-    coach_method = "Phân tích định lượng đa nguồn (OP.GG + MetaTFT) & Đối sánh Meta Patch 19.1c"
+    coach_method = f"Phân tích định lượng đa nguồn (OP.GG + MetaTFT) & Đối sánh Meta Patch {active_patch}"
 
     if total_games == 0 and not resolved_matches:
         primary_reg = raw_bundle["region"].upper()
@@ -1000,7 +1021,7 @@ async def build_player_analysis(
         playstyle_summary = (
             f"Đã xác thực tài khoản {raw_bundle['riot_id']} tại máy chủ {primary_reg} (Cấp {raw_bundle['summoner_level']}). "
             f"Tài khoản hiện có 0 trận Đấu Trường Chân Lý Mùa 19 (Prismatic Tour) trên OP.GG & MetaTFT.{prev_desc} "
-            f"Dưới đây là lộ trình khởi đầu chuẩn Patch 19.1c và 4 đội hình ổn định nhất để bắt đầu leo rank."
+            f"Dưới đây là lộ trình khởi đầu chuẩn Patch {active_patch} và 4 đội hình ổn định nhất để bắt đầu leo rank."
         )
         metrics = [
             PlaystyleMetric(key="win_conversion", label="Chốt Top 1", score=50.0, benchmark="Mục tiêu >12.5%", summary="Chưa có dữ liệu Mùa 19 — ưu tiên học khung đội hình mạnh cuối trận."),
@@ -1206,7 +1227,8 @@ async def build_player_analysis(
             if trait_overlap:
                 t_names = [catalog.traits[t].name for t in (top_traits & c_traits) if t in catalog.traits]
                 reason_parts.append(f"Hợp tộc hệ hay dùng ({', '.join(t_names[:2])})")
-            reason_parts.append(f"Win Rate Patch 19.1c đạt {comp.win_rate:.1f}% (Hạng TB {comp.avg_placement:.2f})")
+            comp_patch = comp.patch or active_patch
+            reason_parts.append(f"Win Rate Patch {comp_patch} đạt {comp.win_rate:.1f}% (Hạng TB {comp.avg_placement:.2f})")
             ranked_candidates.append((comfort_score, comp, ". ".join(reason_parts) + "."))
 
         ranked_candidates.sort(key=lambda x: (-x[0], -x[1].win_rate))
@@ -1284,6 +1306,7 @@ async def build_player_analysis(
                 playstyle_summary,
                 tips,
                 stats_summary,
+                patch=active_patch,
             )
             if polished:
                 playstyle_summary = polished

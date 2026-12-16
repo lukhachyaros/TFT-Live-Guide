@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for TFT Live Guide (Set 19 / Patch 19.1c)."""
+"""FastAPI application entrypoint for TFT Live Guide (Set 19 — Auto-Synced Live & PBE)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ import contextlib
 import hmac
 import logging
 import os
+import sys
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,10 +27,13 @@ from .player import (
     fetch_player_raw,
 )
 from .schemas import (
+    Augment,
     Champion,
     Comp,
     HealthResponse,
     Item,
+    PbeCatalogResponse,
+    PbeChangesResponse,
     PlayerAnalysisResponse,
     SourceStatus,
     SuggestRequest,
@@ -43,22 +47,29 @@ from .suggest import suggest_comps
 log = logging.getLogger("tft")
 
 
-async def _warm_loop(active_pipeline: CompsPipeline) -> None:
-    """Keep static catalog and live compositions warmed on the configured TTL cadence."""
+def _auto_sync_enabled(cfg: Settings) -> bool:
+    """Return True when the background live-sync watcher should run."""
+    if cfg.auto_sync_interval_sec <= 0:
+        return False
+    # Disable unsolicited background network polling under unittest/pytest unless explicitly opted in
+    if ("unittest" in sys.modules or "pytest" in sys.modules) and "AUTO_SYNC_INTERVAL_SEC" not in os.environ:
+        return False
+    return True
+
+
+async def _live_sync_loop(active_pipeline: CompsPipeline) -> None:
+    """Periodically check upstream Riot/MetaTFT versions and keep Live + PBE data synced 1:1."""
+    # Short startup grace delay so ASGI test clients / cold starts stay snappy
+    await asyncio.sleep(3.0)
     while True:
         with contextlib.suppress(Exception):
             await active_pipeline.get_catalog()
         with contextlib.suppress(Exception):
             await active_pipeline.get_bundle()
-        interval = max(
-            60.0,
-            float(
-                min(
-                    active_pipeline.settings.static_ttl_seconds,
-                    active_pipeline.settings.cache_ttl_seconds,
-                )
-            ),
-        )
+        with contextlib.suppress(Exception):
+            await active_pipeline.sync_if_upstream_changed()
+
+        interval = max(60.0, float(active_pipeline.settings.auto_sync_interval_sec))
         await asyncio.sleep(interval)
 
 
@@ -74,6 +85,8 @@ def _build_health_response(
     bundle: CompsBundle | None,
     cfg: Settings,
     sources_override: dict[str, SourceStatus] | None = None,
+    *,
+    synced_at: str = "",
 ) -> HealthResponse:
     comps = bundle.comps if bundle is not None else []
     assets_ok = False
@@ -96,16 +109,35 @@ def _build_health_response(
         if sources_override is not None
         else (bundle.sources if bundle is not None else {})
     )
+    resolved_patch = (
+        (bundle.patch if bundle is not None and bundle.patch else "")
+        or (catalog.patch if catalog is not None and catalog.patch else "")
+        or cfg.tft_patch
+    )
+    updated_at = (
+        bundle.updated_at
+        if bundle is not None
+        else (catalog.updated_at if catalog is not None else "")
+    )
+    effective_synced_at = (
+        synced_at
+        or (catalog.synced_at if catalog is not None and catalog.synced_at else "")
+        or updated_at
+    )
     return HealthResponse(
         ok=bool(catalog is not None and catalog.champions and comps),
         set=catalog.set if catalog is not None else cfg.tft_set,
         set_name=catalog.set_name if catalog is not None else "Prismatic Tour",
-        patch=bundle.patch if bundle is not None else cfg.tft_patch,
-        updated_at=(
-            bundle.updated_at
-            if bundle is not None
-            else (catalog.updated_at if catalog is not None else "")
-        ),
+        patch=resolved_patch,
+        live_version=catalog.live_version if catalog is not None else "",
+        pbe_version=catalog.pbe_version if catalog is not None else "",
+        ddragon_version=catalog.ddragon_version if catalog is not None else "",
+        ddragon_prev_version=catalog.ddragon_prev_version if catalog is not None else "",
+        live_release=catalog.live_release if catalog is not None else "",
+        pbe_release=catalog.pbe_release if catalog is not None else "",
+        synced_at=effective_synced_at,
+        auto_sync_interval_sec=cfg.auto_sync_interval_sec,
+        updated_at=updated_at,
         cache_ttl_seconds=cfg.cache_ttl_seconds,
         using_snapshot=bundle.using_snapshot if bundle is not None else False,
         assets_verified=assets_ok,
@@ -150,18 +182,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         active = _active_pipeline()
         application.state.pipeline = active
-        task = asyncio.create_task(_warm_loop(active))
+        task: asyncio.Task[None] | None = None
+        if _auto_sync_enabled(active.settings):
+            task = asyncio.create_task(_live_sync_loop(active))
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     application = FastAPI(
         title="TFT Live Guide API",
-        description="Set 19 (Prismatic Tour / Patch 19.1c) live composition advisor",
-        version="2.0.0",
+        description="Set 19 (Prismatic Tour) real-time synced Live & PBE composition advisor",
+        version="2.1.0",
         lifespan=lifespan,
     )
     application.state.pipeline = local_pipeline
@@ -178,12 +213,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         q: str | None = Query(default=None, max_length=80),
         cost: int | None = Query(default=None, ge=1, le=10),
         trait: str | None = Query(default=None, max_length=80),
+        env: Literal["live", "pbe"] = Query(default="live"),
     ) -> list[Champion]:
         active = _active_pipeline()
         try:
-            catalog = await active.get_catalog()
+            catalog = await active.get_catalog(env=env)
         except Exception as exc:
-            raise HTTPException(503, f"Static catalog unavailable: {exc}") from exc
+            raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
 
         results = list(catalog.champions.values())
 
@@ -217,21 +253,26 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return results
 
     @application.get("/api/traits", response_model=list[Trait])
-    async def get_traits() -> list[Trait]:
+    async def get_traits(
+        env: Literal["live", "pbe"] = Query(default="live"),
+    ) -> list[Trait]:
         active = _active_pipeline()
         try:
-            catalog = await active.get_catalog()
+            catalog = await active.get_catalog(env=env)
         except Exception as exc:
-            raise HTTPException(503, f"Static catalog unavailable: {exc}") from exc
+            raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
         return sorted(catalog.traits.values(), key=lambda t: t.name)
 
     @application.get("/api/items", response_model=list[Item])
-    async def get_items(category: str | None = Query(default=None, max_length=40)) -> list[Item]:
+    async def get_items(
+        category: str | None = Query(default=None, max_length=40),
+        env: Literal["live", "pbe"] = Query(default="live"),
+    ) -> list[Item]:
         active = _active_pipeline()
         try:
-            catalog = await active.get_catalog()
+            catalog = await active.get_catalog(env=env)
         except Exception as exc:
-            raise HTTPException(503, f"Static catalog unavailable: {exc}") from exc
+            raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
         items = list(catalog.items.values())
         if category and category.strip():
             cat_norm = category.strip().lower()
@@ -239,25 +280,67 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         items.sort(key=lambda item: (item.category, item.name))
         return items
 
-    @application.get("/api/augments")
-    async def get_augments() -> list[dict[str, str]]:
+    @application.get("/api/augments", response_model=list[Augment])
+    async def get_augments(
+        tier: str | None = Query(default=None, max_length=32),
+        env: Literal["live", "pbe"] = Query(default="live"),
+    ) -> list[Augment]:
         active = _active_pipeline()
         try:
-            catalog = await active.get_catalog()
+            catalog = await active.get_catalog(env=env)
         except Exception as exc:
-            raise HTTPException(503, f"Static catalog unavailable: {exc}") from exc
-        augment_en = getattr(catalog, "_augment_en", {})
-        out = [
-            {
-                "id": aid,
-                "name": name_vi,
-                "name_vi": name_vi,
-                "name_en": augment_en.get(aid, name_vi),
-            }
-            for aid, name_vi in catalog.augments.items()
-        ]
-        out.sort(key=lambda entry: entry["name"])
+            raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
+        out = list(catalog.augments.values())
+        if tier and tier.strip():
+            t_norm = tier.strip().lower()
+            out = [a for a in out if a.tier.lower() == t_norm]
+        out.sort(key=lambda entry: entry.name)
         return out
+
+    @application.get("/api/pbe/catalog", response_model=PbeCatalogResponse)
+    async def get_pbe_catalog_endpoint(
+        refresh: bool = Query(default=False, description="Force refresh PBE catalog"),
+    ) -> PbeCatalogResponse:
+        active = _active_pipeline()
+        try:
+            pbe_cat = await active.get_pbe_catalog(force_refresh=refresh)
+        except Exception as exc:
+            raise HTTPException(503, f"PBE catalog unavailable: {exc}") from exc
+
+        champs = sorted(pbe_cat.champions.values(), key=lambda c: (c.cost, c.name))
+        traits = sorted(pbe_cat.traits.values(), key=lambda t: t.name)
+        items = sorted(pbe_cat.items.values(), key=lambda i: (i.category, i.name))
+        augs = sorted(pbe_cat.augments.values(), key=lambda a: a.name)
+        return PbeCatalogResponse(
+            env="pbe",
+            set=pbe_cat.set,
+            set_name=pbe_cat.set_name,
+            patch=pbe_cat.patch,
+            version=pbe_cat.pbe_version or pbe_cat.patch,
+            release=pbe_cat.pbe_release,
+            ddragon_version=pbe_cat.ddragon_version,
+            updated_at=pbe_cat.updated_at,
+            counts={
+                "champions": len(champs),
+                "traits": len(traits),
+                "items": len(items),
+                "augments": len(augs),
+            },
+            champions=champs,
+            traits=traits,
+            items=items,
+            augments=augs,
+        )
+
+    @application.get("/api/pbe-changes", response_model=PbeChangesResponse)
+    async def get_pbe_changes_endpoint(
+        refresh: bool = Query(default=False, description="Force rebuild patch notes & Live-vs-PBE diff"),
+    ) -> PbeChangesResponse:
+        active = _active_pipeline()
+        try:
+            return await active.get_pbe_changes(force_refresh=refresh)
+        except Exception as exc:
+            raise HTTPException(503, f"PBE changes unavailable: {exc}") from exc
 
     @application.get("/api/comps", response_model=list[Comp])
     async def get_comps(
@@ -277,7 +360,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Recommendation data unavailable: {exc}") from exc
-        return suggest_comps(req, bundle.comps, catalog, patch=bundle.patch)
+        return suggest_comps(req, bundle.comps, catalog, patch=bundle.patch or catalog.patch)
 
     @application.get("/api/player", response_model=PlayerAnalysisResponse)
     async def analyze_player(
@@ -332,7 +415,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             log.error("health comps check failed", extra={"error": str(exc)})
 
-        return _build_health_response(catalog, bundle, active.settings, sources_override=sources_override)
+        return _build_health_response(
+            catalog,
+            bundle,
+            active.settings,
+            sources_override=sources_override,
+            synced_at=active.last_synced_at,
+        )
 
     @application.post("/api/refresh", response_model=HealthResponse)
     async def refresh(
@@ -345,7 +434,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=401, detail="Invalid or missing X-Refresh-Token")
 
         try:
-            await active.refresh_all(force=True, refresh_static=True)
+            await active.refresh_all(force=True, refresh_static=True, refresh_pbe=True)
             catalog = await active.get_catalog()
             bundle = await active.get_bundle()
         except AllSourcesUnavailableError as exc:
@@ -353,7 +442,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"Refresh failed: {exc}") from exc
 
-        return _build_health_response(catalog, bundle, active.settings)
+        return _build_health_response(
+            catalog,
+            bundle,
+            active.settings,
+            synced_at=active.last_synced_at,
+        )
 
     web_dir: Path = cfg.web_dir
     guide_html = web_dir / "tft-live-guide.html"

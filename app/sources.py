@@ -1,4 +1,4 @@
-"""Composition pipeline manager with TTL cache, atomic snapshots, and graceful degradation."""
+"""Composition, live-sync catalog, and PBE diff pipeline manager with TTL cache & atomic snapshots."""
 
 from __future__ import annotations
 
@@ -10,17 +10,23 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Awaitable, Callable, Generic, TypeVar
+from typing import Awaitable, Callable, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
 from . import adapters as _adapters_pkg
-from .adapters.base import AdapterResult, CompSourceAdapter
+from .adapters.base import AdapterResult, CompSourceAdapter, patch_sort_key
 from .config import Settings, settings as default_settings
 from .http_client import PoliteHttpClient
 from .merger import merge_adapter_results
-from .schemas import Comp, SourceStatus
-from .static_data import StaticCatalog, get_static_catalog
+from .pbe import build_pbe_changes
+from .schemas import Comp, PbeChangesResponse, SourceStatus
+from .static_data import (
+    StaticCatalog,
+    check_upstream_version_fingerprint,
+    get_pbe_catalog,
+    get_static_catalog,
+)
 
 log = logging.getLogger("tft.sources")
 
@@ -52,7 +58,7 @@ class CompsBundle(BaseModel):
 
     set: int = 19
     set_name: str = "Prismatic Tour"
-    patch: str = "19.1c"
+    patch: str = ""
     updated_at: str = Field(default_factory=_utc_now_iso)
     using_snapshot: bool = False
     sources: dict[str, SourceStatus] = Field(default_factory=dict)
@@ -204,11 +210,25 @@ async def _run_single_adapter(
             source_url=adapter.source_url,
             ok=False,
             comps=[],
-            patch="19.1c",
+            patch=catalog.patch or "",
             fetched_at=fetched_at,
             latency_ms=latency_ms,
             error=str(exc),
         )
+
+
+def _resolve_live_patch(
+    cfg_patch: str,
+    catalog: StaticCatalog,
+    sources_status: dict[str, SourceStatus],
+) -> str:
+    """Resolve the active live patch dynamically from catalog + live adapters (honoring explicit TFT_PATCH)."""
+    if cfg_patch:
+        return cfg_patch
+    candidates = [st.patch for st in sources_status.values() if st.ok and st.patch]
+    if catalog.patch:
+        candidates.append(catalog.patch)
+    return max(candidates, key=patch_sort_key) if candidates else ""
 
 
 def _serialize_bundle(bundle: CompsBundle) -> str:
@@ -223,8 +243,16 @@ def _deserialize_bundle(raw: str) -> CompsBundle:
     return bundle
 
 
+def _serialize_pbe_changes(payload: PbeChangesResponse) -> str:
+    return json.dumps(payload.model_dump(), ensure_ascii=False, indent=2)
+
+
+def _deserialize_pbe_changes(raw: str) -> PbeChangesResponse:
+    return PbeChangesResponse.model_validate_json(raw)
+
+
 class CompsPipeline:
-    """Coordinates Set 19 static catalog + multi-source comps TTL cache & snapshots."""
+    """Coordinates Set 19 Live/PBE catalogs, multi-source comps, and PBE diff TTL caches & snapshots."""
 
     def __init__(
         self,
@@ -239,7 +267,13 @@ class CompsPipeline:
         self._catalog: StaticCatalog | None = None
         self._catalog_at: float = 0.0
         self._catalog_lock = asyncio.Lock()
+
+        self._pbe_catalog: StaticCatalog | None = None
+        self._pbe_catalog_at: float = 0.0
+        self._pbe_catalog_lock = asyncio.Lock()
+
         self._last_live_sources: dict[str, SourceStatus] | None = None
+        self.last_synced_at: str = ""
 
         snapshot_path = self.settings.snapshot_dir / f"comps_set{self.settings.tft_set}.json"
         self.comps_store: TTLStore[CompsBundle] = TTLStore(
@@ -252,13 +286,31 @@ class CompsPipeline:
             deserializer=_deserialize_bundle,
         )
 
+        pbe_changes_path = self.settings.snapshot_dir / f"pbe_changes_set{self.settings.tft_set}.json"
+        self.pbe_changes_store: TTLStore[PbeChangesResponse] = TTLStore(
+            name=f"pbe_changes_set{self.settings.tft_set}",
+            loader=self._load_pbe_changes,
+            ttl=float(self.settings.pbe_ttl_seconds),
+            snapshot_path=pbe_changes_path,
+            serializer=_serialize_pbe_changes,
+            deserializer=_deserialize_pbe_changes,
+        )
+
     @property
     def snapshot_path(self) -> Path:
         assert self.comps_store.snapshot_path is not None
         return self.comps_store.snapshot_path
 
-    async def get_catalog(self, force_refresh: bool = False) -> StaticCatalog:
-        """Return cached Set 19 StaticCatalog, refreshing after static TTL."""
+    async def get_catalog(
+        self,
+        force_refresh: bool = False,
+        *,
+        env: Literal["live", "pbe"] = "live",
+    ) -> StaticCatalog:
+        """Return cached Set 19 StaticCatalog (live or pbe), refreshing after TTL."""
+        if env == "pbe":
+            return await self.get_pbe_catalog(force_refresh=force_refresh)
+
         ttl = float(self.settings.static_ttl_seconds)
         if not force_refresh and self._catalog is not None and (time.monotonic() - self._catalog_at) < ttl:
             return self._catalog
@@ -269,7 +321,41 @@ class CompsPipeline:
             catalog = await self._catalog_loader(force_refresh)
             self._catalog = catalog
             self._catalog_at = time.monotonic()
+            self.last_synced_at = catalog.synced_at or _utc_now_iso()
             return catalog
+
+    async def get_pbe_catalog(self, force_refresh: bool = False) -> StaticCatalog:
+        """Return cached Set 19 PBE StaticCatalog, refreshing after pbe_ttl_seconds."""
+        ttl = float(self.settings.pbe_ttl_seconds)
+        if not force_refresh and self._pbe_catalog is not None and (time.monotonic() - self._pbe_catalog_at) < ttl:
+            return self._pbe_catalog
+
+        async with self._pbe_catalog_lock:
+            if not force_refresh and self._pbe_catalog is not None and (time.monotonic() - self._pbe_catalog_at) < ttl:
+                return self._pbe_catalog
+            catalog = await get_pbe_catalog(force_refresh=force_refresh, ttl_seconds=ttl)
+            self._pbe_catalog = catalog
+            self._pbe_catalog_at = time.monotonic()
+            return catalog
+
+    async def _load_pbe_changes(self) -> PbeChangesResponse:
+        catalog = await self.get_catalog(force_refresh=False)
+        return await build_pbe_changes(catalog, timeout_seconds=max(self.settings.source_timeout_seconds * 1.5, 20.0))
+
+    async def get_pbe_changes(self, force_refresh: bool = False) -> PbeChangesResponse:
+        """Return latest official Patch Notes + Live-vs-PBE diff payload."""
+        if not force_refresh and self.pbe_changes_store._value is None:
+            snap_path = self.pbe_changes_store.snapshot_path
+            if snap_path is not None and snap_path.is_file():
+                age = max(0.0, time.time() - snap_path.stat().st_mtime)
+                if age < float(self.settings.pbe_ttl_seconds):
+                    loaded = self.pbe_changes_store.load_snapshot_from_disk()
+                    if loaded is not None:
+                        self.pbe_changes_store._value = loaded
+                        self.pbe_changes_store._at = time.monotonic() - age
+                        self.pbe_changes_store.using_snapshot = False
+                        return loaded
+        return await self.pbe_changes_store.get(force=force_refresh)
 
     async def _load_live_bundle(self) -> CompsBundle:
         catalog = await self.get_catalog(force_refresh=False)
@@ -296,7 +382,7 @@ class CompsPipeline:
                 ok=bool(res.ok and res.comps),
                 comps_count=len(res.comps),
                 latency_ms=res.latency_ms,
-                patch=res.patch or self.settings.tft_patch,
+                patch=res.patch or catalog.patch or self.settings.tft_patch,
                 fetched_at=res.fetched_at,
                 error=res.error,
             )
@@ -309,12 +395,14 @@ class CompsPipeline:
                 sources=sources_status,
             )
 
+        live_patch = _resolve_live_patch(self.settings.tft_patch, catalog, sources_status)
         now_iso = _utc_now_iso()
         ok_sources = [name for name, st in sources_status.items() if st.ok]
         log.info(
             "merged live compositions",
             extra={
                 "comps_count": len(merged),
+                "patch": live_patch,
                 "ok_sources": ok_sources,
                 "failed_sources": [name for name, st in sources_status.items() if not st.ok],
             },
@@ -322,7 +410,7 @@ class CompsPipeline:
         return CompsBundle(
             set=self.settings.tft_set,
             set_name=catalog.set_name,
-            patch=self.settings.tft_patch,
+            patch=live_patch,
             updated_at=now_iso,
             using_snapshot=False,
             sources=sources_status,
@@ -340,11 +428,68 @@ class CompsPipeline:
             return bundle.model_copy(update={"using_snapshot": True, "sources": sources})
         return bundle
 
-    async def refresh_all(self, force: bool = True, refresh_static: bool = False) -> CompsBundle:
-        """Refresh static catalog (optional) and all comp sources, saving snapshots."""
+    async def sync_if_upstream_changed(self) -> bool:
+        """Check lightweight upstream versions/ETags and refresh live + PBE data automatically if changed."""
+        catalog = await self.get_catalog(force_refresh=False)
+        fp = await check_upstream_version_fingerprint(timeout_seconds=12.0)
+        self.last_synced_at = _utc_now_iso()
+
+        changed_live = bool(
+            (fp.get("ddragon_version") and catalog.ddragon_version and fp["ddragon_version"] != catalog.ddragon_version)
+            or (fp.get("live_etag") and catalog.live_etag and fp["live_etag"] != catalog.live_etag)
+        )
+        changed_pbe = bool(
+            fp.get("pbe_etag") and catalog.pbe_etag and fp["pbe_etag"] != catalog.pbe_etag
+        )
+
+        if changed_live or changed_pbe:
+            log.info(
+                "auto-sync detected upstream patch change (live=%s, pbe=%s); refreshing 1:1",
+                changed_live,
+                changed_pbe,
+            )
+            if changed_live:
+                await self.get_catalog(force_refresh=True)
+                try:
+                    await self.get_bundle(force_refresh=True)
+                except Exception as exc:
+                    log.warning("auto-sync comps refresh failed: %s", exc)
+            if changed_pbe or changed_live:
+                try:
+                    await self.get_pbe_catalog(force_refresh=True)
+                except Exception as exc:
+                    log.warning("auto-sync pbe catalog refresh failed: %s", exc)
+                try:
+                    await self.get_pbe_changes(force_refresh=True)
+                except Exception as exc:
+                    log.warning("auto-sync pbe changes refresh failed: %s", exc)
+            self.last_synced_at = _utc_now_iso()
+            return True
+
+        return False
+
+    async def refresh_all(
+        self,
+        force: bool = True,
+        refresh_static: bool = False,
+        refresh_pbe: bool = False,
+    ) -> CompsBundle:
+        """Refresh static catalog, live comp sources, and optionally PBE catalog & diff."""
         if refresh_static:
             await self.get_catalog(force_refresh=True)
-        return await self.get_bundle(force_refresh=force)
+        bundle = await self.get_bundle(force_refresh=force)
+        if refresh_pbe:
+            # Refresh PBE catalog and diff without failing the live comps refresh if PBE is unreachable
+            try:
+                await self.get_pbe_catalog(force_refresh=True)
+            except Exception as exc:
+                log.warning("PBE catalog refresh failed during refresh_all: %s", exc)
+            try:
+                await self.get_pbe_changes(force_refresh=True)
+            except Exception as exc:
+                log.warning("PBE changes refresh failed during refresh_all: %s", exc)
+        self.last_synced_at = _utc_now_iso()
+        return bundle
 
 
 def create_pipeline(settings: Settings | None = None) -> CompsPipeline:

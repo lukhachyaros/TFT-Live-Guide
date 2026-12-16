@@ -23,7 +23,17 @@ NAMED_COLORS: dict[str, RGBA] = {
 
 EXTERNAL_URL_RE = re.compile(r"""https?://[^\s"'`<>)]+""", re.IGNORECASE)
 SVG_NS_URL = "http://www.w3.org/2000/svg"
-ALLOWED_JS_API_PREFIXES = ("https://api.metatft.com/public/profile/",)
+ALLOWED_JS_API_PREFIXES = (
+    "https://api.metatft.com/public/profile/",
+    "https://ddragon.leagueoflegends.com/",
+    "https://data.metatft.com/",
+    "https://cdn.metatft.com/",
+    "https://raw.communitydragon.org/",
+)
+DISALLOWED_JS_URL_PREFIXES = (
+    "https://raw.communitydragon.org/latest/cdragon/tft",
+    "http://raw.communitydragon.org/latest/cdragon/tft",
+)
 
 
 def strip_css_comments(css_text: str) -> str:
@@ -518,10 +528,15 @@ def audit_html_file(html_path: Path) -> list[str]:
             if is_modal_container and attrs.get("aria-modal") != "true":
                 errors.append(f"{html_path.name}: modal dialog id='{ctrl_id}' missing aria-modal='true'")
 
+    if re.search(r"\bfallbackSvg\b|\bsvgFallbackCache\b", content):
+        errors.append(f"{html_path.name}: synthetic fallbackSvg reference disallowed")
+
     for img in auditor.images:
         src = img.get("src", "")
         if EXTERNAL_URL_RE.search(src):
             errors.append(f"{html_path.name}: external <img> src disallowed: {src}")
+        if src.strip().lower().startswith("data:"):
+            errors.append(f"{html_path.name}: synthetic data: URI <img> src disallowed: {src[:80]}")
         if img.get("loading") != "lazy":
             errors.append(f"{html_path.name}: <img> missing loading='lazy' (src={src})")
         if not (img.get("width") and img.get("height")):
@@ -531,7 +546,7 @@ def audit_html_file(html_path: Path) -> list[str]:
 
 
 def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
-    """Audit web/app.js for accessible controls, keyboard handlers, lazy imgs, cost borders, and external URLs."""
+    """Audit web/app.js for accessible controls, keyboard handlers, lazy imgs, cost borders, and asset hygiene."""
     errors: list[str] = []
     if not js_path.exists():
         return [f"Missing JS file: {js_path}"]
@@ -540,8 +555,17 @@ def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
     css_text = css_path.read_text(encoding="utf-8") if css_path.exists() else ""
 
     for url in EXTERNAL_URL_RE.findall(js_text):
-        if not url.startswith(SVG_NS_URL) and not url.startswith(ALLOWED_JS_API_PREFIXES):
+        low_url = url.lower()
+        if any(low_url.startswith(bad) for bad in DISALLOWED_JS_URL_PREFIXES):
+            errors.append(f"{js_path.name}: legacy dead external URL disallowed: {url}")
+        elif not url.startswith(SVG_NS_URL) and not url.startswith(ALLOWED_JS_API_PREFIXES):
             errors.append(f"{js_path.name}: external URL disallowed: {url}")
+
+    if re.search(r"\bfallbackSvg\b|\bsvgFallbackCache\b", js_text):
+        errors.append(f"{js_path.name}: synthetic fallbackSvg / svgFallbackCache icon generator disallowed")
+
+    if "data:image/svg+xml" in js_text.lower():
+        errors.append(f"{js_path.name}: synthetic data:image/svg+xml placeholder icon disallowed")
 
     if "aria-label" not in js_text:
         errors.append(f"{js_path.name}: no aria-label attributes set on dynamic interactive controls")
@@ -560,6 +584,8 @@ def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
     if not img_tags:
         errors.append(f"{js_path.name}: no <img> templates found")
     for idx, tag in enumerate(img_tags, start=1):
+        if "data:image/" in tag.lower():
+            errors.append(f"{js_path.name}: <img> template #{idx} uses synthetic data:image URI: {tag[:120]}")
         if not re.search(r"""loading\s*=\s*["']lazy["']""", tag, re.IGNORECASE):
             errors.append(f"{js_path.name}: <img> template #{idx} missing loading='lazy': {tag[:120]}")
         has_w = re.search(r"""\bwidth\s*=\s*["']?\d+""", tag, re.IGNORECASE)
@@ -604,7 +630,8 @@ def main() -> int:
 
     print(
         "WCAG/UI Audit PASSED: contrast ratios (>=4.5:1 text, >=3.0:1 interactive/borders), "
-        "ARIA labels, keyboard handlers, lazy+sized imgs, cost borders 1..7, and 0 external URLs verified."
+        "ARIA labels, keyboard handlers, lazy+sized+alt imgs, cost borders 1..7, "
+        "0 synthetic fallbackSvg/data:image icons, index==tft-live-guide, and trusted Riot/MetaTFT/CDragon URLs only."
     )
     return 0
 
