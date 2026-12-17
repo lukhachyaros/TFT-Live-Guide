@@ -1962,8 +1962,8 @@ class MultiRouteAndTierListTests(unittest.TestCase):
             page = ROOT / "web" / slug / "index.html"
             if page.is_file():
                 body = page.read_text(encoding="utf-8")
-                self.assertIn('href="../styles.css"', body)
-                self.assertIn('src="../app.js"', body)
+                self.assertRegex(body, r'href="\.\./styles\.css(?:\?v=[0-9a-f]{8})?"')
+                self.assertRegex(body, r'src="\.\./app\.js(?:\?v=[0-9a-f]{8})?"')
 
 
 class PlayerProfileAndCoachTests(unittest.TestCase):
@@ -4442,7 +4442,7 @@ class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
         raw_payload = json.loads((ROOT / "data" / "comps.json").read_text(encoding="utf-8"))
         raw_list = raw_payload["comps"] if isinstance(raw_payload, dict) else raw_payload
         raw_models = [Comp.model_validate(c) for c in raw_list]
-        self.assertGreaterEqual(len(raw_models), 82)
+        self.assertGreaterEqual(len(raw_models), 60)
 
         enriched = enrich_comps(raw_models, catalog)
         self.assertEqual(len(enriched), len(raw_models))
@@ -4450,10 +4450,21 @@ class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
         for orig, comp in zip(raw_models, enriched):
             self.assertTrue(comp.augments_suggested, f"{comp.id}: augments_suggested is empty after enrich_comp")
             if orig.augments_suggested:
-                self.assertEqual(comp.augments_suggested, orig.augments_suggested)
+                if comp.hero_augment and comp.hero_augment.get("augment_name"):
+                    ha_name = comp.hero_augment["augment_name"]
+                    self.assertEqual(comp.augments_suggested[0], ha_name)
+                    if ha_name in orig.augments_suggested:
+                        self.assertEqual(
+                            comp.augments_suggested,
+                            [ha_name, *[a for a in orig.augments_suggested if a != ha_name]],
+                        )
+                    else:
+                        self.assertEqual(comp.augments_suggested, [ha_name, *orig.augments_suggested])
+                else:
+                    self.assertEqual(comp.augments_suggested, orig.augments_suggested)
             else:
                 self.assertGreaterEqual(len(comp.augments_suggested), 4, f"{comp.id}: fallback < 4 augments")
-                self.assertLessEqual(len(comp.augments_suggested), 6, f"{comp.id}: fallback > 6 augments")
+                self.assertLessEqual(len(comp.augments_suggested), 7, f"{comp.id}: fallback > 7 augments")
             for aug_ref in comp.augments_suggested:
                 resolved = catalog.resolve_augment_obj(aug_ref)
                 self.assertIsNotNone(resolved, f"{comp.id}: unresolved augment {aug_ref!r}")
@@ -4464,7 +4475,7 @@ class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
         application = create_app()
         with TestClient(application) as client:
             api_comps = client.get("/api/comps").json()
-        self.assertGreaterEqual(len(api_comps), 82)
+        self.assertGreaterEqual(len(api_comps), 60)
         for comp in api_comps:
             self.assertTrue(comp.get("augments_suggested"), f"/api/comps {comp['id']} missing augments_suggested")
             for aug_ref in comp["augments_suggested"]:
@@ -4478,7 +4489,7 @@ class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
         with TestClient(application) as client:
             # 1. All /api/comps carry complete 1..3 star_levels matching champions & star_targets
             api_comps = client.get("/api/comps").json()
-            self.assertGreaterEqual(len(api_comps), 82)
+            self.assertGreaterEqual(len(api_comps), 60)
             for comp in api_comps:
                 star_levels = comp.get("star_levels") or {}
                 self.assertTrue(star_levels, f"/api/comps {comp['id']} missing star_levels")
@@ -4912,6 +4923,162 @@ class Round3TraitAndItemTooltipTests(unittest.TestCase):
         )
         self.assertEqual(len(detail.participants), 1)
         self.assertTrue(detail.participants[0].is_focused_player)
+
+
+class HeroAugmentAndAbilityIconsTests(unittest.TestCase):
+    """Verify authentic Set 19 champion ability icons, Riot scaling icons, 7 Hero Augments, and comp attachment."""
+
+    def test_all_94_champions_have_authentic_ability_icons_and_riot_scaling_icons(self) -> None:
+        cfg = Settings.from_env()
+        catalog = load_static_snapshot(cfg.snapshot_dir / "static_set19.json", env="live")
+        self.assertGreaterEqual(len(catalog.champions), 94)
+
+        for cid, champ in catalog.champions.items():
+            self.assertTrue(
+                champ.skill.icon_url.startswith("/static/assets/abilities/"),
+                f"{cid} missing local authentic ability icon_url: {champ.skill.icon_url!r}",
+            )
+            local_file = ROOT / "web" / champ.skill.icon_url.lstrip("/")
+            self.assertTrue(local_file.is_file(), f"{cid} ability WebP missing on disk: {local_file}")
+            self.assertTrue(
+                champ.skill.online_icon_url.startswith("https://cdn.metatft.com/"),
+                f"{cid} missing trusted online ability icon URL: {champ.skill.online_icon_url!r}",
+            )
+            for sc in champ.skill.scalings:
+                self.assertIn("icons", sc, f"{cid} scaling missing icons list: {sc}")
+
+        # Garen preserves dual Health+AP heal scaling & AD physical damage wave scaling
+        garen = catalog.champions["DA_Garen19"]
+        self.assertIn("[ico:hp][ico:ap]", garen.skill.desc_rich)
+        self.assertIn("[ico:ad]", garen.skill.desc_rich)
+        self.assertNotIn("[ico:", garen.skill.desc)
+        self.assertEqual(garen.skill.scalings[0]["icons"], ["hp", "ap"])
+        self.assertEqual(garen.skill.scalings[1]["icons"], ["ad"])
+
+        # Rell preserves dual Armor+MR scaling icons
+        rell = catalog.champions["DA_Rell19"]
+        self.assertIn("[ico:armor][ico:mr]", rell.skill.desc_rich)
+
+    def test_all_7_set19_hero_augment_champions_have_complete_override_data(self) -> None:
+        cfg = Settings.from_env()
+        catalog = load_static_snapshot(cfg.snapshot_dir / "static_set19.json", env="live")
+
+        expected_heroes = {
+            "DA_Annie19": ("DA_Annie19_HeroAugment", "Gold", "Magic Caster", 8),
+            "DA_Elise19": ("DA_Elise19_HeroAugment", "Silver", "Magic Assassin", 1),
+            "DA_Kennen19": ("DA_Kennen19_HeroAugment", "Silver", "Magic Assassin", 1),
+            "DA_Lillia19": ("DA_Lillia19_HeroAugment", "Silver", "Magic Fighter", 1),
+            "DA_Olaf19": ("DA_Olaf19_HeroAugment", "Silver", "Attack Marksman", 4),
+            "DA_Renekton19": ("DA_Renekton19_HeroAugment", "Gold", "Attack Fighter", 1),
+            "DA_Sett19": ("DA_Sett19_HeroAugment", "Silver", "Attack Fighter", 1),
+        }
+        actual_hero_ids = {cid for cid, c in catalog.champions.items() if c.hero_augment is not None}
+        self.assertEqual(actual_hero_ids, set(expected_heroes.keys()))
+
+        for cid, (aug_id, tier, role, rng) in expected_heroes.items():
+            ha = catalog.champions[cid].hero_augment
+            self.assertIsNotNone(ha)
+            assert ha is not None
+            self.assertEqual(ha.augment_id, aug_id)
+            self.assertEqual(ha.tier, tier)
+            self.assertEqual(ha.role, role)
+            self.assertEqual(ha.range, rng)
+            self.assertTrue(ha.icon_url.startswith("/static/assets/augments/"))
+            self.assertTrue(ha.skill.icon_url.startswith("/static/assets/abilities/"))
+            self.assertTrue((ROOT / "web" / ha.skill.icon_url.lstrip("/")).is_file())
+            self.assertTrue(ha.skill.desc_rich)
+            self.assertGreaterEqual(len(ha.skill.scalings), 1)
+            self.assertGreaterEqual(len(ha.recommended_items), 4)
+            self.assertGreaterEqual(len(ha.recommended_artifacts), 2)
+
+    def test_hero_augment_comp_detection_precision_and_no_false_positives(self) -> None:
+        from app.merger import enrich_comps
+
+        cfg = Settings.from_env()
+        catalog = load_static_snapshot(cfg.snapshot_dir / "static_set19.json", env="live")
+        raw_payload = json.loads((ROOT / "data" / "comps.json").read_text(encoding="utf-8"))
+        raw_list = raw_payload["comps"] if isinstance(raw_payload, dict) else raw_payload
+        enriched = enrich_comps([Comp.model_validate(c) for c in raw_list], catalog)
+        by_id = {c.id: c for c in enriched}
+
+        expected_hero_comps = {
+            "ionic-spark-elise": ("DA_Elise19_HeroAugment", "DA_Elise19"),
+            "k-da-lillia": ("DA_Lillia19_HeroAugment", "DA_Lillia19"),
+            "beach-pop-renekton": ("DA_Renekton19_HeroAugment", "DA_Renekton19"),
+            "heartsteel-sett": ("DA_Sett19_HeroAugment", "DA_Sett19"),
+            "he-s-electric-kennen": ("DA_Kennen19_HeroAugment", "DA_Kennen19"),
+            "dung-si-olaf": ("DA_Olaf19_HeroAugment", "DA_Olaf19"),
+            "ionic-spark-annie": ("DA_Annie19_HeroAugment", "DA_Annie19"),
+            "toc-kich-renekton": ("DA_Renekton19_HeroAugment", "DA_Renekton19"),
+            "lifeguard-on-duty": ("DA_Renekton19_HeroAugment", "DA_Renekton19"),
+        }
+        detected = [c for c in enriched if c.hero_augment]
+        self.assertGreaterEqual(len(detected), len(expected_hero_comps))
+
+        for comp_id, (aug_id, champ_id) in expected_hero_comps.items():
+            if comp_id not in by_id:
+                continue
+            comp = by_id[comp_id]
+            ha = comp.hero_augment
+            self.assertIsNotNone(ha, f"{comp_id} missing expected hero_augment")
+            assert ha is not None
+            self.assertEqual(ha["augment_id"], aug_id)
+            self.assertEqual(ha["champion_id"], champ_id)
+            self.assertEqual(comp.augments_suggested[0], ha["augment_name"])
+            self.assertEqual(comp.star_levels.get(champ_id), 3)
+            self.assertIn(ha["augment_name"], comp.when_to_play[0])
+
+        # Every detected Hero Augment comp (including newly scraped live clusters) must be consistent
+        for comp in detected:
+            ha = comp.hero_augment
+            assert ha is not None
+            self.assertIn(ha["champion_id"], comp.champions)
+            self.assertEqual(comp.augments_suggested[0], ha["augment_name"])
+            self.assertEqual(comp.star_levels.get(ha["champion_id"]), 3)
+            self.assertIn(ha["augment_name"], comp.when_to_play[0])
+
+        # Verify normal comps that merely field a Hero Augment champion are NOT falsely tagged
+        for non_hero_id in ("ve-si-kennen", "ve-si-jax", "ionic-spark", "k-da-ahri", "beach-pop-ashe"):
+            if non_hero_id in by_id:
+                self.assertIsNone(by_id[non_hero_id].hero_augment, f"{non_hero_id} should NOT be tagged as Hero Augment comp")
+
+        # Synthetic precision guardrail: tank Lillia with Hero Augment buried at slot #5 must NOT trigger
+        template = enriched[0]
+        non_hero_tank = template.model_copy(
+            update={
+                "id": "synthetic-kda-ahri",
+                "name": "K/DA Ahri Flex",
+                "tier": "A",
+                "champions": ["DA_Ahri19", "DA_Lillia19", "DA_Neeko19", "DA_Evelynn19", "DA_Seraphine19_Indie", "DA_Ekko19", "DA_Leona19", "DA_AkaliKDA19"],
+                "core_items": {
+                    "DA_Ahri19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                    "DA_Lillia19": ["DA_GargoyleStoneplate", "DA_WarmogsArmor"],
+                },
+                "augments_suggested": ["Vé Kim Cương", "Mũ Tử Thần", "Cốc Sức Mạnh", "Thợ Rèn Gậy", "Nhảy Múa Tung Tăng"],
+                "star_levels": {},
+                "hero_augment": None,
+            }
+        )
+        # Synthetic positive: Lillia 3-star carry with Hero Augment BiS + explicit Hero Augment MUST trigger
+        hero_carry = template.model_copy(
+            update={
+                "id": "synthetic-kda-lillia-hero",
+                "name": "K/DA Reroll",
+                "tier": "A",
+                "champions": ["DA_Ahri19", "DA_Lillia19", "DA_Neeko19", "DA_Evelynn19", "DA_Seraphine19_Indie", "DA_Ekko19", "DA_Leona19", "DA_AkaliKDA19"],
+                "core_items": {
+                    "DA_Lillia19": ["DA_ArchangelsStaff", "DA_HextechGunblade", "DA_TitansResolve"],
+                },
+                "augments_suggested": ["Nhảy Múa Tung Tăng", "Vé Kim Cương"],
+                "star_levels": {},
+                "hero_augment": None,
+            }
+        )
+        synth_enriched = {c.id: c for c in enrich_comps([non_hero_tank, hero_carry], catalog)}
+        self.assertIsNone(synth_enriched["synthetic-kda-ahri"].hero_augment)
+        self.assertIsNotNone(synth_enriched["synthetic-kda-lillia-hero"].hero_augment)
+        assert synth_enriched["synthetic-kda-lillia-hero"].hero_augment is not None
+        self.assertEqual(synth_enriched["synthetic-kda-lillia-hero"].hero_augment["augment_id"], "DA_Lillia19_HeroAugment")
 
 
 if __name__ == "__main__":

@@ -17353,6 +17353,659 @@ img[data-item-id]:hover {
   }
 }
 
+/* =========================================================================
+   Champion Ability Icons, TFT Scaling Icons & Hero Augment Toggle / Comps
+   ========================================================================= */
+
+.spell-ability-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1.5px solid rgba(200, 170, 110, 0.58);
+  background: radial-gradient(circle at 30% 20%, rgba(28, 52, 84, 0.95), rgba(9, 20, 40, 0.98));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.spell-ability-icon-wrap.is-hero.aug-tier-silver {
+  border-color: rgba(203, 213, 225, 0.85);
+  background: radial-gradient(circle at 50% 35%, rgba(71, 85, 105, 0.55), rgba(11, 22, 42, 0.98));
+  box-shadow: 0 0 12px rgba(203, 213, 225, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.spell-ability-icon-wrap.is-hero.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.9);
+  background: radial-gradient(circle at 50% 35%, rgba(180, 126, 28, 0.42), rgba(11, 22, 42, 0.98));
+  box-shadow: 0 0 14px rgba(245, 196, 81, 0.35), inset 0 0 0 1px rgba(255, 232, 163, 0.22);
+}
+
+.spell-ability-icon-wrap.tt-ability-icon-wrap {
+  border-radius: 6px;
+}
+
+.spell-ability-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.spell-ability-icon-wrap.is-hero .spell-ability-icon {
+  object-fit: contain;
+  padding: 2px;
+}
+
+.spell-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.spell-hero-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #FDE68A;
+}
+
+.spell-scale-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 1px;
+  margin-right: 2px;
+  vertical-align: middle;
+}
+
+.spell-scale-icon,
+.spell-inline-stat-icon {
+  width: 15px;
+  height: 15px;
+  vertical-align: -2.5px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+}
+
+.spell-scaling-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.spell-scaling-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.spell-scaling-stat-icon {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+}
+
+.mana-bar-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 3px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.tt-mini-stat-icon,
+.stat-cell-icon {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
+.stat-cell .stat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tooltip-stats-mini > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Hero Augment Switch Bar in Champion Detail Modal */
+.hero-aug-switch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: linear-gradient(135deg, rgba(16, 33, 56, 0.92), rgba(10, 22, 40, 0.96));
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.hero-aug-switch-bar.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.42);
+}
+
+.hero-aug-switch-bar.is-active {
+  border-color: rgba(245, 196, 81, 0.82);
+  background: linear-gradient(135deg, rgba(58, 44, 18, 0.48), rgba(13, 28, 52, 0.96));
+  box-shadow: 0 0 18px rgba(245, 196, 81, 0.16), inset 0 0 0 1px rgba(245, 196, 81, 0.14);
+}
+
+.hero-aug-switch-bar.is-active.aug-tier-silver {
+  border-color: rgba(148, 197, 255, 0.8);
+  background: linear-gradient(135deg, rgba(30, 58, 92, 0.52), rgba(11, 24, 44, 0.96));
+  box-shadow: 0 0 18px rgba(96, 165, 250, 0.18), inset 0 0 0 1px rgba(186, 230, 253, 0.16);
+}
+
+.hero-aug-switch-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hero-aug-switch-medallion {
+  width: 40px;
+  height: 40px;
+  padding: 2px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(203, 213, 225, 0.72);
+  background: radial-gradient(circle at 50% 35%, rgba(30, 48, 76, 0.95), rgba(9, 18, 34, 0.98));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.hero-aug-switch-medallion.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.9);
+}
+
+.hero-aug-switch-medallion:hover {
+  transform: scale(1.06);
+  box-shadow: 0 0 10px rgba(245, 196, 81, 0.4);
+}
+
+.hero-aug-switch-medallion img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  display: block;
+}
+
+.hero-aug-switch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hero-aug-switch-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.hero-aug-tier-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: rgba(148, 163, 184, 0.2);
+  color: #E2E8F0;
+  border: 1px solid rgba(203, 213, 225, 0.45);
+}
+
+.hero-aug-tier-chip.aug-tier-gold {
+  background: rgba(245, 196, 81, 0.18);
+  color: #FDE68A;
+  border-color: rgba(245, 196, 81, 0.6);
+}
+
+.hero-aug-role-shift strong {
+  color: #7DD3FC;
+}
+
+.hero-aug-switch-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.hero-aug-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  background: rgba(12, 24, 44, 0.92);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.hero-aug-toggle-btn:hover {
+  border-color: rgba(245, 196, 81, 0.7);
+  color: var(--text-primary);
+}
+
+.hero-aug-toggle-btn.is-on {
+  border-color: rgba(245, 196, 81, 0.85);
+  background: rgba(200, 155, 60, 0.22);
+  color: #FEF3C7;
+  box-shadow: 0 0 12px rgba(245, 196, 81, 0.22);
+}
+
+.hero-aug-toggle-track {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(71, 85, 105, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  transition: background-color 0.22s ease, border-color 0.22s ease;
+}
+
+.hero-aug-toggle-btn.is-on .hero-aug-toggle-track {
+  background: linear-gradient(90deg, #D97706, #F5C451);
+  border-color: #FDE68A;
+}
+
+.hero-aug-toggle-thumb {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #F8FAFC;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hero-aug-toggle-btn.is-on .hero-aug-toggle-thumb {
+  transform: translateX(17px);
+}
+
+.hero-aug-effect-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 3px solid rgba(203, 213, 225, 0.75);
+  background: rgba(12, 26, 48, 0.85);
+  font-size: 12px;
+  line-height: 1.48;
+  color: #E2E8F0;
+}
+
+.hero-aug-effect-callout.aug-tier-gold {
+  border-left-color: #F5C451;
+}
+
+.hero-aug-effect-tag {
+  font-weight: 800;
+  color: #FDE68A;
+  flex-shrink: 0;
+}
+
+.champ-modal-section--hero {
+  border-color: rgba(245, 196, 81, 0.48) !important;
+  box-shadow: inset 0 0 0 1px rgba(245, 196, 81, 0.12);
+}
+
+.champ-modal-banner.is-hero-mode {
+  box-shadow: inset 0 -2px 0 rgba(245, 196, 81, 0.65);
+}
+
+.champ-role-pill.is-hero-role {
+  background: rgba(245, 196, 81, 0.2);
+  border-color: rgba(245, 196, 81, 0.65);
+  color: #FEF3C7;
+}
+
+.champ-hero-active-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.35), rgba(245, 196, 81, 0.25));
+  border: 1px solid rgba(245, 196, 81, 0.75);
+  color: #FEF3C7;
+}
+
+/* Champion Floating Tooltip Hero Augment Strip */
+.tt-hero-aug-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: rgba(15, 30, 54, 0.92);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #E2E8F0;
+}
+
+.tt-hero-aug-strip.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.55);
+}
+
+.tt-hero-aug-strip.is-active {
+  background: linear-gradient(135deg, rgba(64, 48, 18, 0.58), rgba(15, 30, 54, 0.95));
+  border-color: rgba(245, 196, 81, 0.85);
+}
+
+.tt-hero-aug-strip img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+/* Comp Hero Augment Pill (Tier List, Comp Detail Header, Suggested Comp Cards) */
+.comp-hero-aug-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(203, 213, 225, 0.6);
+  background: linear-gradient(135deg, rgba(30, 54, 86, 0.92), rgba(13, 26, 48, 0.96));
+  color: #F1F5F9;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  max-width: 100%;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.comp-hero-aug-pill.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.78);
+  background: linear-gradient(135deg, rgba(72, 52, 16, 0.86), rgba(18, 30, 52, 0.96));
+  color: #FEF3C7;
+}
+
+.comp-hero-aug-pill:hover {
+  transform: translateY(-1px);
+  border-color: #FDE68A;
+  box-shadow: 0 3px 10px rgba(245, 196, 81, 0.24);
+}
+
+.comp-hero-aug-pill-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: rgba(9, 18, 34, 0.9);
+  flex-shrink: 0;
+}
+
+.comp-hero-aug-pill-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #FDE68A;
+  flex-shrink: 0;
+}
+
+.comp-hero-aug-pill.is-compact .comp-hero-aug-pill-kicker {
+  display: none;
+}
+
+.comp-hero-aug-pill-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+/* Comp Hero Augment Requirement Banner (Comp Detail & Tier Expand) */
+.comp-hero-aug-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(148, 197, 255, 0.55);
+  background: linear-gradient(135deg, rgba(22, 46, 78, 0.9), rgba(11, 23, 42, 0.96));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+
+.comp-hero-aug-banner.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.72);
+  background: linear-gradient(135deg, rgba(68, 49, 16, 0.62), rgba(11, 23, 42, 0.96));
+}
+
+.comp-hero-aug-banner.is-compact {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+}
+
+.comp-hero-aug-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.comp-hero-aug-medallion {
+  width: 52px;
+  height: 52px;
+  padding: 3px;
+  border-radius: 50%;
+  border: 2px solid rgba(203, 213, 225, 0.78);
+  background: radial-gradient(circle at 50% 30%, rgba(35, 58, 92, 0.95), rgba(9, 18, 34, 0.98));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.comp-hero-aug-banner.is-compact .comp-hero-aug-medallion {
+  width: 42px;
+  height: 42px;
+}
+
+.comp-hero-aug-medallion.aug-tier-gold {
+  border-color: rgba(245, 196, 81, 0.92);
+  box-shadow: 0 0 14px rgba(245, 196, 81, 0.28);
+}
+
+.comp-hero-aug-medallion:hover {
+  transform: scale(1.06);
+}
+
+.comp-hero-aug-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.comp-hero-aug-banner-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.comp-hero-aug-req-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: rgba(245, 196, 81, 0.2);
+  border: 1px solid rgba(245, 196, 81, 0.65);
+  color: #FEF3C7;
+}
+
+.comp-hero-aug-role-tag {
+  font-weight: 700;
+  color: #7DD3FC;
+}
+
+.comp-hero-aug-banner-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: #F8FAFC;
+  line-height: 1.25;
+}
+
+.comp-hero-aug-banner.is-compact .comp-hero-aug-banner-title {
+  font-size: 13.5px;
+}
+
+.comp-hero-aug-banner-desc {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #CBD5E1;
+}
+
+.comp-hero-aug-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.comp-hero-aug-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-color: rgba(245, 196, 81, 0.72) !important;
+  background: rgba(200, 155, 60, 0.2) !important;
+  color: #FEF3C7 !important;
+  font-weight: 800;
+}
+
+.comp-hero-aug-open-btn:hover {
+  background: rgba(245, 196, 81, 0.32) !important;
+  box-shadow: 0 3px 12px rgba(245, 196, 81, 0.25);
+}
+
+.comp-hero-aug-open-btn img {
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+/* Hero Augment Unit & Augment Crest Highlights */
+.unit-role-badge--hero {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #F5C451, #D97706);
+  color: #0B1628;
+  font-size: 11px;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #0B1628;
+  box-shadow: 0 0 8px rgba(245, 196, 81, 0.65);
+  z-index: 4;
+}
+
+.ta-unit-tile.is-hero-aug-unit .ta-unit-avatar-wrap {
+  box-shadow: 0 0 0 2px rgba(245, 196, 81, 0.85), 0 0 12px rgba(245, 196, 81, 0.35);
+}
+
+.core-item-champ.is-hero-aug-core {
+  border-color: rgba(245, 196, 81, 0.62);
+  background: linear-gradient(135deg, rgba(64, 48, 18, 0.28), rgba(14, 26, 46, 0.9));
+}
+
+.kb-badge-hero {
+  background: rgba(245, 196, 81, 0.2);
+  border: 1px solid rgba(245, 196, 81, 0.72);
+  color: #FEF3C7;
+}
+
+.aug-crest-tile.is-hero-required {
+  position: relative;
+  border-color: rgba(245, 196, 81, 0.88) !important;
+  box-shadow: 0 0 14px rgba(245, 196, 81, 0.26);
+}
+
+.aug-crest-hero-ribbon {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #D97706, #F5C451);
+  color: #091428;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 720px) {
+  .hero-aug-switch-bar,
+  .comp-hero-aug-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .hero-aug-toggle-btn,
+  .comp-hero-aug-open-btn {
+    justify-content: center;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aug-tier-prismatic .aug-modal-bevel {
     animation: none !important;

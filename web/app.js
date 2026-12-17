@@ -660,6 +660,7 @@
       champId: null,
       star: 2,
       tab: "ability",
+      heroMode: false,
       lastTrigger: null,
     },
     augmentModal: {
@@ -1575,6 +1576,17 @@
   function renderRichSpellHtml(rawRichOrPlain, activeStar = 2) {
     const escaped = escapeHtml(String(rawRichOrPlain || "").trim());
     if (!escaped) return "";
+    const slots = [];
+    const stashSlot = (snippet) => {
+      const idx = slots.length;
+      slots.push(snippet);
+      return `\uE000${idx}\uE001`;
+    };
+    const stashStatIcon = (statKey, extraCls = "spell-inline-stat-icon") => {
+      const iconHtml = renderTftStatIconHtml(statKey, extraCls);
+      return iconHtml ? stashSlot(iconHtml) : "";
+    };
+
     const allowedTags = ["ad", "ap", "true", "hp", "shield", "armor", "mr", "as", "kw"];
     let html = escaped;
     for (const tag of allowedTags) {
@@ -1584,17 +1596,71 @@
         return `<span class="spell-tok--${tag}">${innerStar}</span>`;
       });
     }
-    // Highlight any remaining untagged v1/v2/v3 outside HTML tags
-    html = html.replace(/(<[^>]+>)|([^<]+)/g, (full, tagPart, textPart) => {
-      if (tagPart) return tagPart;
-      return highlightStarTriplesSafe(textPart, activeStar);
+
+    // Render consecutive Riot scaling source tokens ([ico:hp][ico:ap], [ico:ad], [ico:armor][ico:mr], etc.)
+    // right beside their scaled number just like in-game TFT tooltips.
+    html = html.replace(/(?:\[ico:[a-z0-9_]+\])+/gi, (cluster) => {
+      const keys = [];
+      for (const m of cluster.matchAll(/\[ico:([a-z0-9_]+)\]/gi)) {
+        const k = String(m[1] || "").toLowerCase();
+        if (TFT_STAT_ICON_META[k] && !keys.includes(k)) keys.push(k);
+      }
+      if (!keys.length) return "";
+      const iconsHtml = keys.map((k) => renderTftStatIconHtml(k, "spell-scale-icon")).join("");
+      return ` ${stashSlot(`<span class="spell-scale-icons" data-scale-keys="${escapeHtml(keys.join(","))}">${iconsHtml}</span>`)}`;
     });
+
+    // Highlight any remaining untagged v1/v2/v3 and enrich plain TFT stat references outside HTML tags
+    const parts = html.split(/(<[^>]+>)/g);
+    for (let i = 0; i < parts.length; i += 2) {
+      let txt = parts[i];
+      if (!txt) continue;
+      txt = highlightStarTriplesSafe(txt, activeStar);
+      // Avoid duplicating stat icons immediately after an explicit scaling icon cluster (\uE000N\uE001)
+      txt = txt.replace(
+        /\bGiáp\s*(?:&amp;|và)\s*Kháng Phép\b/gi,
+        (m, offset, str) => {
+          const prev = str.slice(Math.max(0, offset - 12), offset);
+          if (/\uE001\s*$/.test(prev)) return m;
+          return `${stashStatIcon("armor")}${stashStatIcon("mr")} ${m}`;
+        }
+      );
+      txt = txt.replace(/Hút Máu Toàn Phần|Omnivamp/gi, (m) => `${stashStatIcon("omnivamp")} ${m}`);
+      txt = txt.replace(/Khuếch Đại Sát Thương|Damage Amp/gi, (m) => `${stashStatIcon("dmgamp")} ${m}`);
+      txt = txt.replace(/Chống Chịu|Durability/gi, (m) => `${stashStatIcon("dura")} ${m}`);
+      txt = txt.replace(/Sát Thương Chí Mạng|Crit(?:ical Strike)? Damage/gi, (m) => `${stashStatIcon("critdmg")} ${m}`);
+      txt = txt.replace(/T[ỉỷ] Lệ Chí Mạng|Crit(?:ical Strike)? Chance/gi, (m) => `${stashStatIcon("crit")} ${m}`);
+      txt = txt.replace(/Sức Mạnh Công Kích|\bSMCK\b/gi, (m) => `${stashStatIcon("ad")} ${m}`);
+      txt = txt.replace(/Sức Mạnh Phép Thuật|\bSMPT\b/gi, (m) => `${stashStatIcon("ap")} ${m}`);
+      txt = txt.replace(/Tốc Độ Đánh|\bTĐĐ\b|Attack Speed/gi, (m) => `${stashStatIcon("as")} ${m}`);
+      txt = txt.replace(/Hồi\s+(?:Phục\s+)?Năng\s+Lượng|Mana\s+Regen/gi, (m) => `${stashStatIcon("manaregen")} ${m}`);
+      txt = txt.replace(/(?<!Phá\s)Năng\s+Lượng|\bMana\b/gi, (m) => `${stashStatIcon("mana")} ${m}`);
+      txt = txt.replace(/Lá\s+[Cc]hắn|\bShield\b/g, (m) => `${stashStatIcon("shield")} ${m}`);
+      txt = txt.replace(/Kháng\s+Phép|Magic\s+Resist/gi, (m, offset, str) => {
+        const prev = str.slice(Math.max(0, offset - 12), offset);
+        if (/\uE001\s*$/.test(prev)) return m;
+        return `${stashStatIcon("mr")} ${m}`;
+      });
+      txt = txt.replace(/Giáp(?!\s*(?:Máu|Tâm|Đại|Lưới|Tay|Vai|Gai))/g, (m, offset, str) => {
+        const prev = str.slice(Math.max(0, offset - 12), offset);
+        if (/\uE001\s*$/.test(prev)) return m;
+        return `${stashStatIcon("armor")} ${m}`;
+      });
+      txt = txt.replace(/Máu\b/g, (m, offset, str) => {
+        const prev = str.slice(Math.max(0, offset - 12), offset);
+        if (/\uE001\s*$/.test(prev)) return m;
+        return `${stashStatIcon("hp")} ${m}`;
+      });
+      parts[i] = txt;
+    }
+    html = parts.join("");
+
     // Bold Nội tại: / Kích hoạt: prefixes nicely
     html = html.replace(
-      /(^|[.\n·]\s*)(Nội\s*tại|Passive|Kích\s*hoạt|Active)(\s*:)/gi,
+      /(^|[.\n·]\s*)(Nội\s*tại|Passive|Kích\s*hoạt|Active|Indie|Tân\s*Binh|Siêu\s*Sao|Pháo\s*Nhịp\s*Điệu|Kim\s*Mã\s*Chiến)(\s*:)/gi,
       '$1<strong class="spell-section-label">$2$3</strong>'
     );
-    return html;
+    return html.replace(/\uE000(\d+)\uE001/g, (_, idx) => slots[Number(idx)] || "");
   }
 
   const AUGMENT_TOKEN_CLASS_MAP = {
@@ -2956,13 +3022,213 @@
     const start = Math.max(0, Number(manaStart) || 0);
     const max = Math.max(1, Number(manaMax));
     const pct = Math.min(100, Math.round((start / max) * 100));
+    const manaIcon = renderTftStatIconHtml("mana", "mana-bar-icon");
     return `
       <span class="mana-bar-wrap" title="Năng lượng khởi đầu / tối đa: ${start}/${max}">
+        ${manaIcon}
         <span class="mana-bar-track" aria-hidden="true">
           <span class="mana-bar-fill" style="width:${pct}%"></span>
         </span>
         <span class="mana-bar-text">${start}/${max}</span>
       </span>
+    `;
+  }
+
+  function getSkillIcons(skillObj, champId, isHeroMode = false) {
+    const sid = safeAssetId(champId || "");
+    const fallbackLocal = sid
+      ? `/static/assets/abilities/${sid}${isHeroMode ? "_HeroAugment" : ""}.webp`
+      : "";
+    const localSrc = safeIconUrl(skillObj?.icon_url || fallbackLocal, skillObj?.online_icon_url || "");
+    const online = safeOnlineUrl(skillObj?.online_icon_url || "");
+    return { src: localSrc, online };
+  }
+
+  function renderAbilityIconHtml(skillObj, champId, opts = {}) {
+    const size = Number(opts.size) || 40;
+    const isHeroMode = Boolean(opts.isHeroMode);
+    const tierCls = isHeroMode ? augmentTierClass(opts.tier || "Silver") : "";
+    const extraClass = opts.extraClass ? ` ${opts.extraClass}` : "";
+    const title = skillObj?.name || "Kỹ năng";
+    const icons = getSkillIcons(skillObj, champId, isHeroMode);
+    if (!icons.src) {
+      const mono = escapeHtml(String(title).trim().slice(0, 2).toUpperCase());
+      return `<span class="spell-monogram" aria-hidden="true">${mono}</span>`;
+    }
+    const imgTag =
+      size <= 28
+        ? `<img
+          class="spell-ability-icon"
+          src="${escapeHtml(icons.src)}"
+          alt="${escapeHtml(title)}"
+          width="24"
+          height="24"
+          loading="lazy"
+          draggable="false"
+          ${onlineAttrs(icons)}
+        >`
+        : `<img
+          class="spell-ability-icon"
+          src="${escapeHtml(icons.src)}"
+          alt="${escapeHtml(title)}"
+          width="42"
+          height="42"
+          loading="lazy"
+          draggable="false"
+          ${onlineAttrs(icons)}
+        >`;
+    return `
+      <span class="spell-ability-icon-wrap${isHeroMode ? ` is-hero ${tierCls}` : ""}${extraClass}" style="width:${size}px;height:${size}px">
+        ${imgTag}
+      </span>
+    `;
+  }
+
+  function getCompHeroAugment(comp) {
+    if (!comp || typeof comp !== "object") return null;
+    if (comp.hero_augment && typeof comp.hero_augment === "object" && comp.hero_augment.augment_id) {
+      return comp.hero_augment;
+    }
+    // Client-side fallback for any cached comp that explicitly lists a Hero Augment in augments_suggested
+    const augList = Array.isArray(comp.augments_suggested) ? comp.augments_suggested : [];
+    const compChamps = new Set((comp.champions || []).map((c) => resolveChamp(c)?.id || c));
+    if (!augList.length || !compChamps.size) return null;
+    for (const rawAug of augList) {
+      const augObj = resolveAugment(rawAug);
+      if (!augObj || !/_HeroAugment$/i.test(augObj.id || "")) continue;
+      for (const ch of state.champions || []) {
+        if (ch?.hero_augment?.augment_id === augObj.id && compChamps.has(ch.id)) {
+          const ha = ch.hero_augment;
+          return {
+            augment_id: ha.augment_id,
+            augment_name: ha.name_vi || ha.name,
+            augment_name_en: ha.name_en || ha.name,
+            tier: ha.tier || "Silver",
+            icon_url: ha.icon_url,
+            online_icon_url: ha.online_icon_url,
+            desc_vi: ha.desc_vi || ha.desc,
+            desc_rich: ha.desc_rich,
+            champion_id: ch.id,
+            champion_name: champDisplayName(ch),
+            champion_icon_url: ch.icon_url,
+            champion_online_icon_url: ch.online_icon_url,
+            skill_name: ha.skill?.name || ha.name,
+            skill_icon_url: ha.skill?.icon_url || "",
+            skill_online_icon_url: ha.skill?.online_icon_url || "",
+            role: ha.role,
+            role_vi: ha.role_vi,
+            damage_type: ha.damage_type,
+            range: ha.range,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  function renderCompHeroAugmentPillHtml(comp, opts = {}) {
+    const ha = getCompHeroAugment(comp);
+    if (!ha) return "";
+    const tierCls = augmentTierClass(ha.tier || "Silver");
+    const augObj = resolveAugment(ha.augment_id) || {
+      id: ha.augment_id,
+      icon_url: ha.icon_url,
+      online_icon_url: ha.online_icon_url,
+    };
+    const augIcons = getEntityIcons(augObj, "augments", ha.augment_id);
+    const tierVi = /gold/i.test(ha.tier || "") ? "Vàng" : /prism/i.test(ha.tier || "") ? "Kim Cương" : "Bạc";
+    const compact = Boolean(opts.compact);
+    return `
+      <button
+        type="button"
+        class="comp-hero-aug-pill ${tierCls}${compact ? " is-compact" : ""}"
+        data-open-champ-modal="${escapeHtml(ha.champion_id)}"
+        data-hero-mode="1"
+        title="Đội hình yêu cầu Lõi Anh Hùng ${escapeHtml(ha.augment_name)} (${tierVi}) cho ${escapeHtml(ha.champion_name)} — nhấn để xem kỹ năng Lõi Anh Hùng"
+        aria-label="Lõi Anh Hùng ${escapeHtml(ha.augment_name)} (${tierVi}) của ${escapeHtml(ha.champion_name)} — nhấn xem kỹ năng Lõi Anh Hùng"
+      >
+        <img
+          class="comp-hero-aug-pill-icon"
+          src="${escapeHtml(augIcons.src)}"
+          alt="${escapeHtml(ha.augment_name)}"
+          width="18"
+          height="18"
+          loading="lazy"
+          draggable="false"
+          ${onlineAttrs(augIcons)}
+        >
+        <span class="comp-hero-aug-pill-kicker">Lõi Anh Hùng</span>
+        <span class="comp-hero-aug-pill-name">${escapeHtml(ha.augment_name)}</span>
+      </button>
+    `;
+  }
+
+  function renderCompHeroAugmentBannerHtml(comp, opts = {}) {
+    const ha = getCompHeroAugment(comp);
+    if (!ha) return "";
+    const compact = Boolean(opts.compact);
+    const tierCls = augmentTierClass(ha.tier || "Silver");
+    const tierVi = /gold/i.test(ha.tier || "") ? "Vàng" : /prism/i.test(ha.tier || "") ? "Kim Cương" : "Bạc";
+    const augObj = resolveAugment(ha.augment_id) || {
+      id: ha.augment_id,
+      name: ha.augment_name,
+      icon_url: ha.icon_url,
+      online_icon_url: ha.online_icon_url,
+      desc_vi: ha.desc_vi,
+      desc_rich: ha.desc_rich,
+    };
+    const augIcons = getEntityIcons(augObj, "augments", ha.augment_id);
+    const skillIcons = getSkillIcons(
+      { icon_url: ha.skill_icon_url, online_icon_url: ha.skill_online_icon_url, name: ha.skill_name },
+      ha.champion_id,
+      true
+    );
+    const descHtml = ha.desc_rich
+      ? replaceTraitStatIconsInHtml(renderRichAugmentSegment(ha.desc_rich))
+      : escapeHtml(ha.desc_vi || "");
+
+    return `
+      <div class="comp-hero-aug-banner ${tierCls}${compact ? " is-compact" : ""}" role="region" aria-label="Yêu cầu Lõi Anh Hùng ${escapeHtml(ha.augment_name)}">
+        <div class="comp-hero-aug-banner-left">
+          <button
+            type="button"
+            class="comp-hero-aug-medallion ${tierCls}"
+            data-open-augment-modal="${escapeHtml(ha.augment_id)}"
+            title="Nhấn xem thẻ Lõi Anh Hùng ${escapeHtml(ha.augment_name)}"
+            aria-label="Xem thẻ Lõi Anh Hùng ${escapeHtml(ha.augment_name)}"
+          >
+            <img
+              src="${escapeHtml(augIcons.src)}"
+              alt="${escapeHtml(ha.augment_name)}"
+              width="40"
+              height="40"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(augIcons)}
+            >
+          </button>
+          <div class="comp-hero-aug-banner-text">
+            <div class="comp-hero-aug-banner-kicker">
+              <span class="comp-hero-aug-req-tag">Bắt buộc · Lõi Anh Hùng (${escapeHtml(tierVi)})</span>
+              <span class="comp-hero-aug-role-tag">${escapeHtml(ha.champion_name)} → ${escapeHtml(ha.role_vi || "Chủ Lực")}</span>
+            </div>
+            <div class="comp-hero-aug-banner-title">${escapeHtml(ha.augment_name)}</div>
+            ${descHtml ? `<p class="comp-hero-aug-banner-desc">${descHtml}</p>` : ""}
+          </div>
+        </div>
+        <div class="comp-hero-aug-banner-actions">
+          <button
+            type="button"
+            class="btn btn-sm comp-hero-aug-open-btn"
+            data-open-champ-modal="${escapeHtml(ha.champion_id)}"
+            data-hero-mode="1"
+            aria-label="Mở chi tiết ${escapeHtml(ha.champion_name)} ở chế độ Lõi Anh Hùng ${escapeHtml(ha.augment_name)}"
+          >
+            ${skillIcons.src ? `<img src="${escapeHtml(skillIcons.src)}" alt="" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(skillIcons)}>` : ""}
+            <span>Kỹ năng ${escapeHtml(ha.champion_name)}</span>
+          </button>
+        </div>
+      </div>
     `;
   }
 
@@ -6087,6 +6353,7 @@
               <div class="ta-tags-row">
                 <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(comp.playstyle || playstyle.label)}</span>
                 ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid", { short: true })}
+                ${renderCompHeroAugmentPillHtml(comp, { compact: true })}
                 <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
               </div>
               <div class="comp-actions">
@@ -6186,15 +6453,25 @@
     hideItemTooltip(true);
 
     const champ = enrichChampionClientFallback(rawChamp);
+    const ha = champ.hero_augment || null;
+    const isHeroPreview = Boolean(ha && anchorEl?.dataset?.heroMode === "1");
     const name = champDisplayName(champ);
     const enLabel = champ.name_en && champ.name_en !== name ? ` (${champ.name_en})` : "";
-    const roleVi = getRoleVi(champ);
-    const dmgType = inferChampDamageType(champ);
+    const roleVi = isHeroPreview ? ha.role_vi || formatRoleViJs(ha.role) : getRoleVi(champ);
+    const dmgType = isHeroPreview ? ha.damage_type || inferChampDamageType(champ) : inferChampDamageType(champ);
     const traitsText = (champ.traits || []).map((tid) => traitDisplayName(tid)).join(" · ");
-    const skill = champ.skill || {};
+    const skill = isHeroPreview && ha.skill ? ha.skill : champ.skill || {};
     const icons = getEntityIcons(champ, "champions", champ.id);
-    const st = champ.stats || {};
-    const bisInfo = getChampTopBisItems(champ.id, 4);
+    const st = (isHeroPreview && ha.stats && Object.keys(ha.stats).length ? ha.stats : champ.stats) || {};
+    const effRange = isHeroPreview && ha.range ? ha.range : champ.range ?? st.range ?? 1;
+    const bisInfo = isHeroPreview && Array.isArray(ha.recommended_items) && ha.recommended_items.length
+      ? {
+          items: ha.recommended_items
+            .slice(0, 4)
+            .map((iid) => resolveItem(iid))
+            .filter(Boolean),
+        }
+      : getChampTopBisItems(champ.id, 4);
 
     const hp1 = st.hp_by_star?.[0] ?? (st.hp != null ? Math.round(st.hp) : "—");
     const ad1 = st.ad_by_star?.[0] ?? (st.damage != null ? Math.round(st.damage) : "—");
@@ -6207,7 +6484,7 @@
     const bisHtml = bisInfo.items.length
       ? `
         <div class="tooltip-bis-row" aria-label="Trang bị chuẩn đề xuất">
-          <span class="tooltip-bis-label">Đồ chuẩn:</span>
+          <span class="tooltip-bis-label">${isHeroPreview ? "Đồ Lõi Anh Hùng:" : "Đồ chuẩn:"}</span>
           ${bisInfo.items
             .map((it) => {
               const iName = itemDisplayName(it);
@@ -6242,7 +6519,34 @@
       : "";
 
     const spellSource = skill.desc_rich || skill.desc || "Chưa có mô tả kỹ năng.";
-    const spellHtml = renderRichSpellHtml(spellSource, 2);
+    const spellHtml = renderRichSpellHtml(spellSource, isHeroPreview ? 3 : 2).replace(/\n/g, "<br>");
+    const abilityIconHtml = renderAbilityIconHtml(skill, champ.id, {
+      size: 24,
+      isHeroMode: isHeroPreview,
+      tier: ha?.tier,
+      extraClass: "tt-ability-icon-wrap",
+    });
+
+    const heroBadgeHtml = ha
+      ? (() => {
+          const augIcons = getEntityIcons(
+            { id: ha.augment_id, icon_url: ha.icon_url, online_icon_url: ha.online_icon_url },
+            "augments",
+            ha.augment_id
+          );
+          const tierCls = augmentTierClass(ha.tier || "Silver");
+          return `
+            <div class="tt-hero-aug-strip ${tierCls}${isHeroPreview ? " is-active" : ""}">
+              <img src="${escapeHtml(augIcons.src)}" alt="${escapeHtml(ha.name_vi || ha.name)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(augIcons)}>
+              <span>${
+                isHeroPreview
+                  ? `<strong>Lõi Anh Hùng:</strong> ${escapeHtml(ha.name_vi || ha.name)}`
+                  : `Có Lõi Anh Hùng: <strong>${escapeHtml(ha.name_vi || ha.name)}</strong> (nhấp để bật công tắc)`
+              }</span>
+            </div>
+          `;
+        })()
+      : "";
 
     dom.champTooltip.innerHTML = `
       <div class="tt-head">
@@ -6260,7 +6564,7 @@
           <div class="tt-title-stack">
             <span class="tt-name">${escapeHtml(name)}${escapeHtml(enLabel)}</span>
             <div class="tt-role-row">
-              <span class="champ-role-pill">${escapeHtml(roleVi)}</span>
+              <span class="champ-role-pill${isHeroPreview ? " is-hero-role" : ""}">${escapeHtml(roleVi)}</span>
               ${renderDamagePillHtml(dmgType, { short: true })}
             </div>
           </div>
@@ -6270,29 +6574,34 @@
 
       <div class="tt-sub tt-meta-strip">
         <span>${escapeHtml(traitsText || "—")}${champ.is_unlockable ? " · 🔓 Mở khóa" : ""}</span>
-        ${renderRangeHexPipsHtml(champ.range ?? st.range ?? 1)}
+        ${renderRangeHexPipsHtml(effRange)}
       </div>
+
+      ${heroBadgeHtml}
 
       <div class="tt-skill">
         <div class="spell-header">
-          <span class="tt-skill-name">${escapeHtml(skill.name || "Kỹ năng")}</span>
+          <div class="spell-header-left">
+            ${abilityIconHtml}
+            <span class="tt-skill-name">${escapeHtml(skill.name || "Kỹ năng")}</span>
+          </div>
           ${renderManaBarHtml(skill.mana_start, skill.mana_max)}
         </div>
         <p class="tt-skill-desc">${spellHtml}</p>
       </div>
 
       <div class="tooltip-stats-mini">
-        <span>Máu: <strong>${escapeHtml(hp1)}</strong></span>
-        <span>STVL: <strong>${escapeHtml(ad1)}</strong></span>
-        <span>SMPT: <strong>${escapeHtml(apVal)}</strong></span>
-        <span>DPS: <strong>${escapeHtml(dps1)}</strong></span>
-        <span>TĐĐ: <strong>${escapeHtml(asVal)}</strong></span>
-        <span>Giáp/KP: <strong>${escapeHtml(arVal)}/${escapeHtml(mrVal)}</strong></span>
+        <span title="Máu cơ bản">${renderTftStatIconHtml("hp", "tt-mini-stat-icon")} <strong>${escapeHtml(hp1)}</strong></span>
+        <span title="Sức Mạnh Công Kích">${renderTftStatIconHtml("ad", "tt-mini-stat-icon")} <strong>${escapeHtml(ad1)}</strong></span>
+        <span title="Sức Mạnh Phép Thuật">${renderTftStatIconHtml("ap", "tt-mini-stat-icon")} <strong>${escapeHtml(apVal)}</strong></span>
+        <span title="Sát thương mỗi giây (DPS)">DPS: <strong>${escapeHtml(dps1)}</strong></span>
+        <span title="Tốc Độ Đánh">${renderTftStatIconHtml("as", "tt-mini-stat-icon")} <strong>${escapeHtml(asVal)}</strong></span>
+        <span title="Giáp / Kháng Phép">${renderTftStatIconHtml("armor", "tt-mini-stat-icon")}${renderTftStatIconHtml("mr", "tt-mini-stat-icon")} <strong>${escapeHtml(arVal)}/${escapeHtml(mrVal)}</strong></span>
       </div>
 
       ${bisHtml}
       ${kbFooterHtml}
-      <div class="tooltip-hint">Nhấp để xem chi tiết 1★/2★/3★</div>
+      <div class="tooltip-hint">${ha ? "Nhấp để xem 1★/2★/3★ & công tắc Lõi Anh Hùng" : "Nhấp để xem chi tiết 1★/2★/3★"}</div>
     `;
     dom.champTooltip.hidden = false;
     positionFloatingTooltip(dom.champTooltip, anchorEl, 10);
@@ -6849,8 +7158,8 @@
     }
   }
 
-  // Champion Detail Inspector Modal (#champ-detail-modal — 1★/2★/3★ + Kỹ năng / Chỉ số)
-  function openChampionModal(champId, triggerEl = null) {
+  // Champion Detail Inspector Modal (#champ-detail-modal — 1★/2★/3★ + Kỹ năng / Chỉ số + Công tắc Lõi Anh Hùng)
+  function openChampionModal(champId, triggerEl = null, opts = null) {
     if (!dom.champDetailModal || !dom.champModalBody) return;
     const rawChamp = resolveChamp(champId);
     if (!rawChamp) return;
@@ -6859,10 +7168,19 @@
     hideTraitTooltip(true);
     hideItemTooltip(true);
 
+    const hasHero = Boolean(rawChamp.hero_augment);
+    const wantHero = Boolean(
+      hasHero &&
+        (opts?.heroMode === true ||
+          triggerEl?.dataset?.heroMode === "1" ||
+          triggerEl?.closest?.("[data-hero-mode='1']"))
+    );
+
     state.champModal.open = true;
     state.champModal.champId = rawChamp.id;
-    state.champModal.star = 2;
+    state.champModal.star = wantHero ? 3 : 2;
     state.champModal.tab = "ability";
+    state.champModal.heroMode = wantHero;
     state.champModal.lastTrigger = triggerEl || document.activeElement;
 
     renderChampionModal();
@@ -6878,6 +7196,7 @@
     hideTraitTooltip(true);
     hideItemTooltip(true);
     state.champModal.open = false;
+    state.champModal.heroMode = false;
     dom.champDetailModal.hidden = true;
     if (!state.augmentModal.open) {
       document.body.classList.remove("is-modal-open");
@@ -6895,20 +7214,25 @@
     if (!rawChamp) return;
 
     const champ = enrichChampionClientFallback(rawChamp);
+    const ha = champ.hero_augment || null;
+    const isHeroMode = Boolean(ha && state.champModal.heroMode);
     const name = champDisplayName(champ);
     const enLabel = champ.name_en && champ.name_en !== name ? champ.name_en : "";
-    const roleVi = getRoleVi(champ);
-    const manaHint = getRoleManaHint(champ);
-    const dmgType = inferChampDamageType(champ);
+    const roleVi = isHeroMode ? ha.role_vi || formatRoleViJs(ha.role) : getRoleVi(champ);
+    const manaHint = getRoleManaHint(isHeroMode ? { ...champ, role: ha.role || champ.role } : champ);
+    const dmgType = isHeroMode ? ha.damage_type || inferChampDamageType(champ) : inferChampDamageType(champ);
     const icons = getEntityIcons(champ, "champions", champ.id);
-    const st = champ.stats || {};
-    const sk = champ.skill || {};
+    const st = (isHeroMode && ha.stats && Object.keys(ha.stats).length ? ha.stats : champ.stats) || {};
+    const sk = (isHeroMode && ha.skill ? ha.skill : champ.skill) || {};
+    const effRange = isHeroMode && ha.range ? ha.range : champ.range ?? st.range ?? 1;
     const star = state.champModal.star || 2;
     const starIdx = Math.min(2, Math.max(0, star - 1));
     const activeTab = state.champModal.tab || "ability";
 
     if (dom.champModalTitle) {
-      dom.champModalTitle.textContent = `${name} — ${champ.cost} vàng · ${roleVi}`;
+      dom.champModalTitle.textContent = isHeroMode
+        ? `${name} — Lõi Anh Hùng: ${ha.name_vi || ha.name}`
+        : `${name} — ${champ.cost} vàng · ${roleVi}`;
     }
 
     const traitBadgesHtml = (champ.traits || [])
@@ -6959,19 +7283,97 @@
       })
       .join("");
 
+    const heroSwitchBarHtml = ha
+      ? (() => {
+          const tierCls = augmentTierClass(ha.tier || "Silver");
+          const tierVi = /gold/i.test(ha.tier || "") ? "Vàng" : /prism/i.test(ha.tier || "") ? "Kim Cương" : "Bạc";
+          const haAugIcons = getEntityIcons(
+            { id: ha.augment_id, icon_url: ha.icon_url, online_icon_url: ha.online_icon_url },
+            "augments",
+            ha.augment_id
+          );
+          const haName = ha.name_vi || ha.name || "Lõi Anh Hùng";
+          const haNameEn = ha.name_en && ha.name_en !== haName ? ha.name_en : "";
+          return `
+            <div class="hero-aug-switch-bar ${tierCls}${isHeroMode ? " is-active" : ""}" role="region" aria-label="Công tắc chuyển đổi Lõi Anh Hùng của ${escapeHtml(name)}">
+              <div class="hero-aug-switch-left">
+                <button
+                  type="button"
+                  class="hero-aug-switch-medallion ${tierCls}"
+                  data-open-augment-modal="${escapeHtml(ha.augment_id)}"
+                  title="Xem thẻ Lõi Anh Hùng ${escapeHtml(haName)}"
+                  aria-label="Xem thẻ Lõi Anh Hùng ${escapeHtml(haName)}"
+                >
+                  <img
+                    src="${escapeHtml(haAugIcons.src)}"
+                    alt="${escapeHtml(haName)}"
+                    width="34"
+                    height="34"
+                    loading="lazy"
+                    draggable="false"
+                    ${onlineAttrs(haAugIcons)}
+                  >
+                </button>
+                <div class="hero-aug-switch-info">
+                  <div class="hero-aug-switch-kicker">
+                    <span class="hero-aug-tier-chip ${tierCls}">Lõi Anh Hùng · ${escapeHtml(tierVi)}</span>
+                    <span class="hero-aug-role-shift">${escapeHtml(getRoleVi(champ))} → <strong>${escapeHtml(ha.role_vi || formatRoleViJs(ha.role))}</strong></span>
+                  </div>
+                  <div class="hero-aug-switch-title">
+                    ${escapeHtml(haName)}${haNameEn ? ` <span class="panel-meta">(${escapeHtml(haNameEn)})</span>` : ""}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="hero-aug-toggle-btn${isHeroMode ? " is-on" : ""}"
+                role="switch"
+                aria-checked="${isHeroMode ? "true" : "false"}"
+                data-modal-hero-toggle="1"
+                aria-label="Chuyển đổi giữa kỹ năng mặc định và Lõi Anh Hùng ${escapeHtml(haName)}"
+              >
+                <span class="hero-aug-toggle-label">${isHeroMode ? "Lõi Anh Hùng" : "Mặc định"}</span>
+                <span class="hero-aug-toggle-track" aria-hidden="true">
+                  <span class="hero-aug-toggle-thumb"></span>
+                </span>
+              </button>
+            </div>
+          `;
+        })()
+      : "";
+
     let tabBodyHtml = "";
     if (activeTab === "ability") {
-      const monogram = escapeHtml((sk.name || name || "Q").trim().slice(0, 2).toUpperCase());
-      const passiveHtml = sk.passive
-        ? `<p class="champ-spell-para"><strong class="spell-section-label">Nội tại:</strong> ${renderRichSpellHtml(sk.passive, star)}</p>`
-        : "";
-      const activeHtml = sk.active
-        ? `<p class="champ-spell-para"><strong class="spell-section-label">Kích hoạt:</strong> ${renderRichSpellHtml(sk.active, star)}</p>`
-        : "";
-      const combinedSpellHtml =
-        passiveHtml || activeHtml
-          ? `${passiveHtml}${activeHtml}`
-          : `<p class="champ-spell-para">${renderRichSpellHtml(sk.desc_rich || sk.desc || "Chưa có mô tả kỹ năng.", star)}</p>`;
+      const abilityIconHtml = renderAbilityIconHtml(sk, champ.id, {
+        size: 42,
+        isHeroMode,
+        tier: ha?.tier,
+      });
+
+      const richSource = String(sk.desc_rich || sk.desc || "").trim();
+      const rawParas = richSource
+        ? richSource
+            .split(/\n{2,}|\n/)
+            .map((p) => p.trim())
+            .filter(Boolean)
+        : [];
+      const combinedSpellHtml = rawParas.length
+        ? rawParas
+            .map((para) => `<p class="champ-spell-para">${renderRichSpellHtml(para, star)}</p>`)
+            .join("")
+        : `<p class="champ-spell-para">Chưa có mô tả kỹ năng.</p>`;
+
+      const heroAugDescBoxHtml =
+        isHeroMode && ha && (ha.desc_rich || ha.desc_vi || ha.desc)
+          ? `
+            <div class="hero-aug-effect-callout ${augmentTierClass(ha.tier || "Silver")}">
+              <span class="hero-aug-effect-tag">Hiệu ứng Lõi:</span>
+              <span class="hero-aug-effect-text">${replaceTraitStatIconsInHtml(
+                renderRichAugmentSegment(ha.desc_rich || ha.desc_vi || ha.desc)
+              )}</span>
+            </div>
+          `
+          : "";
 
       const scalings = Array.isArray(sk.scalings) ? sk.scalings : [];
       const scalingsHtml = scalings.length
@@ -6985,6 +7387,16 @@
                 const tokCls = ["ad", "ap", "true", "hp", "shield", "armor", "mr", "as"].includes(sc.type)
                   ? `spell-tok--${sc.type}`
                   : "spell-tok--kw";
+                const rawIcons =
+                  Array.isArray(sc.icons) && sc.icons.length
+                    ? sc.icons
+                    : TFT_STAT_ICON_META[sc.type]
+                      ? [sc.type]
+                      : [];
+                const scIconsHtml = rawIcons
+                  .map((k) => renderTftStatIconHtml(k, "spell-scaling-stat-icon"))
+                  .filter(Boolean)
+                  .join("");
                 const bracketHtml = vals
                   .slice(0, 3)
                   .map((v, i) =>
@@ -6996,7 +7408,8 @@
                 return `
                   <div class="spell-scaling-row">
                     <span class="spell-scaling-label">
-                      ${escapeHtml(sc.label || "Hiệu ứng")}:
+                      ${scIconsHtml ? `<span class="spell-scaling-icons">${scIconsHtml}</span>` : ""}
+                      <span>${escapeHtml(sc.label || "Hiệu ứng")}:</span>
                       <strong class="${tokCls}">${escapeHtml(curVal ?? "—")}${escapeHtml(unit)}</strong>
                     </span>
                     <span class="spell-scaling-bracket">[${bracketHtml}]</span>
@@ -7026,7 +7439,35 @@
         `
         : "";
 
-      const gearInfo = getChampRecommendedGear(champ.id);
+      const baseGearInfo = getChampRecommendedGear(champ.id);
+      const gearInfo = isHeroMode && ha
+        ? (() => {
+            const heroCore = (ha.recommended_items || [])
+              .map((iid) => resolveItem(iid))
+              .filter(Boolean)
+              .map((it) => ({
+                item: it,
+                reason: summarizeItemDescVi(it, 78),
+              }));
+            const heroArts = (ha.recommended_artifacts || [])
+              .map((iid) => resolveItem(iid))
+              .filter(Boolean)
+              .map((it) => ({
+                item: it,
+                reason: summarizeItemDescVi(it, 78),
+                fullDesc: it.desc_vi || it.desc || "",
+              }));
+            return {
+              core: heroCore.length ? heroCore : baseGearInfo.core,
+              artifacts: heroArts.length ? heroArts : baseGearInfo.artifacts,
+              emblems: baseGearInfo.emblems,
+              avoidItems: [],
+              kbNote: `Khi có Lõi Anh Hùng ${ha.name_vi || ha.name}, bỏ đồ Tank và ưu tiên ghép đồ chủ lực ${ha.role_vi || ""} cho ${name} 3★.`,
+              unlockRule: baseGearInfo.unlockRule,
+            };
+          })()
+        : baseGearInfo;
+
       const renderRecipeHtml = (itemObj) =>
         (itemObj.components || [])
           .slice(0, 2)
@@ -7043,7 +7484,7 @@
         ? `
           <div class="champ-gear-group champ-gear-group--core">
             <div class="champ-gear-head">
-              <span class="champ-gear-badge">Trang Bị Lớn</span>
+              <span class="champ-gear-badge">${isHeroMode ? "Đồ Chủ Lực Lõi Anh Hùng" : "Trang Bị Lớn"}</span>
               <span class="champ-gear-sub">Trang bị ghép chuẩn ưu tiên (${gearInfo.core.length})</span>
             </div>
             <div class="champ-gear-grid">
@@ -7135,7 +7576,11 @@
       const bisCardsHtml = hasAnyGear
         ? `
           <section class="champ-modal-section" aria-label="Trang bị lớn, Tạo Tác và Ấn gợi ý cho ${escapeHtml(name)}">
-            <h4 class="champ-modal-sec-title">Trang Bị Đề Xuất (Trang Bị Lớn · Tạo Tác · Ấn)</h4>
+            <h4 class="champ-modal-sec-title">${
+              isHeroMode
+                ? `Trang Bị Chủ Lực Lõi Anh Hùng (${escapeHtml(ha.name_vi || ha.name)})`
+                : "Trang Bị Đề Xuất (Trang Bị Lớn · Tạo Tác · Ấn)"
+            }</h4>
             <div class="champ-gear-groups">
               ${coreShelfHtml}
               ${artifactShelfHtml}
@@ -7164,14 +7609,18 @@
         : "";
 
       tabBodyHtml = `
-        <section class="champ-modal-section" aria-label="Chi tiết kỹ năng ${escapeHtml(sk.name || name)}">
+        <section class="champ-modal-section${isHeroMode ? " champ-modal-section--hero" : ""}" aria-label="Chi tiết kỹ năng ${escapeHtml(sk.name || name)}">
           <div class="spell-header">
             <div class="spell-header-left">
-              <span class="spell-monogram" aria-hidden="true">${monogram}</span>
-              <h4 class="spell-title">${escapeHtml(sk.name || "Kỹ năng")}</h4>
+              ${abilityIconHtml}
+              <div class="spell-title-stack">
+                <h4 class="spell-title">${escapeHtml(sk.name || "Kỹ năng")}</h4>
+                ${isHeroMode ? '<span class="spell-hero-mode-tag">Kỹ năng Lõi Anh Hùng</span>' : ""}
+              </div>
             </div>
             ${renderManaBarHtml(sk.mana_start, sk.mana_max)}
           </div>
+          ${heroAugDescBoxHtml}
           <div class="spell-body">${combinedSpellHtml}</div>
           ${scalingsHtml}
           ${glossaryHtml}
@@ -7201,44 +7650,44 @@
           </div>
           <div class="stat-grid-2col">
             <div class="stat-cell" title="1★/2★/3★: ${escapeHtml(hpArr.join(" / "))}">
-              <span class="stat-label">Máu (HP)</span>
+              <span class="stat-label">${renderTftStatIconHtml("hp", "stat-cell-icon")} Máu</span>
               <span class="stat-value"><strong class="spell-tok--hp">${escapeHtml(hpArr[starIdx] ?? "—")}</strong> <small class="panel-meta">(${tripleSub(hpArr)})</small></span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">SMPT (AP)</span>
+              <span class="stat-label">${renderTftStatIconHtml("ap", "stat-cell-icon")} SMPT</span>
               <span class="stat-value spell-tok--ap">${escapeHtml(st.ap ?? 100)}</span>
             </div>
             <div class="stat-cell" title="1★/2★/3★: ${escapeHtml(adArr.join(" / "))}">
-              <span class="stat-label">STVL (AD)</span>
+              <span class="stat-label">${renderTftStatIconHtml("ad", "stat-cell-icon")} STVL</span>
               <span class="stat-value"><strong class="spell-tok--ad">${escapeHtml(adArr[starIdx] ?? "—")}</strong> <small class="panel-meta">(${tripleSub(adArr)})</small></span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">Tốc đánh (AS)</span>
+              <span class="stat-label">${renderTftStatIconHtml("as", "stat-cell-icon")} Tốc đánh</span>
               <span class="stat-value spell-tok--as">${st.attackSpeed != null ? Number(st.attackSpeed).toFixed(2) : "—"}</span>
             </div>
             <div class="stat-cell" title="1★/2★/3★ DPS: ${escapeHtml(dpsArr.join(" / "))}">
-              <span class="stat-label">DPS cơ bản</span>
+              <span class="stat-label">${renderTftStatIconHtml("ad", "stat-cell-icon")} DPS cơ bản</span>
               <span class="stat-value"><strong class="spell-tok--ad">${escapeHtml(dpsArr[starIdx] ?? "—")}</strong> <small class="panel-meta">(${tripleSub(dpsArr)})</small></span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">Kháng phép (MR)</span>
+              <span class="stat-label">${renderTftStatIconHtml("mr", "stat-cell-icon")} Kháng phép</span>
               <span class="stat-value spell-tok--mr">${st.magicResist != null ? Math.round(st.magicResist) : "—"}</span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">Giáp (Armor)</span>
+              <span class="stat-label">${renderTftStatIconHtml("armor", "stat-cell-icon")} Giáp</span>
               <span class="stat-value spell-tok--armor">${st.armor != null ? Math.round(st.armor) : "—"}</span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">Năng lượng</span>
+              <span class="stat-label">${renderTftStatIconHtml("mana", "stat-cell-icon")} Năng lượng</span>
               <span class="stat-value spell-tok--ap">${escapeHtml(manaStr)}</span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">Chí mạng</span>
+              <span class="stat-label">${renderTftStatIconHtml("crit", "stat-cell-icon")} Chí mạng</span>
               <span class="stat-value">${critPct}% / ${critMult}%</span>
             </div>
             <div class="stat-cell">
-              <span class="stat-label">Tầm đánh</span>
-              <span class="stat-value">${renderRangeHexPipsHtml(champ.range ?? st.range ?? 1)}</span>
+              <span class="stat-label">${renderTftStatIconHtml("range", "stat-cell-icon")} Tầm đánh</span>
+              <span class="stat-value">${renderRangeHexPipsHtml(effRange)}</span>
             </div>
           </div>
         </section>
@@ -7246,7 +7695,7 @@
     }
 
     dom.champModalBody.innerHTML = `
-      <div class="champ-modal-banner ${costClass(champ.cost)}">
+      <div class="champ-modal-banner ${costClass(champ.cost)}${isHeroMode ? " is-hero-mode" : ""}">
         <div class="champ-modal-banner-left">
           <img
             class="champ-modal-portrait ${costClass(champ.cost)}"
@@ -7262,8 +7711,9 @@
             <h3 class="champ-modal-name">${escapeHtml(name)}${enLabel ? ` <span class="panel-meta">(${escapeHtml(enLabel)})</span>` : ""}</h3>
             <div class="champ-modal-meta-row">
               <span class="tt-cost ${costClass(champ.cost)}">${escapeHtml(champ.cost)} vàng</span>
-              <span class="champ-role-pill" title="${escapeHtml(manaHint)}">${escapeHtml(roleVi)}</span>
+              <span class="champ-role-pill${isHeroMode ? " is-hero-role" : ""}" title="${escapeHtml(manaHint)}">${escapeHtml(roleVi)}</span>
               ${renderDamagePillHtml(dmgType)}
+              ${isHeroMode ? '<span class="champ-hero-active-pill">✦ Lõi Anh Hùng</span>' : ""}
               ${champ.is_unlockable ? '<span class="champ-role-pill">🔓 Tướng mở khóa</span>' : ""}
             </div>
             <div class="champ-modal-meta-row">${traitBadgesHtml}</div>
@@ -7272,6 +7722,8 @@
       </div>
 
       <div class="champ-modal-content">
+        ${heroSwitchBarHtml}
+
         <div class="champ-tabs">
           <div class="champ-tabs-group" role="tablist" aria-label="Chuyển tab Kỹ năng và Chỉ số">
             <button
@@ -7621,7 +8073,7 @@
     return copy;
   }
 
-  function renderAugmentCrestTileHtml(rawAug, { mini = false, owned = false } = {}) {
+  function renderAugmentCrestTileHtml(rawAug, { mini = false, owned = false, heroRequired = false } = {}) {
     const augObj = typeof rawAug === "object" && rawAug ? rawAug : resolveAugment(rawAug);
     const displayName = augObj ? augmentDisplayName(augObj) : String(rawAug || "").trim();
     if (!displayName) return "";
@@ -7635,7 +8087,7 @@
     const roundsText = augObj?.rounds && augObj.rounds.length ? `Vòng ${augObj.rounds.join(", ")}` : "";
     const tooltip = [
       displayName + (augObj?.name_en && augObj.name_en !== displayName ? ` (${augObj.name_en})` : ""),
-      `Lõi ${tierLabel}`,
+      heroRequired ? `Lõi Anh Hùng · Lõi ${tierLabel}` : `Lõi ${tierLabel}`,
       roundsText,
       descText,
     ]
@@ -7657,10 +8109,10 @@
       return `
         <button
           type="button"
-          class="aug-crest-tile aug-crest-tile--mini ${tierCls}${owned ? " is-owned" : ""}"
+          class="aug-crest-tile aug-crest-tile--mini ${tierCls}${owned ? " is-owned" : ""}${heroRequired ? " is-hero-required" : ""}"
           data-open-augment-modal="${escapeHtml(augRef)}"
           title="${escapeHtml(tooltip)}"
-          aria-label="${escapeHtml(displayName)} — Lõi ${escapeHtml(tierLabel)}, nhấn xem thẻ lõi"
+          aria-label="${escapeHtml(displayName)} — ${heroRequired ? "Lõi Anh Hùng bắt buộc · " : ""}Lõi ${escapeHtml(tierLabel)}, nhấn xem thẻ lõi"
         >
           <span class="aug-crest-medallion">${miniImg}</span>
           <span class="aug-crest-name">${escapeHtml(displayName)}</span>
@@ -7683,11 +8135,12 @@
     return `
       <button
         type="button"
-        class="aug-crest-tile ${tierCls}${owned ? " is-owned" : ""}"
+        class="aug-crest-tile ${tierCls}${owned ? " is-owned" : ""}${heroRequired ? " is-hero-required" : ""}"
         data-open-augment-modal="${escapeHtml(augRef)}"
         title="${escapeHtml(tooltip)}"
-        aria-label="${escapeHtml(displayName)} — Lõi ${escapeHtml(tierLabel)}${owned ? " (Đã sở hữu)" : ""}, nhấn xem thẻ lõi"
+        aria-label="${escapeHtml(displayName)} — ${heroRequired ? "Lõi Anh Hùng bắt buộc · " : ""}Lõi ${escapeHtml(tierLabel)}${owned ? " (Đã sở hữu)" : ""}, nhấn xem thẻ lõi"
       >
+        ${heroRequired ? '<span class="aug-crest-hero-ribbon">Lõi Anh Hùng</span>' : ""}
         <span class="aug-crest-medallion">${imgTag}</span>
         <span class="aug-crest-divider" aria-hidden="true"></span>
         <span class="aug-crest-name">${escapeHtml(displayName)}</span>
@@ -7701,6 +8154,9 @@
     if (!augs.length) {
       return '<span class="panel-meta">Chọn lõi chiến đấu hoặc kinh tế phù hợp.</span>';
     }
+    const compHero = getCompHeroAugment(comp);
+    const heroAugId = compHero?.augment_id || "";
+    const heroAugNameNorm = normalizeText(compHero?.augment_name || "");
     const tilesHtml = augs
       .map((rawAug) => {
         const augObj = resolveAugment(rawAug);
@@ -7710,7 +8166,13 @@
             state.ownedAugments.has(displayName) ||
             (augObj && state.ownedAugments.has(augObj.id))
         );
-        return renderAugmentCrestTileHtml(augObj || rawAug, { mini: false, owned });
+        const isHeroRequired = Boolean(
+          compHero &&
+            ((heroAugId && augObj?.id === heroAugId) ||
+              (heroAugId && String(rawAug) === heroAugId) ||
+              (heroAugNameNorm && normalizeText(displayName) === heroAugNameNorm))
+        );
+        return renderAugmentCrestTileHtml(augObj || rawAug, { mini: false, owned, heroRequired: isHeroRequired });
       })
       .filter(Boolean)
       .join("");
@@ -7994,6 +8456,7 @@
         </div>
 
         <div class="ta-expand-info-col">
+          ${renderCompHeroAugmentBannerHtml(comp, { compact: true })}
           <div class="ta-expand-box ta-expand-aug-box">
             <h4 class="ta-expand-title">Lõi nâng cấp gợi ý</h4>
             ${buildCompAugmentChipsHtml(comp, 6)}
@@ -8076,8 +8539,12 @@
           .join(" ");
         const traitText = (comp.traits || []).map((tr) => `${tr.name} ${tr.id}`).join(" ");
         const dmgLabel = damageTypeMeta(comp.damage_profile?.tag || "hybrid").label;
+        const heroMeta = getCompHeroAugment(comp);
+        const heroSearchTxt = heroMeta
+          ? `${heroMeta.augment_name} ${heroMeta.augment_name_en} ${heroMeta.champion_name} loi anh hung hero augment`
+          : "";
         const hay = normalizeText(
-          `${comp.name} ${comp.id} ${comp.playstyle || ps.label} ${comp.difficulty || ""} ${dmgLabel} ${champText} ${traitText}`
+          `${comp.name} ${comp.id} ${comp.playstyle || ps.label} ${comp.difficulty || ""} ${dmgLabel} ${champText} ${traitText} ${heroSearchTxt}`
         );
         if (!hay.includes(qNorm)) return false;
       }
@@ -8129,11 +8596,13 @@
       const cost = champ?.cost || 1;
       const cIcons = getEntityIcons(champ, "champions", cid);
       const cItems = coreMap[cid] || (champ && coreMap[champ.id]) || [];
+      const compHero = getCompHeroAugment(comp);
+      const isHeroAugCarry = Boolean(compHero && compHero.champion_id === resolvedId);
       const roleTier = classifyRole(champ);
-      const isTank = roleTier === 0;
-      const isCarry = cItems.length >= 2 && !isTank;
-      const isMainTank = cItems.length >= 2 && isTank;
-      const showThreeStar = starSet.has(cid) || starSet.has(resolvedId);
+      const isTank = isHeroAugCarry ? false : roleTier === 0;
+      const isCarry = isHeroAugCarry || (cItems.length >= 2 && !isTank);
+      const isMainTank = !isHeroAugCarry && cItems.length >= 2 && isTank;
+      const showThreeStar = isHeroAugCarry || starSet.has(cid) || starSet.has(resolvedId);
       const unitStar = resolveUnitStarFromMap(starMap, cid, champ, showThreeStar ? 3 : 2);
 
       const itemImgs = cItems
@@ -8160,7 +8629,9 @@
         .join("");
 
       let roleBadgeHtml = "";
-      if (champ?.is_unlockable) {
+      if (isHeroAugCarry) {
+        roleBadgeHtml = `<span class="unit-role-badge--hero" title="Chủ lực Lõi Anh Hùng: ${escapeHtml(compHero.augment_name)}">✦</span>`;
+      } else if (champ?.is_unlockable) {
         roleBadgeHtml = '<span class="unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
       } else if (isCarry) {
         roleBadgeHtml = '<span class="unit-role-badge--carry" title="Chủ lực chính">⚔</span>';
@@ -8170,13 +8641,14 @@
 
       return `
         <div
-          class="ta-unit-tile${isCarry || isMainTank ? " is-carry" : ""}"
+          class="ta-unit-tile${isCarry || isMainTank ? " is-carry" : ""}${isHeroAugCarry ? " is-hero-aug-unit" : ""}"
           data-champ-id="${escapeHtml(resolvedId)}"
+          ${isHeroAugCarry ? 'data-hero-mode="1"' : ""}
           tabindex="0"
           role="button"
-          aria-label="${escapeHtml(cName)} (${unitStar} sao, ${cost} vàng)${unitStar >= 3 ? ", Ưu tiên 3 sao" : ""} — nhấn xem chi tiết"
+          aria-label="${escapeHtml(cName)} (${unitStar} sao, ${cost} vàng)${isHeroAugCarry ? `, Lõi Anh Hùng ${escapeHtml(compHero.augment_name)}` : unitStar >= 3 ? ", Ưu tiên 3 sao" : ""} — nhấn xem chi tiết"
         >
-          <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${unitStar}★ · ${cost} vàng)">
+          <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${unitStar}★ · ${cost} vàng${isHeroAugCarry ? ` · Lõi Anh Hùng: ${compHero.augment_name}` : ""})">
             <img
               src="${escapeHtml(cIcons.src)}"
               alt="${escapeHtml(cName)}"
@@ -8211,10 +8683,14 @@
           const starMap = computeCompStarLevelsClient(comp, "final");
           const sortedTraits = normalizeAndSortTraitSummaries(comp.traits || []);
 
-          // Order units: carries/main tanks with most core items first, then star targets, then cost DESC
+          // Order units: Hero Augment carry first, then carries/main tanks with most core items, star targets, cost DESC
+          const compHeroId = getCompHeroAugment(comp)?.champion_id || "";
           const orderedChamps = (comp.champions || []).slice().sort((a, b) => {
             const ca = resolveChamp(a);
             const cb = resolveChamp(b);
+            const heroA = compHeroId && (a === compHeroId || ca?.id === compHeroId) ? 1 : 0;
+            const heroB = compHeroId && (b === compHeroId || cb?.id === compHeroId) ? 1 : 0;
+            if (heroB !== heroA) return heroB - heroA;
             const itemsA = (coreMap[a] || (ca && coreMap[ca.id]) || []).length;
             const itemsB = (coreMap[b] || (cb && coreMap[cb.id]) || []).length;
             if (itemsB !== itemsA) return itemsB - itemsA;
@@ -8278,6 +8754,7 @@
                     <span class="ta-playstyle-pill ${escapeHtml(ps.badgeCls)}">${escapeHtml(comp.playstyle || ps.label)}</span>
                     <span class="ta-difficulty-pill ${diffCls}">${escapeHtml(diffLabel)}</span>
                     ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid", { short: true })}
+                    ${renderCompHeroAugmentPillHtml(comp)}
                     <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
                   </div>
                   ${renderDamageSplitBarHtml(comp.damage_profile, { showLegend: true })}
@@ -8509,20 +8986,23 @@
           const titleText = hexInfo
             ? `${name} (${unitStar}★ · ${champ.cost} vàng) · Ô ${coord} · Xếp ô: ${hexInfo.full}`
             : `${name} (${unitStar}★ · ${champ.cost} vàng) · Ô ${coord}`;
+          const compHero = getCompHeroAugment(comp);
+          const isHeroAugCarry = Boolean(compHero && compHero.champion_id === champ.id);
           const roleTier = classifyRole(champ);
-          const isTank = roleTier === 0;
-          const isCarry = cItems.length >= 2 && !isTank;
-          const isMainTank = cItems.length >= 2 && isTank;
+          const isTank = isHeroAugCarry ? false : roleTier === 0;
+          const isCarry = isHeroAugCarry || (cItems.length >= 2 && !isTank);
+          const isMainTank = !isHeroAugCarry && cItems.length >= 2 && isTank;
 
           inner = `
             <div
-              class="static-hex-unit"
+              class="static-hex-unit${isHeroAugCarry ? " is-hero-aug-unit" : ""}"
               data-champ-id="${escapeHtml(champ.id)}"
               data-open-champ-modal="${escapeHtml(champ.id)}"
+              ${isHeroAugCarry ? 'data-hero-mode="1"' : ""}
               tabindex="0"
               role="button"
-              title="${escapeHtml(titleText)}"
-              aria-label="${escapeHtml(name)} (${unitStar} sao, ${champ.cost} vàng) tại ô ${coord} — nhấn xem chi tiết"
+              title="${escapeHtml(titleText)}${isHeroAugCarry ? ` · Lõi Anh Hùng: ${escapeHtml(compHero.augment_name)}` : ""}"
+              aria-label="${escapeHtml(name)} (${unitStar} sao, ${champ.cost} vàng) tại ô ${coord}${isHeroAugCarry ? `, Lõi Anh Hùng ${escapeHtml(compHero.augment_name)}` : ""} — nhấn xem chi tiết"
             >
               <img
                 src="${escapeHtml(icons.src)}"
@@ -8544,7 +9024,9 @@
               : `${name} — Mục tiêu ${unitStar} sao`,
             ariaLabel: `${name}: ${unitStar} sao`,
           });
-          if (champ.is_unlockable) {
+          if (isHeroAugCarry) {
+            overlayHtml += `<span class="hex-unit-role unit-role-badge--hero" title="Chủ lực Lõi Anh Hùng: ${escapeHtml(compHero.augment_name)}">✦</span>`;
+          } else if (champ.is_unlockable) {
             overlayHtml += '<span class="hex-unit-role unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
           } else if (isCarry) {
             overlayHtml += '<span class="hex-unit-role unit-role-badge--carry" title="Chủ lực">⚔</span>';
@@ -8890,9 +9372,15 @@
               `
               : "";
 
+            const compHero = getCompHeroAugment(comp);
+            const isHeroCarryCore = Boolean(compHero && compHero.champion_id === canonId);
+            const heroCoreBadgeHtml = isHeroCarryCore
+              ? `<span class="kb-tip-badge kb-badge-hero" title="Chủ lực Lõi Anh Hùng: ${escapeHtml(compHero.augment_name)}">✦ Lõi Anh Hùng</span>`
+              : "";
+
             return `
-              <div class="core-item-champ" data-champ-id="${escapeHtml(canonId)}">
-                <button type="button" class="core-item-champ-head" data-champ-id="${escapeHtml(canonId)}" data-open-champ-modal="${escapeHtml(canonId)}" aria-label="Xem chi tiết tướng ${escapeHtml(cName)} (${cStar} sao)">
+              <div class="core-item-champ${isHeroCarryCore ? " is-hero-aug-core" : ""}" data-champ-id="${escapeHtml(canonId)}"${isHeroCarryCore ? ' data-hero-mode="1"' : ""}>
+                <button type="button" class="core-item-champ-head" data-champ-id="${escapeHtml(canonId)}" data-open-champ-modal="${escapeHtml(canonId)}"${isHeroCarryCore ? ' data-hero-mode="1"' : ""} aria-label="Xem chi tiết tướng ${escapeHtml(cName)} (${cStar} sao)${isHeroCarryCore ? ` — Lõi Anh Hùng ${escapeHtml(compHero.augment_name)}` : ""}">
                   <img
                     class="${costClass(champ?.cost || 1)}"
                     src="${escapeHtml(cIcons.src)}"
@@ -8905,6 +9393,7 @@
                   >
                   <strong>${escapeHtml(cName)}</strong>
                   ${renderInlineStarPillHtml(cStar)}
+                  ${heroCoreBadgeHtml}
                   ${headTagHtml}
                 </button>
                 <div class="core-item-list">${itemsListHtml || '<span class="panel-meta">Linh hoạt</span>'}</div>
@@ -8959,6 +9448,7 @@
               <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(comp.playstyle || playstyle.label)}</span>
               <span class="ta-difficulty-pill ${diffCls}">${escapeHtml(diffLabel)}</span>
               ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid")}
+              ${renderCompHeroAugmentPillHtml(comp)}
               <span class="patch-pill">Patch ${escapeHtml(compPatch)}</span>
               <button
                 type="button"
@@ -9003,6 +9493,8 @@
           }
         </div>
       </div>
+
+      ${renderCompHeroAugmentBannerHtml(comp)}
 
       <div class="comp-detail-grid">
         <div class="comp-detail-col">
@@ -19020,6 +19512,17 @@
     dom.champDetailModal.addEventListener("click", (e) => {
       if (e.target === dom.champDetailModal) {
         closeChampionModal();
+        return;
+      }
+      const heroToggleBtn = e.target.closest("[data-modal-hero-toggle]");
+      if (heroToggleBtn) {
+        state.champModal.heroMode = !state.champModal.heroMode;
+        if (state.champModal.heroMode) {
+          state.champModal.star = 3;
+        }
+        renderChampionModal();
+        const refreshedToggle = dom.champModalBody?.querySelector("[data-modal-hero-toggle]");
+        if (refreshedToggle) refreshedToggle.focus();
         return;
       }
       const starBtn = e.target.closest("[data-modal-star]");

@@ -12,12 +12,37 @@ class ChampionSkill(BaseModel):
 
     name: str
     desc: str
+    icon_url: str = ""
+    online_icon_url: str = ""
     mana_start: int | None = None
     mana_max: int | None = None
     desc_rich: str = ""
     passive: str = ""
     active: str = ""
     scalings: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ChampionHeroAugment(BaseModel):
+    """Set 19 Hero Augment transformation details (upgraded role, stats, ability, and carry BiS)."""
+
+    augment_id: str
+    name: str
+    name_en: str = ""
+    name_vi: str = ""
+    tier: str = "Silver"
+    desc: str = ""
+    desc_vi: str = ""
+    desc_rich: str = ""
+    icon_url: str = ""
+    online_icon_url: str = ""
+    role: str = ""
+    role_vi: str = ""
+    damage_type: Literal["physical", "magic", "hybrid", "true"] = "magic"
+    range: int = 1
+    stats: dict[str, Any] = Field(default_factory=dict)
+    skill: ChampionSkill
+    recommended_items: list[str] = Field(default_factory=list)
+    recommended_artifacts: list[str] = Field(default_factory=list)
 
 
 class Champion(BaseModel):
@@ -37,6 +62,7 @@ class Champion(BaseModel):
     damage_type: Literal["physical", "magic", "hybrid", "true"] = "magic"
     range: int = 1
     skill: ChampionSkill
+    hero_augment: ChampionHeroAugment | None = None
     is_unlockable: bool = False
     team_planner_code: str = ""
     stats: dict[str, Any] = Field(default_factory=dict)
@@ -171,6 +197,7 @@ class Comp(BaseModel):
     carousel_priority: list[str] = Field(default_factory=list)
     when_to_play: list[str] = Field(default_factory=list)
     augment_priority: list[str] = Field(default_factory=list)
+    hero_augment: dict[str, Any] | None = None
     utility_coverage: dict[str, Any] = Field(
         default_factory=lambda: {
             "shred": False,

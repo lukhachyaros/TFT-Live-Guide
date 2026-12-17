@@ -536,18 +536,21 @@ def _compute_damage_profile(
     comp: Comp,
     traits: list[CompTraitSummary],
     catalog: Any,
+    hero_augment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute physical/magic/true percentage split summing to 100 plus ad/ap/hybrid tag."""
     p_sum = 0.0
     m_sum = 0.0
     t_sum = 0.0
+    hero_cid = str(hero_augment.get("champion_id") or "") if isinstance(hero_augment, dict) else ""
 
     for cid in comp.champions:
         champ = catalog.champions.get(cid)
         if champ is None:
             continue
         items = comp.core_items.get(cid, [])
-        is_tank = _is_tank_unit(champ)
+        is_hero_carry = bool(hero_cid and cid == hero_cid and getattr(champ, "hero_augment", None) is not None)
+        is_tank = False if is_hero_carry else _is_tank_unit(champ)
         if not is_tank and items:
             weight = 3.5 + 0.8 * len(items)
         elif not is_tank:
@@ -555,8 +558,13 @@ def _compute_damage_profile(
         else:
             weight = 0.6 if items else 0.35
 
-        dmg_type = getattr(champ, "damage_type", "magic") or "magic"
-        skill_body = _strip_glossary_lines(getattr(champ.skill, "desc", "") or "").lower()
+        if is_hero_carry:
+            ha_obj = champ.hero_augment
+            dmg_type = getattr(ha_obj, "damage_type", "magic") or "magic"
+            skill_body = _strip_glossary_lines(getattr(ha_obj.skill, "desc", "") or "").lower()
+        else:
+            dmg_type = getattr(champ, "damage_type", "magic") or "magic"
+            skill_body = _strip_glossary_lines(getattr(champ.skill, "desc", "") or "").lower()
         has_bonus_true = cid in _BONUS_TRUE_DMG_UNIT_IDS or (
             "sát thương chuẩn" in skill_body or "true damage" in skill_body
         )
@@ -1113,6 +1121,156 @@ def _match_kb_archetype(comp: Comp, traits: list[CompTraitSummary]) -> dict[str,
     return best_arch if best_score >= 4 else None
 
 
+_TANK_OR_UTIL_ITEM_IDS: frozenset[str] = frozenset(
+    {
+        "DA_GargoyleStoneplate",
+        "DA_Crownguard",
+        "DA_SpiritVisage",
+        "DA_WarmogsArmor",
+        "DA_SunfireCape",
+        "DA_SunfireCape_Radiant",
+        "DA_ProtectorsVow",
+        "DA_Evenshroud",
+        "DA_SteadfastHeart",
+        "DA_BrambleVest",
+        "DA_DragonsClaw",
+        "DA_IonicSpark",
+        "DA_AdaptiveHelm",
+        "DA_ThiefsGloves",
+        "DA_ThiefsGlovesRadiant",
+    }
+)
+
+
+def _detect_comp_hero_augment(
+    comp: Comp,
+    catalog: Any,
+    star_targets: list[str],
+) -> dict[str, Any] | None:
+    """Detect if a comp genuinely requires a Set 19 champion's Hero Augment (zero false positives)."""
+    champions_map = getattr(catalog, "champions", None) or {}
+    if not champions_map:
+        return None
+
+    name_norm = norm_text(comp.name or "")
+    aug_norm_pos: dict[str, int] = {}
+    aug_id_pos: dict[str, int] = {}
+    resolver = getattr(catalog, "resolve_augment_obj", None)
+    for idx, raw_aug in enumerate(comp.augments_suggested or []):
+        if not raw_aug:
+            continue
+        rn = norm_text(str(raw_aug))
+        if rn and rn not in aug_norm_pos:
+            aug_norm_pos[rn] = idx
+        if callable(resolver):
+            resolved = resolver(str(raw_aug))
+            if resolved is not None:
+                if resolved.id not in aug_id_pos:
+                    aug_id_pos[resolved.id] = idx
+                for variant in (resolved.name_vi or resolved.name, resolved.name_en or ""):
+                    vn = norm_text(variant)
+                    if vn and vn not in aug_norm_pos:
+                        aug_norm_pos[vn] = idx
+
+    star_target_set = set(star_targets)
+    existing_stars = comp.star_levels or {}
+
+    best: tuple[int, dict[str, Any]] | None = None
+    for cid in comp.champions:
+        champ = champions_map.get(cid)
+        ha = getattr(champ, "hero_augment", None) if champ is not None else None
+        if champ is None or ha is None:
+            continue
+
+        ha_id = ha.augment_id
+        ha_vi_norm = norm_text(ha.name_vi or ha.name or "")
+        ha_en_norm = norm_text(ha.name_en or "")
+        champ_vi_norm = norm_text(champ.name_vi or champ.name or "")
+        champ_en_norm = norm_text(champ.name_en or "")
+
+        # 1. Explicit Hero Augment already in comp.augments_suggested (track rank index)
+        explicit_positions = [
+            pos
+            for pos in (
+                aug_id_pos.get(ha_id),
+                aug_norm_pos.get(ha_vi_norm) if ha_vi_norm else None,
+                aug_norm_pos.get(ha_en_norm) if ha_en_norm else None,
+            )
+            if pos is not None
+        ]
+        explicit_aug_idx = min(explicit_positions) if explicit_positions else None
+
+        # 2. Comp title literally names the Hero Augment (e.g. "Lifeguard on Duty", "He's Electric Kennen")
+        title_names_aug = bool(
+            (ha_vi_norm and len(ha_vi_norm) >= 5 and ha_vi_norm in name_norm)
+            or (ha_en_norm and len(ha_en_norm) >= 5 and ha_en_norm in name_norm)
+        )
+
+        # 3. Comp headline explicitly names this Hero Augment champion AND builds them as a 3-star damage carry
+        title_names_champ = bool(
+            (champ_vi_norm and re.search(rf"\b{re.escape(champ_vi_norm)}\b", name_norm))
+            or (champ_en_norm and re.search(rf"\b{re.escape(champ_en_norm)}\b", name_norm))
+        )
+        raw_items = list((comp.core_items or {}).get(cid) or [])
+        dmg_item_count = 0
+        for raw_iid in raw_items:
+            it_obj = catalog.resolve_item(raw_iid) if hasattr(catalog, "resolve_item") else None
+            canon_iid = it_obj.id if it_obj is not None else str(raw_iid)
+            cat = getattr(it_obj, "category", "") if it_obj is not None else ""
+            if canon_iid in _TANK_OR_UTIL_ITEM_IDS or cat in ("component", "emblem"):
+                continue
+            if "component" in canon_iid.lower() or "emblem" in canon_iid.lower():
+                continue
+            dmg_item_count += 1
+        is_3star_carry = (cid in star_target_set or existing_stars.get(cid, 0) >= 3) and dmg_item_count >= 2
+
+        # Only accept an explicit Hero Augment suggestion when it is genuinely central to the comp
+        # (top-2 augment suggestion, or paired with carry items on that champion, or named in the title).
+        has_explicit_aug = explicit_aug_idx is not None and (
+            explicit_aug_idx <= 1 or dmg_item_count >= 2 or title_names_champ or title_names_aug
+        )
+
+        score = 0
+        if has_explicit_aug:
+            score += 100
+        if title_names_aug:
+            score += 80
+        if title_names_champ and is_3star_carry:
+            score += 60
+        if score <= 0:
+            continue
+        if is_3star_carry:
+            score += 15
+        if title_names_champ:
+            score += 10
+
+        payload = {
+            "augment_id": ha.augment_id,
+            "augment_name": ha.name_vi or ha.name,
+            "augment_name_en": ha.name_en or ha.name,
+            "tier": ha.tier or "Silver",
+            "icon_url": ha.icon_url,
+            "online_icon_url": ha.online_icon_url,
+            "desc_vi": ha.desc_vi or ha.desc,
+            "desc_rich": ha.desc_rich,
+            "champion_id": champ.id,
+            "champion_name": champ.name_vi or champ.name,
+            "champion_icon_url": champ.icon_url,
+            "champion_online_icon_url": champ.online_icon_url,
+            "skill_name": ha.skill.name,
+            "skill_icon_url": ha.skill.icon_url,
+            "skill_online_icon_url": ha.skill.online_icon_url,
+            "role": ha.role,
+            "role_vi": ha.role_vi,
+            "damage_type": ha.damage_type,
+            "range": ha.range,
+        }
+        if best is None or score > best[0]:
+            best = (score, payload)
+
+    return best[1] if best is not None else None
+
+
 def _build_when_to_play(
     comp: Comp,
     traits: list[CompTraitSummary],
@@ -1121,20 +1279,31 @@ def _build_when_to_play(
     carousel_priority: list[str],
     early_board: dict[str, int],
     catalog: Any,
+    hero_augment: dict[str, Any] | None = None,
 ) -> list[str]:
     """Synthesize 3-4 crisp Vietnamese win conditions from comp data and Set 19 KB."""
     bullets: list[str] = []
 
-    arch = _match_kb_archetype(comp, traits)
-    if arch and arch.get("win_condition"):
-        bullets.append(str(arch["win_condition"]).strip())
+    if isinstance(hero_augment, dict) and hero_augment.get("augment_name"):
+        tier_raw = str(hero_augment.get("tier") or "Silver").lower()
+        tier_vi = "Vàng" if "gold" in tier_raw else ("Kim Cương" if "prism" in tier_raw else "Bạc")
+        bullets.append(
+            f"Bắt buộc có Lõi Anh Hùng {hero_augment['augment_name']} ({tier_vi}) ở vòng 2-1 để biến {hero_augment['champion_name']} thành {hero_augment.get('role_vi') or 'chủ lực'} 3★."
+        )
+    else:
+        arch = _match_kb_archetype(comp, traits)
+        if arch and arch.get("win_condition"):
+            bullets.append(str(arch["win_condition"]).strip())
 
     # Primary carry + component opener bullet
     primary_carry_name = ""
-    for cid, items in comp.core_items.items():
-        if items and cid in catalog.champions and not _is_tank_unit(catalog.champions[cid]):
-            primary_carry_name = catalog.champions[cid].name
-            break
+    if isinstance(hero_augment, dict) and hero_augment.get("champion_name"):
+        primary_carry_name = str(hero_augment["champion_name"])
+    else:
+        for cid, items in comp.core_items.items():
+            if items and cid in catalog.champions and not _is_tank_unit(catalog.champions[cid]):
+                primary_carry_name = catalog.champions[cid].name
+                break
     if not primary_carry_name and comp.champions:
         c0 = catalog.champions.get(comp.champions[0])
         primary_carry_name = c0.name if c0 is not None else ""
@@ -1373,14 +1542,55 @@ def _suggest_fallback_augments(
     return chosen
 
 
+def _pin_hero_augment_first(
+    augments_suggested: list[str],
+    hero_augment: dict[str, Any] | None,
+    catalog: Any,
+) -> list[str]:
+    """Ensure a Hero Augment comp always lists its required Hero Augment first without duplicates."""
+    if not isinstance(hero_augment, dict) or not hero_augment.get("augment_name"):
+        return augments_suggested
+    target_id = str(hero_augment.get("augment_id") or "")
+    target_name = str(hero_augment["augment_name"])
+    target_norm = norm_text(target_name)
+    target_en_norm = norm_text(str(hero_augment.get("augment_name_en") or ""))
+    resolver = getattr(catalog, "resolve_augment_obj", None)
+
+    rest: list[str] = []
+    for raw in augments_suggested:
+        raw_str = str(raw or "").strip()
+        if not raw_str:
+            continue
+        raw_norm = norm_text(raw_str)
+        resolved = resolver(raw_str) if callable(resolver) else None
+        is_same = (
+            (resolved is not None and target_id and resolved.id == target_id)
+            or raw_norm == target_norm
+            or (bool(target_en_norm) and raw_norm == target_en_norm)
+            or (bool(target_id) and raw_str == target_id)
+        )
+        if not is_same:
+            rest.append(raw_str)
+    return [target_name, *rest]
+
+
 def enrich_comp(comp: Comp, catalog: Any) -> Comp:
-    """Idempotently enrich a Comp with Wave 2 damage profile, prep boards, utility, and sorted trait styles."""
+    """Idempotently enrich a Comp with Wave 2 damage profile, prep boards, Hero Augment, and sorted trait styles."""
     traits = _refresh_comp_traits(comp, catalog)
-    damage_profile = _compute_damage_profile(comp, traits, catalog)
     playstyle = _infer_playstyle(comp, catalog)
     difficulty = _infer_difficulty(comp, playstyle, catalog)
     star_targets = _compute_star_targets(comp, playstyle, catalog)
+    hero_augment = _detect_comp_hero_augment(comp, catalog, star_targets)
+    if isinstance(hero_augment, dict) and hero_augment.get("champion_id"):
+        h_cid = str(hero_augment["champion_id"])
+        if h_cid in comp.champions:
+            star_targets = [h_cid, *[c for c in star_targets if c != h_cid]]
     star_levels = _compute_comp_star_levels(comp, playstyle, star_targets, catalog)
+    if isinstance(hero_augment, dict) and hero_augment.get("champion_id"):
+        h_cid = str(hero_augment["champion_id"])
+        if h_cid in comp.champions:
+            star_levels[h_cid] = 3
+    damage_profile = _compute_damage_profile(comp, traits, catalog, hero_augment=hero_augment)
     early_board, mid_board = _build_early_and_mid_boards(comp, catalog)
     item_holders = _build_item_holders(comp, early_board, playstyle, catalog)
     carousel_priority = _compute_carousel_priority(comp, catalog)
@@ -1391,9 +1601,10 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
         if comp.augments_suggested
         else _suggest_fallback_augments(comp, traits, playstyle, damage_profile, catalog)
     )
+    augments_suggested = _pin_hero_augment_first(augments_suggested, hero_augment, catalog)
     comp_for_plan = (
         comp
-        if comp.augments_suggested
+        if augments_suggested == comp.augments_suggested
         else comp.model_copy(update={"augments_suggested": augments_suggested})
     )
     when_to_play = _build_when_to_play(
@@ -1404,6 +1615,7 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
         carousel_priority,
         early_board,
         catalog,
+        hero_augment=hero_augment,
     )
     return comp.model_copy(
         update={
@@ -1420,6 +1632,7 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
             "carousel_priority": carousel_priority,
             "when_to_play": when_to_play,
             "augment_priority": augment_priority,
+            "hero_augment": hero_augment,
             "utility_coverage": utility_coverage,
         }
     )

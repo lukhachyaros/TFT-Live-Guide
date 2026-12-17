@@ -53,12 +53,13 @@ RIOT_STAT_ICON_SPECS: dict[str, tuple[int, int, int, int]] = {
     "range": (72, 72, 22, 22),
 }
 
-ALL_KINDS: tuple[str, ...] = ("champions", "traits", "items", "augments")
+ALL_KINDS: tuple[str, ...] = ("champions", "traits", "items", "augments", "abilities")
 TARGET_SIZES: dict[str, tuple[int, int]] = {
     "champions": (96, 96),
     "traits": (48, 48),
     "items": (64, 64),
     "augments": (96, 96),
+    "abilities": (64, 64),
 }
 
 
@@ -228,6 +229,7 @@ def _build_asset_plan(
     mt_payloads = [mt_live] + ([mt_pbe] if mt_pbe else [])
 
     mt_shop_units: dict[str, dict[str, Any]] = {}
+    mt_hero_override_units: dict[str, dict[str, Any]] = {}
     mt_traits: dict[str, dict[str, Any]] = {}
     mt_items: dict[str, dict[str, Any]] = {}
     mt_augs: dict[str, list[dict[str, Any]]] = {}
@@ -235,8 +237,14 @@ def _build_asset_plan(
     for payload in mt_payloads:
         for u in payload.get("units", []):
             api = u.get("apiName")
-            if api and u.get("shopUnit") is True:
+            if not api:
+                continue
+            if u.get("shopUnit") is True:
                 mt_shop_units.setdefault(api, u)
+            for asset_nm in u.get("assetNames") or []:
+                m_override = re.match(r"^(DA_[A-Za-z0-9_]+)_HeroAugment_?Override$", str(asset_nm), re.IGNORECASE)
+                if m_override and m_override.group(1) != api:
+                    mt_hero_override_units.setdefault(m_override.group(1), u)
         for t in payload.get("traits", []):
             api = t.get("apiName")
             if api:
@@ -252,7 +260,7 @@ def _build_asset_plan(
 
     plan: dict[str, dict[str, list[str]]] = {k: {} for k in ALL_KINDS}
 
-    # 1. Champions (96x96 WebP; DDragon image.icon primary -> image.full -> MetaTFT CDN fallback)
+    # 1. Champions (96x96 WebP) & Ability Icons (64x64 WebP, base + Hero Augment overrides)
     for api in sorted(set(dd_champs.keys()) | set(mt_shop_units.keys())):
         sid = safe_id(api)
         dd_row = dd_champs.get(api) or {}
@@ -271,6 +279,35 @@ def _build_asset_plan(
             candidates.append(f"{METATFT_CDN_BASE}/champions/{q_stem}.png")
             candidates.append(f"{METATFT_CDN_BASE}/{q_stem}.png")
         plan["champions"][sid] = _dedupe(candidates)
+
+        ab_icon_stem = _clean_icon_stem((mt_row.get("ability") or {}).get("icon"))
+        if ab_icon_stem:
+            q_ab = _quote_path(ab_icon_stem)
+            plan["abilities"][sid] = _dedupe(
+                [
+                    f"{METATFT_CDN_BASE}/champions/{q_ab}.png",
+                    f"{METATFT_CDN_BASE}/augments/{q_ab}.png",
+                    f"{METATFT_CDN_BASE}/{q_ab}.png",
+                ]
+            )
+
+        hero_ab_icon_raw = ""
+        for extra_key, extra_val in (mt_row.get("extraAbilities") or {}).items():
+            if "heroaugment" in str(extra_key).lower() and isinstance(extra_val, dict):
+                hero_ab_icon_raw = str(extra_val.get("icon") or "")
+                break
+        if not hero_ab_icon_raw and api in mt_hero_override_units:
+            hero_ab_icon_raw = str(((mt_hero_override_units[api].get("ability") or {}).get("icon")) or "")
+        hero_ab_stem = _clean_icon_stem(hero_ab_icon_raw)
+        if hero_ab_stem:
+            q_hab = _quote_path(hero_ab_stem)
+            plan["abilities"][f"{sid}_HeroAugment"] = _dedupe(
+                [
+                    f"{METATFT_CDN_BASE}/champions/{q_hab}.png",
+                    f"{METATFT_CDN_BASE}/augments/{q_hab}.png",
+                    f"{METATFT_CDN_BASE}/{q_hab}.png",
+                ]
+            )
 
     # 2. Traits (48x48 lossless RGBA WebP; MetaTFT CDN 256x256 primary -> DDragon fallback)
     for api in sorted(set(dd_traits.keys()) | set(mt_traits.keys())):

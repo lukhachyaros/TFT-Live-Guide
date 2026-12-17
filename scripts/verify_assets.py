@@ -26,29 +26,34 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 ALL_KINDS: tuple[str, ...] = ("champions", "traits", "items", "augments")
+ASSET_FOLDER_KINDS: tuple[str, ...] = ("champions", "traits", "items", "augments", "abilities")
 EXPECTED_MIN_COUNTS: dict[str, int] = {
     "champions": 94,
     "traits": 50,
     "items": 170,
     "augments": 340,
+    "abilities": 101,
 }
 EXPECTED_DIMENSIONS: dict[str, tuple[int, int]] = {
     "champions": (96, 96),
     "traits": (48, 48),
     "items": (64, 64),
     "augments": (96, 96),
+    "abilities": (64, 64),
 }
 MIN_FILE_BYTES: dict[str, int] = {
     "champions": 400,
     "traits": 200,
     "items": 400,
     "augments": 400,
+    "abilities": 300,
 }
 MIN_DISTINCT_COLORS: dict[str, int] = {
     "champions": 16,
     "traits": 8,
     "items": 16,
     "augments": 16,
+    "abilities": 12,
 }
 MIN_PIXEL_STDDEV = 10.0
 
@@ -206,7 +211,7 @@ def verify_asset_folders(
     root = web_root or _web_root()
     assets_root = root / "static" / "assets"
 
-    for kind in ALL_KINDS:
+    for kind in ASSET_FOLDER_KINDS:
         folder = assets_root / kind
         if not folder.is_dir():
             counts[kind] = 0
@@ -304,6 +309,21 @@ def verify_assets_integrity(
                 else getattr(entity, "online_icon_url", "")
             ) or ""
             errors.extend(_validate_entity_icons(kind, str(eid), str(icon_url), str(online_url), root))
+            if kind == "champions":
+                skill = entity.get("skill") if isinstance(entity, dict) else getattr(entity, "skill", None)
+                if skill is not None:
+                    sk_icon = (skill.get("icon_url", "") if isinstance(skill, dict) else getattr(skill, "icon_url", "")) or ""
+                    sk_online = (skill.get("online_icon_url", "") if isinstance(skill, dict) else getattr(skill, "online_icon_url", "")) or ""
+                    if sk_icon or sk_online:
+                        errors.extend(_validate_entity_icons("abilities", f"{eid}:skill", str(sk_icon), str(sk_online), root))
+                hero = entity.get("hero_augment") if isinstance(entity, dict) else getattr(entity, "hero_augment", None)
+                if hero is not None:
+                    h_skill = hero.get("skill") if isinstance(hero, dict) else getattr(hero, "skill", None)
+                    if h_skill is not None:
+                        hk_icon = (h_skill.get("icon_url", "") if isinstance(h_skill, dict) else getattr(h_skill, "icon_url", "")) or ""
+                        hk_online = (h_skill.get("online_icon_url", "") if isinstance(h_skill, dict) else getattr(h_skill, "online_icon_url", "")) or ""
+                        if hk_icon or hk_online:
+                            errors.extend(_validate_entity_icons("abilities", f"{eid}:hero_skill", str(hk_icon), str(hk_online), root))
 
     for aid, aug in augments_map.items():
         if augments_structured:

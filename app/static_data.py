@@ -17,7 +17,16 @@ from urllib.parse import quote
 import httpx
 
 from .http_client import make_async_transport
-from .schemas import Augment, Champion, ChampionSkill, CompTraitSummary, Item, Trait, TraitEffect
+from .schemas import (
+    Augment,
+    Champion,
+    ChampionHeroAugment,
+    ChampionSkill,
+    CompTraitSummary,
+    Item,
+    Trait,
+    TraitEffect,
+)
 
 log = logging.getLogger("tft.static_data")
 
@@ -174,6 +183,129 @@ ROLE_LABELS_VI: dict[str, str] = {
     "Hybrid Specialist": "Đặc Thù Hỗn Hợp",
     "Mystical Instrument": "Nhạc Cụ Đặc Thù",
     "carry": "Chủ Lực",
+}
+
+# Authoritative Set 19 Hero Augment specs (live Patch 19.2 role transformations & carry BiS)
+HERO_AUGMENT_SPECS: dict[str, dict[str, Any]] = {
+    "DA_Annie19": {
+        "augment_id": "DA_Annie19_HeroAugment",
+        "role": "Magic Caster",
+        "recommended_items": [
+            "DA_BlueBuff",
+            "DA_JeweledGauntlet",
+            "DA_StrikersFlail",
+            "DA_SpearOfShojin",
+            "DA_RabadonsDeathcap",
+            "DA_NashorsTooth",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_Dawncore",
+            "DA_Artifact_LichBane",
+            "DA_Artifact_EternalPact",
+        ],
+    },
+    "DA_Elise19": {
+        "augment_id": "DA_Elise19_HeroAugment",
+        "role": "Magic Assassin",
+        "recommended_items": [
+            "DA_JeweledGauntlet",
+            "DA_HandOfJustice",
+            "DA_StrikersFlail",
+            "DA_Bloodthirster",
+            "DA_EdgeOfNight",
+            "DA_RabadonsDeathcap",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_LichBane",
+            "DA_Artifact_ZhonyasParadox",
+            "DA_Artifact_SeekersArmguard",
+        ],
+    },
+    "DA_Kennen19": {
+        "augment_id": "DA_Kennen19_HeroAugment",
+        "role": "Magic Assassin",
+        "recommended_items": [
+            "DA_JeweledGauntlet",
+            "DA_HandOfJustice",
+            "DA_GiantSlayer",
+            "DA_Bloodthirster",
+            "DA_HextechGunblade",
+            "DA_TitansResolve",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_ZhonyasParadox",
+            "DA_Artifact_LichBane",
+            "DA_Artifact_SeekersArmguard",
+        ],
+    },
+    "DA_Lillia19": {
+        "augment_id": "DA_Lillia19_HeroAugment",
+        "role": "Magic Fighter",
+        "recommended_items": [
+            "DA_ArchangelsStaff",
+            "DA_HextechGunblade",
+            "DA_TitansResolve",
+            "DA_Bloodthirster",
+            "DA_JeweledGauntlet",
+            "DA_Crownguard",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_SeekersArmguard",
+            "DA_Artifact_ZhonyasParadox",
+            "DA_Artifact_BlightingJewel",
+        ],
+    },
+    "DA_Olaf19": {
+        "augment_id": "DA_Olaf19_HeroAugment",
+        "role": "Attack Marksman",
+        "recommended_items": [
+            "DA_GuinsoosRageblade",
+            "DA_InfinityEdge",
+            "DA_KrakensFury",
+            "DA_LastWhisper",
+            "DA_RedBuff",
+            "DA_GiantSlayer",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_RapidFireCannon",
+            "DA_Artifact_NavoriFlickerblade",
+            "DA_Artifact_WitsEnd",
+        ],
+    },
+    "DA_Renekton19": {
+        "augment_id": "DA_Renekton19_HeroAugment",
+        "role": "Attack Fighter",
+        "recommended_items": [
+            "DA_HandOfJustice",
+            "DA_InfinityEdge",
+            "DA_SteraksGage",
+            "DA_Bloodthirster",
+            "DA_Deathblade",
+            "DA_TitansResolve",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_DeathsDefiance",
+            "DA_Artifact_SilvermereDawn",
+            "DA_Artifact_InfinityForce",
+        ],
+    },
+    "DA_Sett19": {
+        "augment_id": "DA_Sett19_HeroAugment",
+        "role": "Attack Fighter",
+        "recommended_items": [
+            "DA_HandOfJustice",
+            "DA_InfinityEdge",
+            "DA_StrikersFlail",
+            "DA_Bloodthirster",
+            "DA_SteraksGage",
+            "DA_TitansResolve",
+        ],
+        "recommended_artifacts": [
+            "DA_Artifact_DeathsDefiance",
+            "DA_Artifact_SilvermereDawn",
+            "DA_Artifact_TitanicHydra",
+        ],
+    },
 }
 
 # Canonical trait style codes: 0=inactive, 1=bronze, 2=silver, 3=gold, 4=prismatic, 5=unique.
@@ -615,6 +747,10 @@ def _scaling_label_vi(tok_type: str, row_or_attr: str, trailing_text: str, occur
     if tok_type == "shield":
         return f"Lá chắn{suffix}"
     if tok_type == "hp":
+        if "execute" in row_low:
+            return f"Ngưỡng máu hành quyết{suffix}"
+        if "threshold" in row_low:
+            return f"Ngưỡng máu kích hoạt{suffix}"
         if "hút máu" in trail or "omnivamp" in row_low:
             return f"Hút máu toàn phần{suffix}"
         if "tối đa" in trail or "max" in row_low or "bonus" in row_low or "enrage" in row_low or "dragon" in row_low:
@@ -678,6 +814,58 @@ def _wrap_untagged_keywords(text: str) -> str:
     return "".join(parts)
 
 
+_RIOT_SCALING_ICON_MAP: dict[str, str] = {
+    "icon.ad": "ad",
+    "icon.ap": "ap",
+    "icon.health": "hp",
+    "icon.hp": "hp",
+    "icon.armor": "armor",
+    "icon.mr": "mr",
+    "icon.as": "as",
+    "icon.shield": "shield",
+    "icon.mana": "mana",
+    "icon.manaregen": "manaregen",
+    "icon.critchance": "crit",
+    "icon.critdmg": "critdmg",
+    "icon.omnivamp": "omnivamp",
+    "icon.dura": "dura",
+    "icon.dmgamp": "dmgamp",
+    "icon.gold": "gold",
+    "icon.range": "range",
+}
+
+
+def _extract_riot_scaling_icons(
+    attrs: dict[str, str] | None,
+    tok: str | None = None,
+    row_or_attr: str = "",
+    trailing_text: str = "",
+) -> tuple[list[str], bool]:
+    """Return (scaling_icon_keys, has_explicit_riot_icon_attr) from Riot TFTAttribute/TFTCurveTable tags."""
+    explicit: list[str] = []
+    raw_icon = (attrs or {}).get("icon") or ""
+    if raw_icon:
+        for chunk in re.split(r"[,;/\s]+", raw_icon):
+            key = _RIOT_SCALING_ICON_MAP.get(chunk.strip().lower())
+            if key and key not in explicit:
+                explicit.append(key)
+    if explicit:
+        return explicit, True
+
+    trail = re.split(r"[\n.!?]", trailing_text[:48], maxsplit=1)[0].lower()
+    row_low = (row_or_attr or "").lower()
+    inferred: list[str] = []
+    if "hút máu" in trail or "omnivamp" in row_low:
+        inferred.append("omnivamp")
+    elif "chống chịu" in trail or "durability" in row_low:
+        inferred.append("dura")
+    elif "khuếch đại sát thương" in trail or "damageamp" in row_low or "dmgamp" in row_low:
+        inferred.append("dmgamp")
+    elif tok in ("ad", "ap", "hp", "shield", "armor", "mr", "as"):
+        inferred.append(tok)
+    return inferred, False
+
+
 def parse_champion_skill_rich(
     raw: str | None,
     *,
@@ -703,6 +891,7 @@ def parse_champion_skill_rich(
         prec: int | None,
         row_or_attr: str,
         trailing: str,
+        scaling_icons: list[str] | None = None,
     ) -> None:
         if not series or len(scalings) >= 6:
             return
@@ -721,12 +910,16 @@ def parse_champion_skill_rich(
             return
         seen_scalings.add(sig)
         type_counts[scaling_type] = type_counts.get(scaling_type, 0) + 1
+        row_icons = list(scaling_icons or [])
+        if scaling_type == "shield" and "shield" not in row_icons:
+            row_icons = ["shield", *row_icons]
         scalings.append(
             {
                 "label": _scaling_label_vi(scaling_type, row_or_attr, trailing, type_counts[scaling_type]),
                 "type": scaling_type,
                 "values": vals,
                 "unit": unit,
+                "icons": row_icons,
             }
         )
 
@@ -745,8 +938,10 @@ def parse_champion_skill_rich(
             rendered = _format_series(series, fmt=fmt, precision=prec)
             if not rendered:
                 return row
-            _record_scaling(tok, series, fmt, prec, row, trailing)
-            return f"[{tok}]{rendered}[/{tok}]" if tok else rendered
+            sc_icons, has_explicit = _extract_riot_scaling_icons(attrs, tok, row, trailing)
+            _record_scaling(tok, series, fmt, prec, row, trailing, sc_icons)
+            icon_suffix = "".join(f"[ico:{k}]" for k in sc_icons) if has_explicit else ""
+            return (f"[{tok}]{rendered}[/{tok}]{icon_suffix}" if tok else f"{rendered}{icon_suffix}")
 
         attr_id = attrs.get("attributeid", "")
         fallback_row = attrs.get("fallbackrow", "")
@@ -757,9 +952,13 @@ def parse_champion_skill_rich(
             vals = _extract_curve_series(curve_table, curve_values, fallback_row)
 
         rendered = _format_series(vals, fmt=fmt, precision=prec) if vals else "0"
+        sc_icons, has_explicit = _extract_riot_scaling_icons(attrs, tok, attr_id or fallback_row, trailing)
         if vals:
-            _record_scaling(tok, vals, fmt, prec, attr_id or fallback_row, trailing)
-        return f"[{tok}]{rendered}[/{tok}]" if (tok and rendered != "0") else rendered
+            _record_scaling(tok, vals, fmt, prec, attr_id or fallback_row, trailing, sc_icons)
+        icon_suffix = "".join(f"[ico:{k}]" for k in sc_icons) if (has_explicit and rendered != "0") else ""
+        if tok and rendered != "0":
+            return f"[{tok}]{rendered}[/{tok}]{icon_suffix}"
+        return f"{rendered}{icon_suffix}"
 
     rich = re.sub(r"<(TFTCurveTable|TFTAttribute)\b[^>]*/?>", replace_tag_rich, source, flags=re.IGNORECASE)
     rich = re.sub(
@@ -788,7 +987,8 @@ def parse_champion_skill_rich(
             collapsed.append(line)
     desc_rich = "\n".join(collapsed).strip()
 
-    desc_plain = re.sub(r"\[/?(?:ad|ap|true|hp|shield|armor|mr|as|kw)\]", "", desc_rich)
+    desc_plain = re.sub(r"\[ico:[a-z0-9_]+\]", "", desc_rich)
+    desc_plain = re.sub(r"\[/?(?:ad|ap|true|hp|shield|armor|mr|as|kw)\]", "", desc_plain)
     passive, active = _split_passive_active(desc_plain)
     return desc_plain, desc_rich, passive, active, scalings
 
@@ -810,8 +1010,28 @@ def enrich_champion_skill_from_plain(skill: ChampionSkill, role: str = "") -> Ch
         passive, active = _split_passive_active(desc)
 
     if skill.desc_rich and (skill.scalings or not _PLAIN_SCALING_RE.search(desc)):
-        if passive != skill.passive or active != skill.active:
-            return skill.model_copy(update={"passive": passive, "active": active})
+        updated_scalings: list[dict[str, Any]] = []
+        scalings_changed = False
+        for sc in skill.scalings:
+            if isinstance(sc, dict) and "icons" not in sc:
+                inferred_icons, _ = _extract_riot_scaling_icons(
+                    None,
+                    str(sc.get("type") or ""),
+                    str(sc.get("label") or ""),
+                    str(sc.get("label") or ""),
+                )
+                updated_scalings.append({**sc, "icons": inferred_icons})
+                scalings_changed = True
+            else:
+                updated_scalings.append(sc)
+        if passive != skill.passive or active != skill.active or scalings_changed:
+            return skill.model_copy(
+                update={
+                    "passive": passive,
+                    "active": active,
+                    "scalings": updated_scalings if scalings_changed else skill.scalings,
+                }
+            )
         return skill
 
     role_low = (role or "").lower()
@@ -860,12 +1080,14 @@ def enrich_champion_skill_from_plain(skill: ChampionSkill, role: str = "") -> Ch
         if sig not in seen_scalings and len(scalings) < 6:
             seen_scalings.add(sig)
             type_counts[tok] = type_counts.get(tok, 0) + 1
+            inferred_icons, _ = _extract_riot_scaling_icons(None, tok, "", after)
             scalings.append(
                 {
                     "label": _scaling_label_vi(tok, "", after, type_counts[tok]),
                     "type": tok,
                     "values": nums,
                     "unit": unit,
+                    "icons": inferred_icons,
                 }
             )
         if tok in ("ad", "ap", "true", "hp", "shield", "armor", "mr", "as"):
@@ -1771,7 +1993,8 @@ def _format_role(raw_role: str | None) -> str:
         return ROLE_LABELS[raw_role]
     cleaned = raw_role.removeprefix("DA_Role_")
     cleaned = re.sub(r"_(Manaless|Ammo|Time)$", "", cleaned)
-    spaced = re.sub(r"(?<!^)([A-Z])", r" \1", cleaned).strip()
+    spaced = re.sub(r"(?<!^)(?<!\s)([A-Z])", r" \1", cleaned)
+    spaced = re.sub(r"\s+", " ", spaced).strip()
     return spaced or "carry"
 
 
@@ -2187,6 +2410,14 @@ class StaticCatalog:
                     champ.skill.desc_rich or champ.skill.desc,
                 )
             champ.stats = enrich_champion_stats(champ.stats)
+            if champ.hero_augment is not None:
+                ha = champ.hero_augment
+                if not ha.role_vi and ha.role:
+                    ha.role_vi = format_role_vi(ha.role)
+                ha.skill = enrich_champion_skill_from_plain(ha.skill, role=ha.role or champ.role)
+                ha.stats = enrich_champion_stats(ha.stats or champ.stats)
+                if (ha.desc_vi or ha.desc) and not ha.desc_rich:
+                    ha.desc_rich = format_augment_desc_rich(ha.desc_vi or ha.desc)
 
         for iid, item in self.items.items():
             if "\xa0" in item.desc:
@@ -2333,7 +2564,25 @@ class StaticCatalog:
         """Re-check local WebP availability on disk so icon_url stays 100% accurate."""
         wdir = _web_dir(web_dir)
         for cid, champ in self.champions.items():
-            champ.icon_url = resolve_icon_url("champions", safe_asset_id(cid), champ.online_icon_url, web_dir=wdir)
+            sid = safe_asset_id(cid)
+            champ.icon_url = resolve_icon_url("champions", sid, champ.online_icon_url, web_dir=wdir)
+            if champ.skill.online_icon_url or (wdir / "static" / "assets" / "abilities" / f"{sid}.webp").is_file():
+                champ.skill.icon_url = resolve_icon_url(
+                    "abilities", sid, champ.skill.online_icon_url, web_dir=wdir
+                )
+            if champ.hero_augment is not None:
+                ha = champ.hero_augment
+                ha.icon_url = resolve_icon_url(
+                    "augments", safe_asset_id(ha.augment_id), ha.online_icon_url, web_dir=wdir
+                )
+                hero_ab_sid = f"{sid}_HeroAugment"
+                if (
+                    ha.skill.online_icon_url
+                    or (wdir / "static" / "assets" / "abilities" / f"{hero_ab_sid}.webp").is_file()
+                ):
+                    ha.skill.icon_url = resolve_icon_url(
+                        "abilities", hero_ab_sid, ha.skill.online_icon_url, web_dir=wdir
+                    )
         for tid, trait in self.traits.items():
             trait.icon_url = resolve_icon_url("traits", safe_asset_id(tid), trait.online_icon_url, web_dir=wdir)
         for iid, item in self.items.items():
@@ -3018,6 +3267,15 @@ async def build_static_catalog_from_remote(
         asset_sources["champions"][sid] = online_url
         icon_url = resolve_icon_url("champions", sid, online_url, web_dir=wdir)
 
+        raw_ab_icon = str(ab_en.get("icon") or ab_vi.get("icon") or "").strip()
+        ab_icon_stem = re.sub(r"\.(?:png|webp|tex|dds|jpg|jpeg)$", "", raw_ab_icon, flags=re.IGNORECASE).lower()
+        ab_online_url = f"{METATFT_CDN_BASE}/champions/{quote(ab_icon_stem, safe='')}.png" if ab_icon_stem else ""
+        ab_icon_url = (
+            resolve_icon_url("abilities", sid, ab_online_url, web_dir=wdir)
+            if (ab_online_url or (wdir / "static" / "assets" / "abilities" / f"{sid}.webp").is_file())
+            else ""
+        )
+
         for alias_name in m_en.get("assetNames") or []:
             if alias_name and alias_name != cid:
                 champion_aliases[str(alias_name)] = cid
@@ -3042,6 +3300,8 @@ async def build_static_catalog_from_remote(
             skill=ChampionSkill(
                 name=skill_name,
                 desc=skill_desc,
+                icon_url=ab_icon_url,
+                online_icon_url=ab_online_url,
                 mana_start=mana_start,
                 mana_max=mana_max,
                 desc_rich=skill_desc_rich,
@@ -3248,6 +3508,154 @@ async def build_static_catalog_from_remote(
             icon_url=icon_url,
             online_icon_url=online_url,
             aliases=aliases,
+        )
+
+    # 5. Hero Augment transformations (link *_HeroAugment augments + live Riot override abilities onto champions)
+    mt_hero_override_units_vi: dict[str, dict[str, Any]] = {}
+    mt_hero_override_units_en: dict[str, dict[str, Any]] = {}
+    for u in raw["mt_vi"].get("units", []):
+        u_api = str(u.get("apiName") or "")
+        for asset_nm in u.get("assetNames") or []:
+            m_ov = re.match(r"^(DA_[A-Za-z0-9_]+)_HeroAugment_?Override$", str(asset_nm), re.IGNORECASE)
+            if m_ov and m_ov.group(1) != u_api:
+                mt_hero_override_units_vi.setdefault(m_ov.group(1), u)
+    for u in raw["mt_en"].get("units", []):
+        u_api = str(u.get("apiName") or "")
+        for asset_nm in u.get("assetNames") or []:
+            m_ov = re.match(r"^(DA_[A-Za-z0-9_]+)_HeroAugment_?Override$", str(asset_nm), re.IGNORECASE)
+            if m_ov and m_ov.group(1) != u_api:
+                mt_hero_override_units_en.setdefault(m_ov.group(1), u)
+
+    # Discover all *_HeroAugment augments (union of HERO_AUGMENT_SPECS + dynamic Riot Hero augments)
+    hero_aug_by_champ: dict[str, str] = {
+        cid: str(spec["augment_id"]) for cid, spec in HERO_AUGMENT_SPECS.items()
+    }
+    for aid in augments:
+        m_ha = re.match(r"^(DA_[A-Za-z0-9_]+19)_HeroAugment$", aid)
+        if m_ha and m_ha.group(1) in champions:
+            hero_aug_by_champ.setdefault(m_ha.group(1), aid)
+
+    for cid, aug_id in hero_aug_by_champ.items():
+        champ = champions.get(cid)
+        aug = augments.get(aug_id)
+        if champ is None or aug is None:
+            continue
+        spec = HERO_AUGMENT_SPECS.get(cid) or {}
+        m_vi = mt_units_vi.get(cid) or {}
+        m_en = mt_units_en.get(cid) or {}
+
+        # Prefer extraAbilities['*HeroAugment*'], fallback to separate override unit (e.g. TFT19_Elise)
+        ov_vi: dict[str, Any] = {}
+        ov_en: dict[str, Any] = {}
+        for k, v in (m_vi.get("extraAbilities") or {}).items():
+            if "heroaugment" in str(k).lower() and isinstance(v, dict):
+                ov_vi = v
+                break
+        for k, v in (m_en.get("extraAbilities") or {}).items():
+            if "heroaugment" in str(k).lower() and isinstance(v, dict):
+                ov_en = v
+                break
+
+        alt_unit_vi = mt_hero_override_units_vi.get(cid) or {}
+        alt_unit_en = mt_hero_override_units_en.get(cid) or {}
+        if not ov_vi and alt_unit_vi:
+            alt_ab_vi = alt_unit_vi.get("ability") or {}
+            ov_vi = {
+                "name": alt_ab_vi.get("name"),
+                "desc": alt_ab_vi.get("desc"),
+                "icon": alt_ab_vi.get("icon"),
+                "stats": alt_unit_vi.get("stats"),
+                "curveTable": alt_unit_vi.get("curveTable"),
+                "curveValues": alt_unit_vi.get("curveValues"),
+                "attributeValues": alt_ab_vi.get("attributeValues") or alt_unit_vi.get("attributeValues"),
+                "role": alt_unit_vi.get("role"),
+            }
+        if not ov_en and alt_unit_en:
+            alt_ab_en = alt_unit_en.get("ability") or {}
+            ov_en = {
+                "name": alt_ab_en.get("name"),
+                "desc": alt_ab_en.get("desc"),
+                "icon": alt_ab_en.get("icon"),
+                "stats": alt_unit_en.get("stats"),
+                "curveTable": alt_unit_en.get("curveTable"),
+                "curveValues": alt_unit_en.get("curveValues"),
+                "attributeValues": alt_ab_en.get("attributeValues") or alt_unit_en.get("attributeValues"),
+                "role": alt_unit_en.get("role"),
+            }
+
+        ov_stats = ov_en.get("stats") or ov_vi.get("stats") or (m_en.get("stats") or {})
+        ov_rng_raw = ov_stats.get("range")
+        ov_range = int(ov_rng_raw) if isinstance(ov_rng_raw, (int, float)) and ov_rng_raw > 0 else champ.range
+        ov_mana_max_raw = ov_stats.get("mana")
+        ov_mana_start_raw = ov_stats.get("initialMana")
+        ov_mana_max = int(ov_mana_max_raw) if isinstance(ov_mana_max_raw, (int, float)) and ov_mana_max_raw > 0 else None
+        ov_mana_start = (
+            int(ov_mana_start_raw)
+            if ov_mana_max is not None and isinstance(ov_mana_start_raw, (int, float))
+            else None
+        )
+
+        ov_skill_name = str(ov_vi.get("name") or ov_en.get("name") or aug.name_vi or aug.name).strip()
+        ov_desc_raw = str(ov_vi.get("desc") or ov_en.get("desc") or aug.desc_vi or aug.desc or "")
+        ov_desc, ov_desc_rich, ov_passive, ov_active, ov_scalings = parse_champion_skill_rich(
+            ov_desc_raw,
+            curve_table=ov_vi.get("curveTable") or ov_en.get("curveTable"),
+            curve_values=ov_vi.get("curveValues") or ov_en.get("curveValues"),
+            attr_values=ov_vi.get("attributeValues") or ov_en.get("attributeValues"),
+        )
+
+        raw_ov_icon = str(ov_en.get("icon") or ov_vi.get("icon") or "").strip()
+        ov_icon_stem = re.sub(r"\.(?:png|webp|tex|dds|jpg|jpeg)$", "", raw_ov_icon, flags=re.IGNORECASE).lower()
+        ov_online_url = (
+            f"{METATFT_CDN_BASE}/champions/{quote(ov_icon_stem, safe='')}.png"
+            if ov_icon_stem
+            else aug.online_icon_url
+        )
+        hero_ab_sid = f"{safe_asset_id(cid)}_HeroAugment"
+        ov_icon_url = (
+            resolve_icon_url("abilities", hero_ab_sid, ov_online_url, web_dir=wdir)
+            if (ov_online_url or (wdir / "static" / "assets" / "abilities" / f"{hero_ab_sid}.webp").is_file())
+            else aug.icon_url
+        )
+
+        ov_role_raw = spec.get("role") or ov_en.get("role") or ov_vi.get("role") or champ.role
+        ov_role = _format_role(str(ov_role_raw))
+        ov_role_vi = format_role_vi(ov_role)
+        ov_dmg_type = derive_damage_type(ov_role, ov_desc_raw, ov_desc)
+
+        rec_items = [iid for iid in (spec.get("recommended_items") or []) if iid in items]
+        rec_arts = [iid for iid in (spec.get("recommended_artifacts") or []) if iid in items]
+
+        champ.hero_augment = ChampionHeroAugment(
+            augment_id=aug.id,
+            name=aug.name,
+            name_en=aug.name_en,
+            name_vi=aug.name_vi,
+            tier=aug.tier or "Silver",
+            desc=aug.desc,
+            desc_vi=aug.desc_vi,
+            desc_rich=aug.desc_rich,
+            icon_url=aug.icon_url,
+            online_icon_url=aug.online_icon_url,
+            role=ov_role,
+            role_vi=ov_role_vi,
+            damage_type=ov_dmg_type,
+            range=ov_range,
+            stats=_extract_champion_stats(ov_stats),
+            skill=ChampionSkill(
+                name=ov_skill_name,
+                desc=ov_desc,
+                icon_url=ov_icon_url,
+                online_icon_url=ov_online_url,
+                mana_start=ov_mana_start,
+                mana_max=ov_mana_max,
+                desc_rich=ov_desc_rich,
+                passive=ov_passive,
+                active=ov_active,
+                scalings=ov_scalings,
+            ),
+            recommended_items=rec_items,
+            recommended_artifacts=rec_arts,
         )
 
     now_iso = _utc_now_iso()
