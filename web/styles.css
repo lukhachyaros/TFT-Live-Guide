@@ -431,15 +431,22 @@ button {
 
 .brand-icon {
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-md);
-  background: linear-gradient(145deg, #12364C 0%, #091E30 100%);
-  border: 1.5px solid var(--border-strong);
+  border-radius: 10px;
+  background: radial-gradient(circle at 30% 25%, #163C54 0%, #091428 72%, #050C17 100%);
+  border: 1.5px solid #C8AA6E;
   color: var(--accent);
-  box-shadow: inset 0 1px 0 rgba(245, 223, 157, 0.35), 0 2px 10px rgba(1, 10, 19, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 242, 189, 0.35), 0 0 0 1px rgba(1, 10, 19, 0.8), 0 3px 10px rgba(1, 10, 19, 0.6);
+}
+
+.brand-tft-svg {
+  width: 23px;
+  height: 23px;
+  display: block;
+  filter: drop-shadow(0 1px 3px rgba(1, 10, 19, 0.85));
 }
 
 .brand-text {
