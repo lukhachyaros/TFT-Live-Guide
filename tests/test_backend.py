@@ -3744,6 +3744,83 @@ class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
             for aug_ref in comp["augments_suggested"]:
                 self.assertIsNotNone(catalog.resolve_augment_obj(aug_ref))
 
+    def test_star_levels_across_unlocks_comps_and_emblems(self) -> None:
+        cfg = Settings.from_env()
+        catalog = load_static_snapshot(cfg.snapshot_dir / "static_set19.json", env="live")
+
+        application = create_app()
+        with TestClient(application) as client:
+            # 1. All /api/comps carry complete 1..3 star_levels matching champions & star_targets
+            api_comps = client.get("/api/comps").json()
+            self.assertGreaterEqual(len(api_comps), 82)
+            for comp in api_comps:
+                star_levels = comp.get("star_levels") or {}
+                self.assertTrue(star_levels, f"/api/comps {comp['id']} missing star_levels")
+                for cid in comp["champions"]:
+                    self.assertIn(cid, star_levels, f"{comp['id']} missing star level for {cid}")
+                    self.assertIn(star_levels[cid], (1, 2, 3))
+                for st_cid in comp.get("star_targets") or []:
+                    if st_cid in star_levels:
+                        self.assertEqual(star_levels[st_cid], 3, f"{comp['id']} star_target {st_cid} not 3★")
+
+            # 2. Unlock Planner: Mordekaiser >= 9★ Pentakill, Akali K/DA >= 12★ K/DA, Aphelios 2★ Yone/Alune, Seraphine 4x 3★, Smeech 1★ ok
+            morde = client.post("/api/unlock-planner", json={"target": "mordekaiser"}).json()
+            m_plan = morde["plans"][0]
+            pk_sum = sum(
+                m_plan["unlock_star_levels"][cid]
+                for cid in m_plan["unlock_board"]
+                if "DA_Pentakill19" in catalog.champions[cid].traits
+            )
+            self.assertGreaterEqual(pk_sum, 9, f"Mordekaiser unlock board Pentakill stars {pk_sum} < 9")
+            self.assertIn("9★", m_plan["star_requirement_summary"])
+            self.assertGreaterEqual(len(m_plan["star_requirement_units"]), 5)
+            for cid in m_plan["final_board"]:
+                self.assertIn(m_plan["star_levels"][cid], (1, 2, 3))
+
+            akali_kda = client.post("/api/unlock-planner", json={"target": "akali_kda"}).json()
+            k_plan = akali_kda["plans"][0]
+            kda_sum = sum(
+                k_plan["unlock_star_levels"][cid]
+                for cid in k_plan["unlock_board"]
+                if "DA_KDA19" in catalog.champions[cid].traits
+            )
+            self.assertGreaterEqual(kda_sum, 12, f"Akali K/DA unlock board K/DA stars {kda_sum} < 12")
+            self.assertIn("12★", k_plan["star_requirement_summary"])
+
+            aphelios = client.post("/api/unlock-planner", json={"target": "aphelios"}).json()
+            a_plan = aphelios["plans"][0]
+            self.assertEqual(a_plan["unlock_star_levels"]["DA_Yone19"], 2)
+            self.assertEqual(a_plan["unlock_star_levels"]["DA_Alune19"], 2)
+
+            seraphine = client.post("/api/unlock-planner", json={"target": "seraphine"}).json()
+            s_plan = seraphine["plans"][0]
+            three_stars = [cid for cid, st in s_plan["star_levels"].items() if st == 3]
+            self.assertGreaterEqual(len(three_stars), 4)
+
+            smeech = client.post("/api/unlock-planner", json={"target": "smeech"}).json()
+            sm_plan = smeech["plans"][0]
+            self.assertIn(1, sm_plan["unlock_star_levels"].values())
+            self.assertEqual(sm_plan["star_levels"]["DA_Smeech19"], 2)
+
+            # 3. Emblem Advisor recommendations include complete star_levels
+            emb = client.post("/api/emblem-advisor", json={"emblems": ["DA_Pentakill19_Emblem"], "target_level": 8}).json()
+            self.assertGreater(len(emb["results"]), 0)
+            for rec in emb["results"]:
+                self.assertEqual(set(rec["star_levels"].keys()), set(rec["champions"]))
+                for st in rec["star_levels"].values():
+                    self.assertIn(st, (1, 2, 3))
+
+        # 4. Exported web/data/comps.json and web/data/unlocks.json carry star fields for GitHub Pages offline mode
+        web_comps = json.loads((ROOT / "web" / "data" / "comps.json").read_text(encoding="utf-8"))
+        web_comps_list = web_comps["comps"] if isinstance(web_comps, dict) else web_comps
+        self.assertTrue(all(len(c.get("star_levels") or {}) == len(c["champions"]) for c in web_comps_list))
+
+        web_unlocks = json.loads((ROOT / "web" / "data" / "unlocks.json").read_text(encoding="utf-8"))
+        morde_bp = web_unlocks["curated_blueprints"]["mordekaiser"][0]
+        self.assertGreaterEqual(len(morde_bp.get("unlock_star_levels") or {}), 8)
+        self.assertGreaterEqual(len(morde_bp.get("star_levels") or {}), 8)
+        self.assertIn("9★", morde_bp.get("star_requirement_summary", ""))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

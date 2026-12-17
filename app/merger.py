@@ -757,6 +757,31 @@ def _compute_star_targets(comp: Comp, playstyle: str, catalog: Any) -> list[str]
     return dedupe_preserve_order(entry[-1] for entry in candidates)[:limit]
 
 
+def _compute_comp_star_levels(
+    comp: Comp,
+    playstyle: str,
+    star_targets: list[str],
+    catalog: Any,
+) -> dict[str, int]:
+    """Compute realistic target star level (1, 2, or 3) for every champion in a composition."""
+    star_set = set(star_targets)
+    ps_low = (playstyle or "").lower()
+    is_fast9 = "fast 9" in ps_low or "fast 10" in ps_low or len(comp.champions) >= 9
+    levels: dict[str, int] = {}
+    for cid in comp.champions:
+        champ = catalog.champions.get(cid)
+        cost = champ.cost if champ is not None else 1
+        item_cnt = len(comp.core_items.get(cid, []))
+        if cid in star_set:
+            levels[cid] = 3
+        elif cost >= 5:
+            # 5-cost & 7-cost carries/tanks or Fast 9 cap units aim for 2★; unitemized splash 5-cost on Lv7-8 sits at 1★
+            levels[cid] = 2 if (item_cnt >= 1 or is_fast9) else 1
+        else:
+            levels[cid] = 2
+    return levels
+
+
 def _build_stage_board(
     unit_ids: list[str],
     core_items: dict[str, list[str]],
@@ -1355,6 +1380,7 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
     playstyle = _infer_playstyle(comp, catalog)
     difficulty = _infer_difficulty(comp, playstyle, catalog)
     star_targets = _compute_star_targets(comp, playstyle, catalog)
+    star_levels = _compute_comp_star_levels(comp, playstyle, star_targets, catalog)
     early_board, mid_board = _build_early_and_mid_boards(comp, catalog)
     item_holders = _build_item_holders(comp, early_board, playstyle, catalog)
     carousel_priority = _compute_carousel_priority(comp, catalog)
@@ -1387,6 +1413,7 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
             "playstyle": playstyle,
             "difficulty": difficulty,
             "star_targets": star_targets,
+            "star_levels": star_levels,
             "early_board": early_board,
             "mid_board": mid_board,
             "item_holders": item_holders,

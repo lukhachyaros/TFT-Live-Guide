@@ -1577,6 +1577,16 @@ def _build_synthesized_focused_comps(
 
         dedup_reasons = list(dict.fromkeys(reasons))[:5]
 
+        star_levels: dict[str, int] = {}
+        for cid in unique_ids:
+            ch = catalog.champions.get(cid)
+            cost = ch.cost if ch is not None else 1
+            has_items = len(core_items.get(cid, [])) > 0
+            if cost >= 5:
+                star_levels[cid] = 2 if (has_items or board_level >= 9) else 1
+            else:
+                star_levels[cid] = 2
+
         return EmblemCompRecommendation(
             id=rec_id,
             name=name,
@@ -1602,6 +1612,7 @@ def _build_synthesized_focused_comps(
             team_planner_code=catalog.build_team_planner_code(unique_ids),
             playstyle=playstyle,
             is_synthesized=True,
+            star_levels=star_levels,
         )
 
     # Case A: Single distinct emblem trait (any number of copies of the same emblem)
@@ -2369,6 +2380,23 @@ def _adapt_meta_comps_for_emblems(
         max_core_cost = max((catalog.champions[c].cost for c in core_set if c in catalog.champions), default=4)
         playstyle = "Reroll" if max_core_cost <= 3 else ("Fast 9" if len(adapted_champs) >= 9 else "Fast 8")
 
+        comp_star_map = getattr(comp, "star_levels", None) or {}
+        comp_star_targets = set(getattr(comp, "star_targets", None) or [])
+        rec_star_levels: dict[str, int] = {}
+        eff_target_lvl = max(target_level, len(adapted_champs))
+        for cid in adapted_champs:
+            if cid in comp_star_map and comp_star_map[cid] in {1, 2, 3}:
+                rec_star_levels[cid] = int(comp_star_map[cid])
+            elif cid in comp_star_targets:
+                rec_star_levels[cid] = 3
+            else:
+                ch = catalog.champions.get(cid)
+                cost = ch.cost if ch is not None else 1
+                if cost >= 5:
+                    rec_star_levels[cid] = 2 if (cid in merged_core or eff_target_lvl >= 9) else 1
+                else:
+                    rec_star_levels[cid] = 2
+
         results.append(
             EmblemCompRecommendation(
                 id=f"meta-{comp.id}",
@@ -2382,7 +2410,7 @@ def _adapt_meta_comps_for_emblems(
                 avg_placement=comp.avg_placement,
                 win_rate=comp.win_rate,
                 top4_rate=comp.top4_rate,
-                target_level=max(target_level, len(adapted_champs)),
+                target_level=eff_target_lvl,
                 board_size=len(adapted_champs),
                 champions=adapted_champs,
                 core_items=merged_core,
@@ -2399,6 +2427,7 @@ def _adapt_meta_comps_for_emblems(
                 team_planner_code=catalog.build_team_planner_code(adapted_champs),
                 playstyle=playstyle,
                 is_synthesized=False,
+                star_levels=rec_star_levels,
             )
         )
 
@@ -2559,6 +2588,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Rell19",
                 "DA_BaronNashor19",
             ],
+            "unlock_star_levels": {
+                "DA_Ekko19": 3,
+                "DA_Malzahar19": 2,
+                "DA_Alune19": 2,
+                "DA_Neeko19": 2,
+                "DA_Swain19": 2,
+                "DA_Amumu19": 2,
+                "DA_Mel19": 2,
+                "DA_KSante19": 2,
+            },
+            "star_levels": {
+                "DA_Ekko19": 3,
+                "DA_Malzahar19": 3,
+                "DA_Alune19": 2,
+                "DA_Neeko19": 2,
+                "DA_Swain19": 2,
+                "DA_Amumu19": 2,
+                "DA_Rell19": 2,
+                "DA_BaronNashor19": 2,
+            },
+            "star_requirement_units": ["DA_Malzahar19", "DA_Ekko19"],
+            "star_requirement_summary": "Ưu tiên cấp sao: Malzahar 2★–3★ (gây đủ 60.000 sát thương mở Baron) · Ekko 3★ solo tank",
             "swap_out": "DA_KSante19",
             "core_items": {
                 "DA_BaronNashor19": ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"],
@@ -2599,6 +2650,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Rell19",
                 "DA_BaronNashor19",
             ],
+            "unlock_star_levels": {
+                "DA_Malzahar19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Mel19": 2,
+                "DA_Swain19": 2,
+                "DA_Leona19": 2,
+                "DA_Amumu19": 2,
+                "DA_Garen19": 2,
+                "DA_Rell19": 1,
+            },
+            "star_levels": {
+                "DA_Malzahar19": 3,
+                "DA_19_Ahri": 2,
+                "DA_Swain19": 2,
+                "DA_Leona19": 2,
+                "DA_Amumu19": 2,
+                "DA_Garen19": 2,
+                "DA_Rell19": 2,
+                "DA_BaronNashor19": 2,
+            },
+            "star_requirement_units": ["DA_Malzahar19"],
+            "star_requirement_summary": "Ưu tiên cấp sao: Malzahar 2★ sớm (hướng 3★) cùng dàn Tank 2★ kéo giao tranh tích đủ 60.000 sát thương",
             "swap_out": "DA_Mel19",
             "core_items": {
                 "DA_BaronNashor19": ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"],
@@ -2641,6 +2714,29 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Rell19",
                 "DA_Rakan19",
             ],
+            "unlock_star_levels": {
+                "DA_Garen19": 2,
+                "DA_Leona19": 2,
+                "DA_Swain19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Nidalee19": 1,
+                "DA_Mel19": 2,
+                "DA_Yuumi19": 2,
+                "DA_Galio19": 2,
+            },
+            "star_levels": {
+                "DA_Garen19": 2,
+                "DA_Leona19": 2,
+                "DA_Swain19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Nidalee19": 2,
+                "DA_Mel19": 2,
+                "DA_Yuumi19": 2,
+                "DA_Rell19": 2,
+                "DA_Rakan19": 2,
+            },
+            "star_requirement_units": [],
+            "star_requirement_summary": "Mục tiêu cấp sao: Dàn 4 vàng 2★ ở Cấp 8 để giữ chuỗi 4 thắng mở Rakan → nâng Rakan 2★ cuối trận",
             "swap_out": "DA_Galio19",
             "core_items": {
                 "DA_Rakan19": ["DA_ProtectorsVow", "DA_AdaptiveHelm", "DA_Morellonomicon"],
@@ -2683,6 +2779,30 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Pyke19",
                 "DA_Rakan19",
             ],
+            "unlock_star_levels": {
+                "DA_Rell19": 2,
+                "DA_DrMundo19": 2,
+                "DA_KSante19": 2,
+                "DA_Galio19": 2,
+                "DA_Zeri19": 2,
+                "DA_MissFortune19": 1,
+                "DA_Lucian19": 2,
+                "DA_Mel19": 2,
+                "DA_Pyke19": 1,
+            },
+            "star_levels": {
+                "DA_Rell19": 2,
+                "DA_DrMundo19": 2,
+                "DA_KSante19": 2,
+                "DA_Galio19": 2,
+                "DA_Zeri19": 2,
+                "DA_MissFortune19": 2,
+                "DA_Lucian19": 2,
+                "DA_Pyke19": 2,
+                "DA_Rakan19": 2,
+            },
+            "star_requirement_units": [],
+            "star_requirement_summary": "Mục tiêu cấp sao: Zeri 2★ + Rell 2★ giữ chuỗi thắng ở Cấp 8–9 → hoàn thiện khung Exodia 5–7 vàng 2★",
             "swap_out": "DA_Mel19",
             "core_items": {
                 "DA_Rakan19": ["DA_ProtectorsVow", "DA_AdaptiveHelm", "DA_VoidStaff"],
@@ -2723,6 +2843,35 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Kayle19",
                 "DA_Garen19",
             ],
+            "unlock_star_levels": {
+                "DA_Yorick19": 1,
+                "DA_Olaf19": 2,
+                "DA_Gnar19": 2,
+                "DA_Karthus19": 2,
+                "DA_Viego19": 2,
+                "DA_Kayle19": 1,
+                "DA_Garen19": 2,
+                "DA_Swain19": 2,
+            },
+            "star_levels": {
+                "DA_Mordekaiser19": 2,
+                "DA_Yorick19": 2,
+                "DA_Olaf19": 2,
+                "DA_Gnar19": 2,
+                "DA_Karthus19": 2,
+                "DA_Viego19": 2,
+                "DA_Kayle19": 2,
+                "DA_Garen19": 2,
+            },
+            "star_requirement_units": [
+                "DA_Olaf19",
+                "DA_Gnar19",
+                "DA_Karthus19",
+                "DA_Viego19",
+                "DA_Yorick19",
+                "DA_Kayle19",
+            ],
+            "star_requirement_summary": "Tổng sao mở Mordekaiser: 10★ / 9★ Pentakill (Olaf 2★ + Gnar 2★ + Karthus 2★ + Viego 2★ + Yorick 1★ + Kayle 1★)",
             "swap_out": "DA_Swain19",
             "core_items": {
                 "DA_Mordekaiser19": ["DA_EdgeOfNight", "DA_GuinsoosRageblade", "DA_RabadonsDeathcap"],
@@ -2765,6 +2914,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_19_Ahri",
                 "DA_Nidalee19",
             ],
+            "unlock_star_levels": {
+                "DA_Ziggs19": 2,
+                "DA_Kobuko19": 2,
+                "DA_Lulu19": 2,
+                "DA_Tristana19": 2,
+                "DA_Garen19": 2,
+                "DA_Swain19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Nidalee19": 1,
+            },
+            "star_levels": {
+                "DA_Teemo19": 2,
+                "DA_Lulu19": 2,
+                "DA_Kobuko19": 2,
+                "DA_Tristana19": 2,
+                "DA_Garen19": 2,
+                "DA_Swain19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Nidalee19": 2,
+            },
+            "star_requirement_units": ["DA_Ziggs19", "DA_Kobuko19", "DA_Lulu19", "DA_Tristana19"],
+            "star_requirement_summary": "Mốc sao Hyperpop: Ziggs 2★ (+1 đồ) mở Kobuko · Lên sớm bộ Hyperpop 2★ để tích nhanh 900 Phấn Khích mở Teemo",
             "swap_out": "DA_Ziggs19",
             "core_items": {
                 "DA_Teemo19": ["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_StrikersFlail"],
@@ -2806,6 +2977,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Swain19",
                 "DA_Rell19",
             ],
+            "unlock_star_levels": {
+                "DA_Elise19": 2,
+                "DA_Annie19": 2,
+                "DA_Tibbers19": 2,
+                "DA_Briar19": 2,
+                "DA_Jinx19": 2,
+                "DA_Aurora19": 2,
+                "DA_Shyvana19": 2,
+                "DA_Swain19": 2,
+            },
+            "star_levels": {
+                "DA_Gwen19": 2,
+                "DA_Aurora19": 2,
+                "DA_Shyvana19": 2,
+                "DA_Jinx19": 2,
+                "DA_Tibbers19": 2,
+                "DA_Annie19": 2,
+                "DA_Swain19": 2,
+                "DA_Rell19": 2,
+            },
+            "star_requirement_units": ["DA_Annie19"],
+            "star_requirement_summary": "Mốc sao phụ bắt buộc: Annie 2★ (+1 đồ) mở khóa Tibbers → kích đủ 7 Ionic Spark tích nhanh 250 cổ vũ",
             "swap_out": "DA_Elise19",
             "core_items": {
                 "DA_Gwen19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"],
@@ -2847,6 +3040,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Vladimir19",
                 "DA_Amumu19",
             ],
+            "unlock_star_levels": {
+                "DA_Taric19": 2,
+                "DA_Renekton19": 2,
+                "DA_Zoe19": 2,
+                "DA_Ashe19": 2,
+                "DA_Syndra19": 2,
+                "DA_Zac19": 2,
+                "DA_Vladimir19": 1,
+                "DA_Amumu19": 2,
+            },
+            "star_levels": {
+                "DA_Taliyah19": 2,
+                "DA_Zac19": 2,
+                "DA_Taric19": 2,
+                "DA_Renekton19": 2,
+                "DA_Syndra19": 2,
+                "DA_Ashe19": 2,
+                "DA_Vladimir19": 2,
+                "DA_Amumu19": 2,
+            },
+            "star_requirement_units": [],
+            "star_requirement_summary": "Không yêu cầu cấp sao mở khóa: Chỉ cần đặt đủ 1–2–3–4–5 vàng lên Ô Sóng (Vladimir 1★ vẫn tính 5 vàng!)",
             "swap_out": "DA_Zoe19",
             "core_items": {
                 "DA_Taliyah19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"],
@@ -2888,6 +3103,36 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Neeko19",
                 "DA_Garen19",
             ],
+            "unlock_star_levels": {
+                "DA_Lillia19": 2,
+                "DA_Neeko19": 2,
+                "DA_Gragas19": 2,
+                "DA_Evelynn19": 2,
+                "DA_Kaisa19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Leona19": 1,
+                "DA_Garen19": 2,
+            },
+            "star_levels": {
+                "DA_AkaliKDA19": 2,
+                "DA_19_Ahri": 2,
+                "DA_Leona19": 2,
+                "DA_Evelynn19": 2,
+                "DA_Kaisa19": 2,
+                "DA_Gragas19": 2,
+                "DA_Neeko19": 2,
+                "DA_Garen19": 2,
+            },
+            "star_requirement_units": [
+                "DA_Lillia19",
+                "DA_Neeko19",
+                "DA_Gragas19",
+                "DA_Evelynn19",
+                "DA_Kaisa19",
+                "DA_19_Ahri",
+                "DA_Leona19",
+            ],
+            "star_requirement_summary": "Tổng sao mở Akali K/DA: 13★ / 12★ K/DA (Lillia 2★ + Neeko 2★ + Gragas 2★ + Evelynn 2★ + Kai'Sa 2★ + Ahri 2★ + Leona 1★)",
             "swap_out": "DA_Lillia19",
             "core_items": {
                 "DA_AkaliKDA19": ["DA_EdgeOfNight", "DA_InfinityEdge", "DA_LastWhisper"],
@@ -2929,6 +3174,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_KSante19",
                 "DA_Alistar19",
             ],
+            "unlock_star_levels": {
+                "DA_Kennen19": 2,
+                "DA_Qiyana19": 2,
+                "DA_Ekko19": 2,
+                "DA_Senna19": 2,
+                "DA_Yasuo19": 2,
+                "DA_KSante19": 2,
+                "DA_Alistar19": 2,
+                "DA_Graves19": 2,
+            },
+            "star_levels": {
+                "DA_Akali_TrueDamage19": 2,
+                "DA_Yasuo19": 2,
+                "DA_Senna19": 2,
+                "DA_Ekko19": 2,
+                "DA_Qiyana19": 2,
+                "DA_Kennen19": 2,
+                "DA_KSante19": 2,
+                "DA_Alistar19": 2,
+            },
+            "star_requirement_units": ["DA_Kennen19", "DA_Qiyana19", "DA_Ekko19", "DA_Senna19"],
+            "star_requirement_summary": "Mốc sao phụ mở Yasuo: 8★ / 6★ True Damage (Kennen 2★ + Qiyana 2★ + Ekko 2★ + Senna 2★) → tích đủ 320 Hào Nhoáng mở Akali TD",
             "swap_out": "DA_Graves19",
             "core_items": {
                 "DA_Akali_TrueDamage19": ["DA_HandOfJustice", "DA_JeweledGauntlet", "DA_StrikersFlail"],
@@ -2972,6 +3239,29 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Alistar19",
                 "DA_Draven19",
             ],
+            "unlock_star_levels": {
+                "DA_Xayah19": 2,
+                "DA_Wukong19": 2,
+                "DA_Braum19": 2,
+                "DA_KSante19": 2,
+                "DA_Vi19": 1,
+                "DA_Samira19": 2,
+                "DA_Draven19": 2,
+                "DA_Alistar19": 2,
+            },
+            "star_levels": {
+                "DA_Xayah19": 2,
+                "DA_Wukong19": 2,
+                "DA_Janna19": 2,
+                "DA_LeeSin19": 2,
+                "DA_Braum19": 2,
+                "DA_KSante19": 2,
+                "DA_Vi19": 2,
+                "DA_Alistar19": 2,
+                "DA_Draven19": 2,
+            },
+            "star_requirement_units": ["DA_Xayah19"],
+            "star_requirement_summary": "Ưu tiên cấp sao: Xayah 2★ sớm trên sân để thắng giao tranh → mở liên hoàn Ngộ Không → Janna → Lee Sin",
             "swap_out": "DA_Samira19",
             "core_items": {
                 "DA_Xayah19": ["DA_BlueBuff", "DA_InfinityEdge", "DA_LastWhisper"],
@@ -3014,6 +3304,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_KSante19",
                 "DA_Mel19",
             ],
+            "unlock_star_levels": {
+                "DA_Nasus19": 2,
+                "DA_Katarina19": 2,
+                "DA_RenataGlasc19": 2,
+                "DA_Samira19": 2,
+                "DA_Jhin19": 2,
+                "DA_Vladimir19": 1,
+                "DA_KSante19": 2,
+                "DA_Mel19": 2,
+            },
+            "star_levels": {
+                "DA_Thresh19": 2,
+                "DA_Jhin19": 2,
+                "DA_Vladimir19": 2,
+                "DA_Nasus19": 2,
+                "DA_RenataGlasc19": 2,
+                "DA_Samira19": 2,
+                "DA_KSante19": 2,
+                "DA_Mel19": 2,
+            },
+            "star_requirement_units": [],
+            "star_requirement_summary": "Mục tiêu cấp sao: Lên 2★ khung 4 Cổ Điển (Nasus, Renata, Samira, Jhin) kéo dài giao tranh tích 275s Mê Hoặc",
             "swap_out": "DA_Katarina19",
             "core_items": {
                 "DA_Jhin19": ["DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade"],
@@ -3055,6 +3367,28 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Amumu19",
                 "DA_Rell19",
             ],
+            "unlock_star_levels": {
+                "DA_KSante19": 2,
+                "DA_Sett19": 2,
+                "DA_Kayn19": 2,
+                "DA_Ezreal19": 2,
+                "DA_Yone19": 2,
+                "DA_Alune19": 2,
+                "DA_Amumu19": 2,
+                "DA_Rell19": 1,
+            },
+            "star_levels": {
+                "DA_Aphelios19": 2,
+                "DA_Yone19": 2,
+                "DA_Alune19": 2,
+                "DA_KSante19": 2,
+                "DA_Sett19": 2,
+                "DA_Ezreal19": 2,
+                "DA_Amumu19": 2,
+                "DA_Rell19": 2,
+            },
+            "star_requirement_units": ["DA_Yone19", "DA_Alune19"],
+            "star_requirement_summary": "Điều kiện cấp sao bắt buộc: Sở hữu Yone 2★ HOẶC Alune 2★ trên sân để mở khóa Aphelios 5 vàng",
             "swap_out": "DA_Kayn19",
             "core_items": {
                 "DA_Aphelios19": ["DA_GuinsoosRageblade", "DA_Deathblade", "DA_KrakensFury"],
@@ -3095,6 +3429,32 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
                 "DA_Leona19",
                 "DA_Vi19",
             ],
+            "unlock_star_levels": {
+                "DA_Seraphine19_Indie": 3,
+                "DA_Kennen19": 3,
+                "DA_Lillia19": 3,
+                "DA_Neeko19": 3,
+                "DA_Nasus19": 2,
+                "DA_Jax19": 2,
+                "DA_Leona19": 2,
+            },
+            "star_levels": {
+                "DA_Seraphine19_Indie": 3,
+                "DA_Kennen19": 3,
+                "DA_Lillia19": 3,
+                "DA_Neeko19": 3,
+                "DA_Nasus19": 2,
+                "DA_Jax19": 2,
+                "DA_Leona19": 2,
+                "DA_Vi19": 2,
+            },
+            "star_requirement_units": [
+                "DA_Seraphine19_Indie",
+                "DA_Kennen19",
+                "DA_Lillia19",
+                "DA_Neeko19",
+            ],
+            "star_requirement_summary": "Mốc nâng cấp Seraphine: Đạt 4 tướng 3★ (Seraphine, Kennen, Lillia, Neeko) → kỹ năng đánh toàn bản đồ!",
             "swap_out": None,
             "core_items": {
                 "DA_Seraphine19_Indie": ["DA_Morellonomicon", "DA_VoidStaff", "DA_BlueBuff"],
@@ -3155,6 +3515,123 @@ def _apply_emblems_to_unlock_board(
     return clean, holders, notes
 
 
+def _infer_unlock_plan_stars(
+    *,
+    u_board: list[str],
+    f_board: list[str],
+    swap_out: str | None,
+    core_items: dict[str, list[str]],
+    target_champ_id: str,
+    target_level: int,
+    catalog: CatalogProtocol,
+    unlock_stars_override: dict[str, int] | None = None,
+    final_stars_override: dict[str, int] | None = None,
+    star_req_units_override: list[str] | None = None,
+    star_req_summary_override: str = "",
+) -> tuple[dict[str, int], dict[str, int], list[str], str]:
+    """Compute mathematically verified unlock & final per-champion star levels and summary."""
+    u_stars: dict[str, int] = {}
+    f_stars: dict[str, int] = {}
+
+    for cid in f_board:
+        if final_stars_override and cid in final_stars_override:
+            f_stars[cid] = max(1, min(3, int(final_stars_override[cid])))
+        else:
+            ch = catalog.champions.get(cid)
+            cost = ch.cost if ch is not None else 1
+            if cost >= 5:
+                f_stars[cid] = 2 if (cid in core_items or target_level >= 9 or cid == target_champ_id) else 1
+            else:
+                f_stars[cid] = 2
+
+    for cid in u_board:
+        if unlock_stars_override and cid in unlock_stars_override:
+            u_stars[cid] = max(1, min(3, int(unlock_stars_override[cid])))
+        elif target_champ_id == "DA_Smeech19":
+            ch = catalog.champions.get(cid)
+            cost = ch.cost if ch is not None else 1
+            if cid == swap_out or (cid not in core_items and cost <= 2):
+                u_stars[cid] = 1
+            elif cost >= 5 and cid not in core_items:
+                u_stars[cid] = 1
+            else:
+                u_stars[cid] = 2
+        else:
+            ch = catalog.champions.get(cid)
+            cost = ch.cost if ch is not None else 1
+            if cid in f_stars:
+                u_stars[cid] = 1 if (cost >= 5 and cid not in core_items) else f_stars[cid]
+            else:
+                u_stars[cid] = 1 if cost >= 5 else 2
+
+    req_units = [c for c in (star_req_units_override or []) if c in u_board or c in f_board]
+    summary = star_req_summary_override or ""
+
+    # Auto-verify star-sum quests when dynamically building from a live meta comp or custom board
+    if target_champ_id == "DA_Mordekaiser19" and not summary:
+        pk_units = [
+            cid
+            for cid in u_board
+            if cid != "DA_Mordekaiser19" and "DA_Pentakill19" in (catalog.champions[cid].traits or [])
+        ]
+        # Ensure Pentakill star sum meets >= 9★ when possible
+        for cid in sorted(pk_units, key=lambda x: catalog.champions[x].cost):
+            if sum(u_stars.get(u, 1) for u in pk_units) >= 9:
+                break
+            if u_stars.get(cid, 1) < 2:
+                u_stars[cid] = 2
+        for cid in sorted(pk_units, key=lambda x: catalog.champions[x].cost):
+            if sum(u_stars.get(u, 1) for u in pk_units) >= 9:
+                break
+            if u_stars.get(cid, 1) < 3 and catalog.champions[cid].cost <= 3:
+                u_stars[cid] = 3
+        total_pk = sum(u_stars.get(u, 1) for u in pk_units)
+        if pk_units:
+            req_units = req_units or pk_units
+            parts = " + ".join(f"{catalog.champions[u].name} {u_stars.get(u, 1)}★" for u in pk_units)
+            summary = f"Tổng sao mở Mordekaiser: {total_pk}★ / 9★ Pentakill ({parts})"
+
+    elif target_champ_id == "DA_AkaliKDA19" and not summary:
+        kda_units = [
+            cid
+            for cid in u_board
+            if cid != "DA_AkaliKDA19" and "DA_KDA19" in (catalog.champions[cid].traits or [])
+        ]
+        for cid in sorted(kda_units, key=lambda x: catalog.champions[x].cost):
+            if sum(u_stars.get(u, 1) for u in kda_units) >= 12:
+                break
+            if u_stars.get(cid, 1) < 2:
+                u_stars[cid] = 2
+        for cid in sorted(kda_units, key=lambda x: catalog.champions[x].cost):
+            if sum(u_stars.get(u, 1) for u in kda_units) >= 12:
+                break
+            if u_stars.get(cid, 1) < 3 and catalog.champions[cid].cost <= 3:
+                u_stars[cid] = 3
+        total_kda = sum(u_stars.get(u, 1) for u in kda_units)
+        if kda_units:
+            req_units = req_units or kda_units
+            parts = " + ".join(f"{catalog.champions[u].name} {u_stars.get(u, 1)}★" for u in kda_units)
+            summary = f"Tổng sao mở Akali K/DA: {total_kda}★ / 12★ K/DA ({parts})"
+
+    elif target_champ_id == "DA_Aphelios19" and not summary:
+        gates = [c for c in ("DA_Yone19", "DA_Alune19") if c in u_board or c in f_board]
+        for g in gates:
+            if g in u_stars:
+                u_stars[g] = max(2, u_stars[g])
+            if g in f_stars:
+                f_stars[g] = max(2, f_stars[g])
+        req_units = req_units or gates
+        summary = "Điều kiện cấp sao bắt buộc: Sở hữu Yone 2★ hoặc Alune 2★ để mở khóa Aphelios"
+
+    elif target_champ_id == "DA_Smeech19" and not summary:
+        summary = "Không yêu cầu cấp sao mở khóa: Chỉ cần đủ 9/9 tộc/hệ không duy nhất ở Cấp 9 (tướng kẹp 1★ vẫn mở Smeech!)"
+
+    elif target_champ_id == "DA_Sona19" and not summary:
+        summary = "Mục tiêu cấp sao: Dàn 5 Collab + Tank 2★ ở Cấp 8 để sống lâu farm 20 Cảm Hứng → lên Cấp 10 chốt Sona 2★"
+
+    return u_stars, f_stars, req_units, summary
+
+
 def _build_unlock_plan_card(
     *,
     plan_id: str,
@@ -3171,12 +3648,16 @@ def _build_unlock_plan_card(
     catalog: CatalogProtocol,
     bis_map: dict[str, list[str]],
     core_items_override: dict[str, list[str]] | None = None,
+    unlock_star_levels_override: dict[str, int] | None = None,
+    star_levels_override: dict[str, int] | None = None,
+    star_requirement_units_override: list[str] | None = None,
+    star_requirement_summary_override: str = "",
     producer_tip: str = "",
     roadmap: list[str] | None = None,
     notes: list[str] | None = None,
     target_champ_id: str = "",
 ) -> UnlockPlanCard:
-    """Assemble a fully populated UnlockPlanCard with traits, items, positioning & Team Planner codes."""
+    """Assemble a fully populated UnlockPlanCard with traits, items, stars, positioning & Team Planner codes."""
     u_board = list(dict.fromkeys(c for c in unlock_board if c in catalog.champions))
     f_board = list(dict.fromkeys(c for c in final_board if c in catalog.champions))
     collab_set = {c for c in collab_champions if c in catalog.champions}
@@ -3244,6 +3725,20 @@ def _build_unlock_plan_card(
             i for i in ("DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper") if i in catalog.items
         ]
 
+    u_stars, f_stars, star_req_units, star_req_summary = _infer_unlock_plan_stars(
+        u_board=u_board,
+        f_board=f_board,
+        swap_out=swap_out,
+        core_items=core_items,
+        target_champ_id=target_champ_id,
+        target_level=target_level,
+        catalog=catalog,
+        unlock_stars_override=unlock_star_levels_override,
+        final_stars_override=star_levels_override,
+        star_req_units_override=star_requirement_units_override,
+        star_req_summary_override=star_requirement_summary_override,
+    )
+
     positioning = _auto_position_board(f_board, catalog, set(core_items.keys()))
     swap_out_name = catalog.champions[swap_out].name if swap_out and swap_out in catalog.champions else ""
     tgt_name = catalog.champions[target_champ_id].name if target_champ_id in catalog.champions else ""
@@ -3264,6 +3759,10 @@ def _build_unlock_plan_card(
         phase_badge=phase_badge,
         unlock_board=u_board,
         final_board=f_board,
+        unlock_star_levels=u_stars,
+        star_levels=f_stars,
+        star_requirement_units=star_req_units,
+        star_requirement_summary=star_req_summary,
         swap_out=swap_out,
         swap_out_name=swap_out_name,
         swap_summary=swap_summary,
@@ -3377,6 +3876,10 @@ def build_unlock_planner_response(
                     catalog=catalog,
                     bis_map=bis_map,
                     core_items_override=bp.get("core_items"),
+                    unlock_star_levels_override=bp.get("unlock_star_levels"),
+                    star_levels_override=bp.get("star_levels"),
+                    star_requirement_units_override=bp.get("star_requirement_units"),
+                    star_requirement_summary_override=bp.get("star_requirement_summary", ""),
                     roadmap=bp.get("roadmap"),
                     target_champ_id="DA_Smeech19",
                 )
@@ -3543,6 +4046,10 @@ def build_unlock_planner_response(
                     catalog=catalog,
                     bis_map=bis_map,
                     core_items_override=bp.get("core_items"),
+                    unlock_star_levels_override=bp.get("unlock_star_levels"),
+                    star_levels_override=bp.get("star_levels"),
+                    star_requirement_units_override=bp.get("star_requirement_units"),
+                    star_requirement_summary_override=bp.get("star_requirement_summary", ""),
                     roadmap=bp.get("roadmap"),
                     target_champ_id=champ_id,
                 )
@@ -3587,6 +4094,7 @@ def build_unlock_planner_response(
                     catalog=catalog,
                     bis_map=bis_map,
                     core_items_override=comp.core_items,
+                    star_levels_override=getattr(comp, "star_levels", None) or None,
                     roadmap=[
                         comp.early_game or f"Xây khung sớm hướng tới {comp.name} để mở khóa {champ.name if champ else target_key} tự nhiên.",
                         f"Đánh giá Meta hiện tại: Hạng TB {comp.avg_placement:.2f} · Top 4 {comp.top4_rate or 50:.1f}% · Tỉ lệ thắng {comp.win_rate:.1f}%.",

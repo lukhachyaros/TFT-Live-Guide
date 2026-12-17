@@ -59,6 +59,111 @@
     return `cost-${safeCost(cost)}`;
   }
 
+  function clampStarLevel(val, fallback = 1) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(3, Math.max(1, Math.round(n)));
+  }
+
+  function starGlyphs(star) {
+    const s = clampStarLevel(star, 1);
+    return s === 3 ? "★★★" : s === 2 ? "★★" : "★";
+  }
+
+  function renderPortraitStarBadgeHtml(star, opts = {}) {
+    const s = clampStarLevel(star, 1);
+    const isReq = Boolean(opts.isReq);
+    const extraCls = opts.extraClass ? ` ${opts.extraClass}` : "";
+    const title = opts.title || (s === 3 ? "Mục tiêu 3 sao" : s === 2 ? "Mục tiêu 2 sao" : "Cấp 1 sao");
+    const aria = opts.ariaLabel || `${s} sao`;
+    return `<span class="unit-stars-badge is-star-${s}${isReq ? " is-star-req" : ""}${extraCls}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${starGlyphs(s)}</span>`;
+  }
+
+  function renderHexStarBadgeHtml(star, opts = {}) {
+    const s = clampStarLevel(star, 1);
+    const isReq = Boolean(opts.isReq);
+    const title = opts.title || (s === 3 ? "Ưu tiên 3 sao" : s === 2 ? "Mục tiêu 2 sao" : "Cấp 1 sao");
+    const aria = opts.ariaLabel || `${s} sao`;
+    if (opts.interactive) {
+      const hexIdx = Number(opts.hexIndex);
+      const champId = String(opts.champId || "");
+      return `<button type="button" class="hex-unit-stars hex-unit-stars--interactive is-star-${s}${isReq ? " is-star-req" : ""}" data-cycle-star-hex="${hexIdx}" data-champ-id="${escapeHtml(champId)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${starGlyphs(s)}</button>`;
+    }
+    return `<span class="hex-unit-stars is-star-${s}${isReq ? " is-star-req" : ""}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${starGlyphs(s)}</span>`;
+  }
+
+  function renderInlineStarPillHtml(star, opts = {}) {
+    const s = clampStarLevel(star, 1);
+    const title = opts.title || `Cấp sao mục tiêu: ${s} sao`;
+    return `<span class="inline-star-pill is-star-${s}" title="${escapeHtml(title)}" aria-label="${s} sao">${s}★</span>`;
+  }
+
+  function computeCompStarLevelsClient(comp, stage = "final") {
+    const out = {};
+    if (!comp) return out;
+    const rawMap = comp.star_levels && typeof comp.star_levels === "object" ? comp.star_levels : {};
+    const starSet = new Set(Array.isArray(comp.star_targets) ? comp.star_targets : []);
+    const coreMap = comp.core_items && typeof comp.core_items === "object" ? comp.core_items : {};
+    const psLow = String(comp.playstyle || "").toLowerCase();
+    const isFast9 = psLow.includes("fast 9") || psLow.includes("fast 10") || Number(comp.target_level) >= 9 || (comp.champions || []).length >= 9;
+
+    let unitIds = [];
+    if (stage === "early" && comp.early_board && Object.keys(comp.early_board).length) {
+      unitIds = Object.keys(comp.early_board);
+    } else if (stage === "mid" && comp.mid_board && Object.keys(comp.mid_board).length) {
+      unitIds = Object.keys(comp.mid_board);
+    } else {
+      unitIds = Array.isArray(comp.champions) ? comp.champions : Object.keys(comp.positioning || {});
+    }
+
+    let earlyCheap2Count = 0;
+    for (const rawCid of unitIds) {
+      const ch = resolveChamp(rawCid);
+      const cid = ch ? ch.id : rawCid;
+      const cost = ch ? safeCost(ch.cost) : 1;
+      const itemCnt = ((coreMap[rawCid] || coreMap[cid]) || []).length;
+
+      if (stage === "early") {
+        if (cost === 1 && (itemCnt > 0 || earlyCheap2Count < 2)) {
+          out[cid] = 2;
+          earlyCheap2Count += 1;
+        } else if (cost === 2 && itemCnt > 0) {
+          out[cid] = 2;
+        } else {
+          out[cid] = 1;
+        }
+      } else if (stage === "mid") {
+        if (cost <= 2) {
+          out[cid] = 2;
+        } else if (cost === 3 && (itemCnt > 0 || starSet.has(rawCid) || starSet.has(cid))) {
+          out[cid] = 2;
+        } else {
+          out[cid] = 1;
+        }
+      } else {
+        if (rawMap[rawCid] != null) {
+          out[cid] = clampStarLevel(rawMap[rawCid], 2);
+        } else if (rawMap[cid] != null) {
+          out[cid] = clampStarLevel(rawMap[cid], 2);
+        } else if (starSet.has(rawCid) || starSet.has(cid)) {
+          out[cid] = 3;
+        } else if (cost >= 5) {
+          out[cid] = itemCnt >= 1 || isFast9 ? 2 : 1;
+        } else {
+          out[cid] = 2;
+        }
+      }
+    }
+    return out;
+  }
+
+  function resolveUnitStarFromMap(starMap, rawCid, champ, fallback = 2) {
+    if (!starMap || typeof starMap !== "object") return clampStarLevel(fallback, 2);
+    if (starMap[rawCid] != null) return clampStarLevel(starMap[rawCid], fallback);
+    if (champ && starMap[champ.id] != null) return clampStarLevel(starMap[champ.id], fallback);
+    return clampStarLevel(fallback, 2);
+  }
+
   function tierClass(tier) {
     const t = String(tier || "C").trim().toUpperCase();
     if (t === "S+") return "tier-sp";
@@ -405,6 +510,7 @@
     baseComps: [],
     suggestResponse: null,
     board: Array(BOARD_SIZE).fill(null),
+    boardStars: new Map(),
     builderBoardItems: new Map(),
     level: 7,
     ownedItems: new Set(),
@@ -676,6 +782,7 @@
     builderMirrorBtn: document.getElementById("builder-mirror-btn"),
     builderCoordsBtn: document.getElementById("builder-coords-btn"),
     builderNamesBtn: document.getElementById("builder-names-btn"),
+    builderStarBar: document.getElementById("builder-star-bar"),
     builderUtilityRail: document.getElementById("builder-utility-rail"),
     overLevelBanner: document.getElementById("overLevelBanner"),
     overLevelText: document.getElementById("overLevelText"),
@@ -1727,7 +1834,7 @@
       }
     }
 
-    // 4. Star targets (explicit 3-star carries for reroll comps)
+    // 4. Star targets (explicit 3-star carries for reroll comps) & per-champion target star levels
     if (!Array.isArray(comp.star_targets)) {
       if (psNorm.includes("reroll")) {
         const targets = champIds
@@ -1743,6 +1850,9 @@
       } else {
         comp.star_targets = [];
       }
+    }
+    if (!comp.star_levels || typeof comp.star_levels !== "object" || !Object.keys(comp.star_levels).length) {
+      comp.star_levels = computeCompStarLevelsClient(comp, "final");
     }
 
     // 5. Stage boards: early_board (Lv4-5) & mid_board (Lv6-7)
@@ -3599,6 +3709,220 @@
     dom.activeTraitsList.innerHTML = traitsList.map((tr) => renderTraitRowHtml(tr)).join("");
   }
 
+  function getBoardChampStar(cid) {
+    if (!cid) return 1;
+    return clampStarLevel(state.boardStars.get(cid), 1);
+  }
+
+  function setBoardChampStar(cid, star) {
+    if (!cid) return;
+    state.boardStars.set(cid, clampStarLevel(star, 1));
+    renderHexBoard();
+  }
+
+  function cycleBoardChampStar(cid) {
+    if (!cid) return;
+    const cur = getBoardChampStar(cid);
+    const next = cur >= 3 ? 1 : cur + 1;
+    setBoardChampStar(cid, next);
+  }
+
+  function setAllBoardStars(star) {
+    const s = clampStarLevel(star, 1);
+    for (const cid of getUniqueBoardChampIds()) {
+      state.boardStars.set(cid, s);
+    }
+    renderHexBoard();
+  }
+
+  function computeBoardStarGold(boardIds) {
+    let total = 0;
+    for (const cid of boardIds) {
+      const ch = resolveChamp(cid);
+      const cost = ch ? safeCost(ch.cost) : 1;
+      const star = getBoardChampStar(cid);
+      const copies = star >= 3 ? 9 : star === 2 ? 3 : 1;
+      total += cost * copies;
+    }
+    return total;
+  }
+
+  function renderBuilderStarBar() {
+    if (!dom.builderStarBar) return;
+    const boardIds = getUniqueBoardChampIds();
+    if (!boardIds.length) {
+      dom.builderStarBar.hidden = true;
+      dom.builderStarBar.innerHTML = "";
+      return;
+    }
+
+    const totalStars = boardIds.reduce((sum, cid) => sum + getBoardChampStar(cid), 0);
+    const selCid = state.selectedHex !== null ? state.board[state.selectedHex] : null;
+    const selChamp = selCid ? resolveChamp(selCid) : null;
+    const selStar = selCid ? getBoardChampStar(selCid) : 1;
+
+    const topLeftHtml = selChamp
+      ? `
+        <div class="builder-star-sel-info">
+          <span>Đang chọn: <strong>${escapeHtml(champDisplayName(selChamp))}</strong></span>
+          <div class="builder-star-btn-group" role="group" aria-label="Chọn cấp sao cho ${escapeHtml(champDisplayName(selChamp))}">
+            ${[1, 2, 3]
+              .map(
+                (st) => `
+                  <button
+                    type="button"
+                    class="builder-star-choice is-star-${st}"
+                    data-set-selected-star="${st}"
+                    data-target-champ="${escapeHtml(selChamp.id)}"
+                    aria-pressed="${selStar === st ? "true" : "false"}"
+                    aria-label="Đặt ${escapeHtml(champDisplayName(selChamp))} thành ${st} sao"
+                  >
+                    ${starGlyphs(st)} ${st}★
+                  </button>
+                `
+              )
+              .join("")}
+          </div>
+        </div>
+      `
+      : `
+        <div class="builder-star-sel-info">
+          <span>Tổng sao bàn cờ: <strong>${totalStars}★</strong> (${boardIds.length} tướng) · Nhấn biểu tượng <strong>★</strong> trên từng tướng (hoặc phím 1/2/3) để đổi sao</span>
+        </div>
+      `;
+
+    const bulkBtnsHtml = `
+      <div class="builder-star-btn-group" role="group" aria-label="Đặt nhanh cấp sao toàn bàn cờ">
+        <button type="button" class="builder-star-bulk-btn" data-set-all-stars="1" title="Đặt toàn bộ tướng trên bàn về 1 sao">Tất cả 1★</button>
+        <button type="button" class="builder-star-bulk-btn" data-set-all-stars="2" title="Đặt toàn bộ tướng trên bàn lên 2 sao">Tất cả 2★</button>
+      </div>
+    `;
+
+    // Live Set 19 star-dependent unlock progress chips
+    const unlockChips = [];
+    const boardSet = new Set(boardIds);
+    const sumTraitStars = (traitIds, excludeCid = "") => {
+      let units = 0;
+      let stars = 0;
+      for (const cid of boardIds) {
+        if (cid === excludeCid) continue;
+        const ch = resolveChamp(cid);
+        if (!ch) continue;
+        if ((ch.traits || []).some((t) => traitIds.includes(t))) {
+          units += 1;
+          stars += getBoardChampStar(cid);
+        }
+      }
+      return { units, stars };
+    };
+
+    const pk = sumTraitStars(["DA_Pentakill19"], "DA_Mordekaiser19");
+    if (pk.units >= 2) {
+      const met = pk.stars >= 9;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ Pentakill ${pk.stars}★/9★ — Đủ mở Mordekaiser!`
+            : `★ Pentakill ${pk.stars}★/9★ (thiếu ${9 - pk.stars}★ mở Mordekaiser)`
+        }</span>`
+      );
+    }
+
+    const kda = sumTraitStars(["DA_KDA19"], "DA_AkaliKDA19");
+    if (kda.units >= 2) {
+      const met = kda.stars >= 12;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ K/DA ${kda.stars}★/12★ — Đủ mở Akali K/DA!`
+            : `★ K/DA ${kda.stars}★/12★ (thiếu ${12 - kda.stars}★ mở Akali K/DA)`
+        }</span>`
+      );
+    }
+
+    if (boardSet.has("DA_Yone19") || boardSet.has("DA_Alune19")) {
+      const yStar = boardSet.has("DA_Yone19") ? getBoardChampStar("DA_Yone19") : 0;
+      const aStar = boardSet.has("DA_Alune19") ? getBoardChampStar("DA_Alune19") : 0;
+      const met = yStar >= 2 || aStar >= 2;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ ${yStar >= 2 ? "Yone 2★" : "Alune 2★"} — Đủ mở Aphelios!`
+            : `★ Cần Yone 2★ hoặc Alune 2★ để mở Aphelios`
+        }</span>`
+      );
+    }
+
+    if (boardSet.has("DA_Annie19")) {
+      const annieStar = getBoardChampStar("DA_Annie19");
+      const met = annieStar >= 2;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ Annie ${annieStar}★ (+1 đồ) — Mở khóa Tibbers!`
+            : `★ Annie 1★ → lên 2★ (+1 đồ) mở Tibbers`
+        }</span>`
+      );
+    }
+
+    if (boardSet.has("DA_Ziggs19")) {
+      const ziggsStar = getBoardChampStar("DA_Ziggs19");
+      const met = ziggsStar >= 2;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ Ziggs ${ziggsStar}★ (+1 đồ) — Mở khóa Kobuko!`
+            : `★ Ziggs 1★ → lên 2★ (+1 đồ) mở Kobuko`
+        }</span>`
+      );
+    }
+
+    const rockTrick = sumTraitStars(["DA_DemonVision19", "DA_Trickshot19"], "DA_Vayne19");
+    if (rockTrick.units >= 2 && !boardSet.has("DA_Vayne19")) {
+      const met = rockTrick.stars >= 5;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ Rock/Xạ Thuật Sư ${rockTrick.stars}★/5★ — Đủ mở Vayne!`
+            : `★ Rock/Xạ Thuật Sư ${rockTrick.stars}★/5★ (mở Vayne)`
+        }</span>`
+      );
+    }
+
+    const tdSlayer = sumTraitStars(["DA_TrueDamage19", "DA_Mosher19"], "DA_Yasuo19");
+    if (tdSlayer.units >= 2 && !boardSet.has("DA_Yasuo19")) {
+      const met = tdSlayer.stars >= 6;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ True Damage/Đồ Tể ${tdSlayer.stars}★/6★ — Đủ mở Yasuo!`
+            : `★ True Damage/Đồ Tể ${tdSlayer.stars}★/6★ (mở Yasuo)`
+        }</span>`
+      );
+    }
+
+    if (boardSet.has("DA_Seraphine19_Indie")) {
+      const threeStarCount = boardIds.filter((cid) => getBoardChampStar(cid) >= 3).length;
+      const met = threeStarCount >= 4;
+      unlockChips.push(
+        `<span class="builder-star-chip ${met ? "is-met" : "is-progress"}">${
+          met
+            ? `✓ Seraphine: ${threeStarCount}/4 tướng 3★ — Kỹ năng toàn bản đồ!`
+            : `★ Seraphine: ${threeStarCount}/4 tướng 3★ (mốc nâng cấp toàn bản đồ)`
+        }</span>`
+      );
+    }
+
+    dom.builderStarBar.hidden = false;
+    dom.builderStarBar.innerHTML = `
+      <div class="builder-star-bar-top">
+        ${topLeftHtml}
+        ${bulkBtnsHtml}
+      </div>
+      ${unlockChips.length ? `<div class="builder-star-unlock-chips">${unlockChips.join("")}</div>` : ""}
+    `;
+  }
+
   function renderBuilderUtilityRail() {
     if (!dom.builderUtilityRail) return;
     const boardIds = getUniqueBoardChampIds();
@@ -3609,9 +3933,10 @@
     }
     const effectiveItems = [...new Set([...getEffectiveOwnedItemList(), ...boardItems])];
     const cov = computeUtilityCoverage(boardIds, effectiveItems);
+    const starGold = computeBoardStarGold(boardIds);
     dom.builderUtilityRail.innerHTML = renderUtilityCoverageRailHtml(cov, {
       unitCount: getBoardChampIds().length,
-      totalGold: cov.total_gold,
+      totalGold: starGold,
     });
   }
 
@@ -3633,6 +3958,7 @@
     if (!comp) return;
     enrichCompClientFallback(comp);
     state.board.fill(null);
+    state.boardStars.clear();
     state.builderBoardItems.clear();
     state.selectedHex = null;
     state.previewCompId = null;
@@ -3649,6 +3975,7 @@
       });
     }
 
+    const starMap = computeCompStarLevelsClient(comp, stage);
     const placed = new Set();
     for (const [cidRaw, idxRaw] of Object.entries(stageMap)) {
       const ch = resolveChamp(cidRaw);
@@ -3658,6 +3985,7 @@
       const idx = mirrored ? mirrorHexIndex(rawIdx) : rawIdx;
       if (!state.board[idx]) {
         state.board[idx] = cid;
+        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, stage === "early" ? 1 : 2));
         placed.add(cid);
       }
     }
@@ -3686,7 +4014,7 @@
     onBoardChanged();
     navigateTo("/builder");
     const stageLabel = stage === "early" ? "Đầu game" : stage === "mid" ? "Giữa game" : "Cuối game";
-    showSyncToast(`Đã mở "${comp.name}" (${stageLabel}) trong Bàn Cờ 4×7!`);
+    showSyncToast(`Đã mở "${comp.name}" (${stageLabel}) kèm cấp sao từng tướng trong Bàn Cờ 4×7!`);
     if (window.innerWidth < 768) {
       switchMobileTab("panelBoard");
     }
@@ -3717,7 +4045,9 @@
   }
 
   function renderHexBoard() {
-    const activeHexBtn = document.activeElement?.closest?.("[data-hex-index]");
+    const activeEl = document.activeElement;
+    const wasStarBtnFocused = Boolean(activeEl?.classList?.contains("hex-unit-stars--interactive"));
+    const activeHexBtn = activeEl?.closest?.("[data-hex-index]");
     const focusedHexIdx = activeHexBtn ? Number(activeHexBtn.dataset.hexIndex) : null;
 
     const boardCount = getBoardChampIds().length;
@@ -3735,6 +4065,7 @@
 
     const previewComp = state.previewCompId ? findCompById(state.previewCompId) : null;
     const ghostSlots = previewComp ? buildCompPreviewPositions(previewComp) : null;
+    const previewStarMap = previewComp ? computeCompStarLevelsClient(previewComp, "final") : null;
     const boardSet = new Set(getBoardChampIds());
 
     if (dom.copyBoardTeamCodeBtn) {
@@ -3791,6 +4122,7 @@
         if (champ) {
           const name = champDisplayName(champ);
           const icons = getEntityIcons(champ, "champions", champ.id);
+          const unitStar = getBoardChampStar(champ.id);
           const assignedItems =
             state.builderBoardItems.get(champ.id) ||
             (previewComp?.core_items?.[champ.id] || []);
@@ -3804,7 +4136,7 @@
               class="hex-unit-btn"
               data-hex-index="${idx}"
               data-champ-id="${escapeHtml(champ.id)}"
-              aria-label="Ô ${coord}: ${escapeHtml(name)} (${champ.cost} vàng). Nhấn để chọn đổi vị trí, nhấp đúp xem chi tiết hoặc Delete để gỡ."
+              aria-label="Ô ${coord}: ${escapeHtml(name)} (${unitStar} sao, ${champ.cost} vàng). Nhấn để chọn đổi vị trí, bấm biểu tượng sao hoặc phím 1/2/3 để đổi cấp sao, Delete để gỡ."
               aria-pressed="${isSelected ? "true" : "false"}"
             >
               <img
@@ -3819,6 +4151,14 @@
               <span class="hex-unit-name">${escapeHtml(name)}</span>
             </button>
           `;
+
+          overlayHtml += renderHexStarBadgeHtml(unitStar, {
+            interactive: true,
+            hexIndex: idx,
+            champId: champ.id,
+            title: `${name} đang ${unitStar}★ — Nhấn để đổi cấp sao (1★ → 2★ → 3★)`,
+            ariaLabel: `Đổi cấp sao của ${name}, hiện tại ${unitStar} sao`,
+          });
 
           if (champ.is_unlockable) {
             overlayHtml += '<span class="hex-unit-role unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
@@ -3861,8 +4201,9 @@
           const gName = champDisplayName(ghostChamp);
           const gIcons = getEntityIcons(ghostChamp, "champions", ghostChamp.id);
           const owned = boardSet.has(ghostChamp.id);
+          const gStar = previewStarMap ? resolveUnitStarFromMap(previewStarMap, ghostChamp.id, ghostChamp, 2) : 2;
           ghostHtml = `
-            <div class="hex-ghost" title="Gợi ý vị trí: ${escapeHtml(gName)}">
+            <div class="hex-ghost" title="Gợi ý vị trí: ${escapeHtml(gName)} (${gStar}★)">
               <img
                 src="${escapeHtml(gIcons.src)}"
                 alt="Gợi ý ${escapeHtml(gName)}"
@@ -3875,6 +4216,12 @@
               <span class="hex-ghost-badge ${owned ? "owned" : "missing"}">${owned ? "✓" : "+"}</span>
             </div>
           `;
+          if (!champ) {
+            overlayHtml += renderHexStarBadgeHtml(gStar, {
+              title: `Gợi ý ${gName} ${gStar}★`,
+              ariaLabel: `Gợi ý ${gName} ${gStar} sao`,
+            });
+          }
         }
 
         const removeBtnHtml = champ
@@ -3900,9 +4247,13 @@
 
     dom.hexBoard.innerHTML = rowsHtml.join("");
     if (focusedHexIdx !== null && Number.isInteger(focusedHexIdx)) {
-      const btn = dom.hexBoard.querySelector(`.hex-cell[data-hex-index="${focusedHexIdx}"] button`);
+      const sel = wasStarBtnFocused
+        ? `.hex-cell[data-hex-index="${focusedHexIdx}"] .hex-unit-stars--interactive`
+        : `.hex-cell[data-hex-index="${focusedHexIdx}"] button`;
+      const btn = dom.hexBoard.querySelector(sel) || dom.hexBoard.querySelector(`.hex-cell[data-hex-index="${focusedHexIdx}"] button`);
       if (btn) btn.focus();
     }
+    renderBuilderStarBar();
     renderBuilderUtilityRail();
     renderPositioningTips();
     if (state.lockedTraitId) {
@@ -5321,6 +5672,7 @@
         const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
         const sortedTraits = normalizeAndSortTraitSummaries(comp.traits || []);
         const starSet = new Set(comp.star_targets || []);
+        const starMap = computeCompStarLevelsClient(comp, "final");
 
         const traitsHtml = sortedTraits
           .filter((tr) => tr.active_breakpoint != null || tr.style > 0)
@@ -5338,6 +5690,7 @@
             const isOwned = ownedSet.has(cid) || ownedSet.has(resolvedId) || boardSet.has(resolvedId);
             const coreItems = (comp.core_items && (comp.core_items[cid] || (champ && comp.core_items[champ.id]))) || [];
             const isThreeStar = starSet.has(cid) || starSet.has(resolvedId);
+            const unitStar = resolveUnitStarFromMap(starMap, cid, champ, isThreeStar ? 3 : 2);
 
             const itemsHtml = coreItems
               .slice(0, 3)
@@ -5362,8 +5715,8 @@
               .join("");
 
             return `
-              <div class="roster-unit${isOwned ? "" : " is-missing"}" data-champ-id="${escapeHtml(resolvedId)}" tabindex="0" role="button" aria-label="${escapeHtml(name)} (${cost} vàng)${isOwned ? " · Đã có" : " · Còn thiếu"} — nhấn để xem chi tiết">
-                <div class="roster-avatar ${costClass(cost)}" title="${escapeHtml(name)} (${cost} vàng)${isOwned ? " · Đã có" : " · Còn thiếu"}">
+              <div class="roster-unit${isOwned ? "" : " is-missing"}" data-champ-id="${escapeHtml(resolvedId)}" tabindex="0" role="button" aria-label="${escapeHtml(name)} (${unitStar} sao, ${cost} vàng)${isOwned ? " · Đã có" : " · Còn thiếu"} — nhấn để xem chi tiết">
+                <div class="roster-avatar ${costClass(cost)}" title="${escapeHtml(name)} (${unitStar}★ · ${cost} vàng)${isOwned ? " · Đã có" : " · Còn thiếu"}">
                   <img
                     src="${escapeHtml(cIcons.src)}"
                     alt="${escapeHtml(name)}"
@@ -5373,7 +5726,7 @@
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
-                  ${isThreeStar ? '<span class="unit-stars-badge" aria-label="Ưu tiên 3 sao">★★★</span>' : ""}
+                  ${renderPortraitStarBadgeHtml(unitStar)}
                   ${isOwned ? '<span class="roster-owned-dot" aria-hidden="true">✓</span>' : ""}
                 </div>
                 ${itemsHtml ? `<div class="roster-core-items">${itemsHtml}</div>` : ""}
@@ -7035,7 +7388,7 @@
     const fallbackPatch = getCurrentPatchLabel();
     const groupsHtml = [];
 
-    const renderTierUnitTile = (cid, comp, starSet, coreMap) => {
+    const renderTierUnitTile = (cid, comp, starSet, starMap, coreMap) => {
       const champ = resolveChamp(cid);
       const resolvedId = champ?.id || cid;
       const cName = champ ? champDisplayName(champ) : cid;
@@ -7047,6 +7400,7 @@
       const isCarry = cItems.length >= 2 && !isTank;
       const isMainTank = cItems.length >= 2 && isTank;
       const showThreeStar = starSet.has(cid) || starSet.has(resolvedId);
+      const unitStar = resolveUnitStarFromMap(starMap, cid, champ, showThreeStar ? 3 : 2);
 
       const itemImgs = cItems
         .slice(0, 3)
@@ -7084,9 +7438,9 @@
           data-champ-id="${escapeHtml(resolvedId)}"
           tabindex="0"
           role="button"
-          aria-label="${escapeHtml(cName)} (${cost} vàng)${showThreeStar ? ", Ưu tiên 3 sao" : ""} — nhấn xem chi tiết"
+          aria-label="${escapeHtml(cName)} (${unitStar} sao, ${cost} vàng)${unitStar >= 3 ? ", Ưu tiên 3 sao" : ""} — nhấn xem chi tiết"
         >
-          <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${cost} vàng)">
+          <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${unitStar}★ · ${cost} vàng)">
             <img
               src="${escapeHtml(cIcons.src)}"
               alt="${escapeHtml(cName)}"
@@ -7096,7 +7450,7 @@
               draggable="false"
               ${onlineAttrs(cIcons)}
             >
-            ${showThreeStar ? '<span class="unit-stars-badge ta-carry-stars" aria-label="3 sao">★★★</span>' : ""}
+            ${renderPortraitStarBadgeHtml(unitStar, { extraClass: "ta-carry-stars" })}
             ${roleBadgeHtml}
           </div>
           ${itemImgs ? `<div class="ta-unit-items">${itemImgs}</div>` : ""}
@@ -7118,6 +7472,7 @@
           const isPinned = state.pinnedCompId === comp.id;
           const coreMap = comp.core_items || {};
           const starSet = new Set(comp.star_targets || []);
+          const starMap = computeCompStarLevelsClient(comp, "final");
           const sortedTraits = normalizeAndSortTraitSummaries(comp.traits || []);
 
           // Order units: carries/main tanks with most core items first, then star targets, then cost DESC
@@ -7144,8 +7499,8 @@
             }
           }
 
-          const coreUnitsHtml = coreUnits.map((cid) => renderTierUnitTile(cid, comp, starSet, coreMap)).join("");
-          const flexUnitsHtml = flexUnits.map((cid) => renderTierUnitTile(cid, comp, starSet, coreMap)).join("");
+          const coreUnitsHtml = coreUnits.map((cid) => renderTierUnitTile(cid, comp, starSet, starMap, coreMap)).join("");
+          const flexUnitsHtml = flexUnits.map((cid) => renderTierUnitTile(cid, comp, starSet, starMap, coreMap)).join("");
 
           const rosterContentHtml = flexUnits.length
             ? `
@@ -7373,6 +7728,17 @@
     const stageData = normalizedOpts.stageData || getCompStageBoardData(comp, stage, mirrored);
     const { slots, itemMap } = stageData;
     const starSet = new Set(comp.star_targets || []);
+    const starMap =
+      normalizedOpts.starLevels && typeof normalizedOpts.starLevels === "object"
+        ? normalizedOpts.starLevels
+        : computeCompStarLevelsClient(comp, stage);
+    const starReqSet = new Set(
+      Array.isArray(normalizedOpts.starReqUnits)
+        ? normalizedOpts.starReqUnits
+        : Array.isArray(comp.star_requirement_units)
+          ? comp.star_requirement_units
+          : []
+    );
 
     const rowsHtml = [];
     for (let r = 0; r < BOARD_ROWS; r += 1) {
@@ -7395,11 +7761,18 @@
           const name = champDisplayName(champ);
           const icons = getEntityIcons(champ, "champions", champ.id);
           const hexInfo = kbData?.hexBadgeByChamp?.get(champ.id) || null;
-          const titleText = hexInfo
-            ? `${name} (${champ.cost} vàng) · Ô ${coord} · Xếp ô: ${hexInfo.full}`
-            : `${name} (${champ.cost} vàng) · Ô ${coord}`;
           const cItems = itemMap.get(champ.id) || [];
           const showThreeStar = stage !== "early" && (starSet.has(champ.id) || starSet.has(cid));
+          const unitStar = resolveUnitStarFromMap(
+            starMap,
+            cid,
+            champ,
+            showThreeStar ? 3 : stage === "early" ? 1 : 2
+          );
+          const isStarReq = starReqSet.has(champ.id) || starReqSet.has(cid);
+          const titleText = hexInfo
+            ? `${name} (${unitStar}★ · ${champ.cost} vàng) · Ô ${coord} · Xếp ô: ${hexInfo.full}`
+            : `${name} (${unitStar}★ · ${champ.cost} vàng) · Ô ${coord}`;
           const roleTier = classifyRole(champ);
           const isTank = roleTier === 0;
           const isCarry = cItems.length >= 2 && !isTank;
@@ -7413,7 +7786,7 @@
               tabindex="0"
               role="button"
               title="${escapeHtml(titleText)}"
-              aria-label="${escapeHtml(name)} (${champ.cost} vàng) tại ô ${coord} — nhấn xem chi tiết"
+              aria-label="${escapeHtml(name)} (${unitStar} sao, ${champ.cost} vàng) tại ô ${coord} — nhấn xem chi tiết"
             >
               <img
                 src="${escapeHtml(icons.src)}"
@@ -7428,9 +7801,13 @@
             </div>
           `;
 
-          if (showThreeStar) {
-            overlayHtml += '<span class="hex-unit-stars" aria-label="Ưu tiên 3 sao">★★★</span>';
-          }
+          overlayHtml += renderHexStarBadgeHtml(unitStar, {
+            isReq: isStarReq,
+            title: isStarReq
+              ? `${name} ${unitStar}★ — Đóng góp vào điều kiện cấp sao mở khóa`
+              : `${name} — Mục tiêu ${unitStar} sao`,
+            ariaLabel: `${name}: ${unitStar} sao`,
+          });
           if (champ.is_unlockable) {
             overlayHtml += '<span class="hex-unit-role unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
           } else if (isCarry) {
@@ -7695,6 +8072,7 @@
       )
       .join("");
 
+    const compStarMap = computeCompStarLevelsClient(comp, "final");
     const coreEntries = Object.entries(comp.core_items || {});
     const coreItemsHtml = coreEntries.length
       ? coreEntries
@@ -7703,6 +8081,7 @@
             const canonId = champ ? champ.id : cid;
             const cName = champ ? champDisplayName(champ) : cid;
             const cIcons = getEntityIcons(champ, "champions", cid);
+            const cStar = resolveUnitStarFromMap(compStarMap, cid, champ, 2);
             const cProf = kbData?.profileByChamp?.get(canonId) || null;
             const itemsListHtml = (itemIds || [])
               .map((iid) => {
@@ -7772,7 +8151,7 @@
 
             return `
               <div class="core-item-champ" data-champ-id="${escapeHtml(canonId)}">
-                <button type="button" class="core-item-champ-head" data-champ-id="${escapeHtml(canonId)}" data-open-champ-modal="${escapeHtml(canonId)}" aria-label="Xem chi tiết tướng ${escapeHtml(cName)}">
+                <button type="button" class="core-item-champ-head" data-champ-id="${escapeHtml(canonId)}" data-open-champ-modal="${escapeHtml(canonId)}" aria-label="Xem chi tiết tướng ${escapeHtml(cName)} (${cStar} sao)">
                   <img
                     class="${costClass(champ?.cost || 1)}"
                     src="${escapeHtml(cIcons.src)}"
@@ -7784,6 +8163,7 @@
                     ${onlineAttrs(cIcons)}
                   >
                   <strong>${escapeHtml(cName)}</strong>
+                  ${renderInlineStarPillHtml(cStar)}
                   ${headTagHtml}
                 </button>
                 <div class="core-item-list">${itemsListHtml || '<span class="panel-meta">Linh hoạt</span>'}</div>
@@ -12374,6 +12754,12 @@
           `Gắn tối đa ${placed}/${selectedInfos.length} Ấn hợp lệ trên bàn cờ Cấp ${boardLevel} (tăng cấp hoặc dùng Vương Miện Chiến Thuật để gắn thêm Ấn dư)`
         );
       }
+      const starLevels = {};
+      for (const cid of uniqueIds) {
+        const ch = state.champById.get(cid);
+        const cost = ch ? safeCost(ch.cost) : 1;
+        starLevels[cid] = cost >= 5 ? ((coreItems[cid]?.length || 0) > 0 || boardLevel >= 9 ? 2 : 1) : 2;
+      }
       return {
         id,
         name,
@@ -12398,6 +12784,7 @@
         positioning,
         playstyle,
         is_synthesized: true,
+        star_levels: starLevels,
       };
     };
 
@@ -13055,6 +13442,19 @@
         0
       );
       const playstyle = maxCoreCost <= 3 && maxCoreCost > 0 ? "Reroll" : adapted.length >= 9 ? "Fast 9" : "Fast 8";
+      const effLvl = Math.max(targetLevel, adapted.length);
+      const baseStars = comp.star_levels && typeof comp.star_levels === "object" ? comp.star_levels : {};
+      const baseStarTargets = new Set(Array.isArray(comp.star_targets) ? comp.star_targets : []);
+      const recStarLevels = {};
+      for (const cid of adapted) {
+        if (baseStars[cid] != null) recStarLevels[cid] = clampStarLevel(baseStars[cid], 2);
+        else if (baseStarTargets.has(cid)) recStarLevels[cid] = 3;
+        else {
+          const ch = state.champById.get(cid);
+          const cost = ch ? safeCost(ch.cost) : 1;
+          recStarLevels[cid] = cost >= 5 ? (mergedCore[cid]?.length || effLvl >= 9 ? 2 : 1) : 2;
+        }
+      }
 
       candidates.push({
         id: `meta-${comp.id}`,
@@ -13068,7 +13468,7 @@
         avg_placement: comp.avg_placement,
         win_rate: comp.win_rate,
         top4_rate: comp.top4_rate,
-        target_level: Math.max(targetLevel, adapted.length),
+        target_level: effLvl,
         board_size: adapted.length,
         champions: adapted,
         core_items: mergedCore,
@@ -13084,6 +13484,7 @@
         positioning,
         playstyle,
         is_synthesized: false,
+        star_levels: recStarLevels,
       });
     }
 
@@ -13244,9 +13645,12 @@
     if (!rec) return;
 
     state.board.fill(null);
+    state.boardStars.clear();
+    state.builderBoardItems.clear();
     state.selectedHex = null;
     state.previewCompId = null;
 
+    const starMap = computeCompStarLevelsClient(rec, "final");
     const posMap = rec.positioning || {};
     const placedSet = new Set();
     for (const [cidRaw, hexRaw] of Object.entries(posMap)) {
@@ -13255,6 +13659,7 @@
       const idx = Number(hexRaw);
       if (state.champById.has(cid) && Number.isInteger(idx) && idx >= 0 && idx < BOARD_SIZE && !state.board[idx]) {
         state.board[idx] = cid;
+        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, 2));
         placedSet.add(cid);
       }
     }
@@ -13265,8 +13670,14 @@
       const slot = findOptimalEmptySlot(cid);
       if (slot !== -1) {
         state.board[slot] = cid;
+        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, 2));
         placedSet.add(cid);
       }
+    }
+
+    for (const cid of placedSet) {
+      const its = rec.core_items?.[cid] || [];
+      if (its.length) state.builderBoardItems.set(cid, its.slice(0, 3));
     }
 
     state.boardEmblems = state.selectedEmblems.slice();
@@ -13279,7 +13690,7 @@
     onBoardChanged();
 
     navigateTo("/builder");
-    showSyncToast(`Đã lắp "${rec.name}" cùng ${state.selectedEmblems.length} Ấn lên bàn cờ 4×7!`);
+    showSyncToast(`Đã lắp "${rec.name}" cùng ${state.selectedEmblems.length} Ấn và cấp sao từng tướng lên bàn cờ 4×7!`);
     if (window.innerWidth < 768) {
       switchMobileTab("panelBoard");
     }
@@ -13520,6 +13931,7 @@
           return cb - ca;
         });
 
+        const recStarMap = computeCompStarLevelsClient(rec, "final");
         const boardStripHtml = sortedUnits
           .map((cid) => {
             const ch = resolveChamp(cid);
@@ -13527,6 +13939,7 @@
             const name = ch ? champDisplayName(ch) : cid;
             const cIcons = getEntityIcons(ch, "champions", cid);
             const holder = holderByChamp.get(cid);
+            const unitStar = resolveUnitStarFromMap(recStarMap, cid, ch, 2);
             const items = (rec.core_items?.[cid] || []).filter(
               (iid) => !(holder?.emblem_ids || []).includes(iid)
             );
@@ -13558,10 +13971,11 @@
                 data-champ-id="${escapeHtml(resolvedId)}"
                 tabindex="0"
                 role="button"
-                aria-label="${escapeHtml(name)} (${ch?.cost || 1} vàng) — nhấn xem chi tiết"
+                aria-label="${escapeHtml(name)} (${unitStar} sao, ${ch?.cost || 1} vàng) — nhấn xem chi tiết"
               >
+                ${renderPortraitStarBadgeHtml(unitStar)}
                 ${holderBadgeHtml}
-                <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}">
+                <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}" title="${escapeHtml(name)} (${unitStar}★ · ${ch?.cost || 1} vàng)">
                   <img
                     src="${escapeHtml(cIcons.src)}"
                     alt="${escapeHtml(name)}"
@@ -13627,7 +14041,7 @@
             : `<span class="panel-meta">${escapeHtml(rec.playstyle)} · ${rec.board_size} tướng</span>`;
 
         const isHexOpen = state.expandedEmblemHexIds.has(rec.id);
-        const hexHtml = isHexOpen ? renderStaticHexBoardHtml(rec) : "";
+        const hexHtml = isHexOpen ? renderStaticHexBoardHtml(rec, { starLevels: recStarMap }) : "";
 
         return `
           <article class="emblem-rec-card ${isPrism ? "is-prismatic" : ""}">
@@ -13968,6 +14382,10 @@
       swapOut = null,
       collabChamps = [],
       coreItemsOverride = null,
+      unlockStarLevelsOverride = null,
+      starLevelsOverride = null,
+      starReqUnitsOverride = null,
+      starReqSummaryOverride = "",
       producerTip = "",
       roadmap = [],
       notes = [],
@@ -14031,6 +14449,97 @@
         coreItems.DA_BaronNashor19 = ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"].filter((i) => state.itemById.has(i));
       }
 
+      // Compute exact per-champion unlock & final star levels + summary
+      const fStars = {};
+      for (const cid of fBoard) {
+        if (starLevelsOverride && starLevelsOverride[cid] != null) {
+          fStars[cid] = clampStarLevel(starLevelsOverride[cid], 2);
+        } else {
+          const ch = state.champById.get(cid);
+          const cost = ch ? safeCost(ch.cost) : 1;
+          fStars[cid] = cost >= 5 ? (coreItems[cid]?.length || targetLevel >= 9 || cid === champId ? 2 : 1) : 2;
+        }
+      }
+      const uStars = {};
+      for (const cid of uBoard) {
+        if (unlockStarLevelsOverride && unlockStarLevelsOverride[cid] != null) {
+          uStars[cid] = clampStarLevel(unlockStarLevelsOverride[cid], 2);
+        } else if (champId === "DA_Smeech19") {
+          const ch = state.champById.get(cid);
+          const cost = ch ? safeCost(ch.cost) : 1;
+          if (cid === swapOut || (!coreItems[cid]?.length && cost <= 2) || (cost >= 5 && !coreItems[cid]?.length)) {
+            uStars[cid] = 1;
+          } else {
+            uStars[cid] = 2;
+          }
+        } else {
+          const ch = state.champById.get(cid);
+          const cost = ch ? safeCost(ch.cost) : 1;
+          if (fStars[cid] != null) {
+            uStars[cid] = cost >= 5 && !coreItems[cid]?.length ? 1 : fStars[cid];
+          } else {
+            uStars[cid] = cost >= 5 ? 1 : 2;
+          }
+        }
+      }
+
+      let starReqUnits = Array.isArray(starReqUnitsOverride)
+        ? starReqUnitsOverride.filter((c) => uBoard.includes(c) || fBoard.includes(c))
+        : [];
+      let starReqSummary = String(starReqSummaryOverride || "");
+
+      if (champId === "DA_Mordekaiser19" && !starReqSummary) {
+        const pkUnits = uBoard.filter(
+          (cid) => cid !== "DA_Mordekaiser19" && (state.champById.get(cid)?.traits || []).includes("DA_Pentakill19")
+        );
+        const byCost = pkUnits.slice().sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1));
+        for (const cid of byCost) {
+          if (pkUnits.reduce((s, u) => s + (uStars[u] || 1), 0) >= 9) break;
+          if ((uStars[cid] || 1) < 2) uStars[cid] = 2;
+        }
+        for (const cid of byCost) {
+          if (pkUnits.reduce((s, u) => s + (uStars[u] || 1), 0) >= 9) break;
+          if ((uStars[cid] || 1) < 3 && (state.champById.get(cid)?.cost || 1) <= 3) uStars[cid] = 3;
+        }
+        if (pkUnits.length) {
+          if (!starReqUnits.length) starReqUnits = pkUnits;
+          const totalPk = pkUnits.reduce((s, u) => s + (uStars[u] || 1), 0);
+          const parts = pkUnits.map((u) => `${champDisplayName(state.champById.get(u))} ${uStars[u] || 1}★`).join(" + ");
+          starReqSummary = `Tổng sao mở Mordekaiser: ${totalPk}★ / 9★ Pentakill (${parts})`;
+        }
+      } else if (champId === "DA_AkaliKDA19" && !starReqSummary) {
+        const kdaUnits = uBoard.filter(
+          (cid) => cid !== "DA_AkaliKDA19" && (state.champById.get(cid)?.traits || []).includes("DA_KDA19")
+        );
+        const byCost = kdaUnits.slice().sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1));
+        for (const cid of byCost) {
+          if (kdaUnits.reduce((s, u) => s + (uStars[u] || 1), 0) >= 12) break;
+          if ((uStars[cid] || 1) < 2) uStars[cid] = 2;
+        }
+        for (const cid of byCost) {
+          if (kdaUnits.reduce((s, u) => s + (uStars[u] || 1), 0) >= 12) break;
+          if ((uStars[cid] || 1) < 3 && (state.champById.get(cid)?.cost || 1) <= 3) uStars[cid] = 3;
+        }
+        if (kdaUnits.length) {
+          if (!starReqUnits.length) starReqUnits = kdaUnits;
+          const totalKda = kdaUnits.reduce((s, u) => s + (uStars[u] || 1), 0);
+          const parts = kdaUnits.map((u) => `${champDisplayName(state.champById.get(u))} ${uStars[u] || 1}★`).join(" + ");
+          starReqSummary = `Tổng sao mở Akali K/DA: ${totalKda}★ / 12★ K/DA (${parts})`;
+        }
+      } else if (champId === "DA_Aphelios19" && !starReqSummary) {
+        const gates = ["DA_Yone19", "DA_Alune19"].filter((c) => uBoard.includes(c) || fBoard.includes(c));
+        for (const g of gates) {
+          if (uStars[g] != null) uStars[g] = Math.max(2, uStars[g]);
+          if (fStars[g] != null) fStars[g] = Math.max(2, fStars[g]);
+        }
+        if (!starReqUnits.length) starReqUnits = gates;
+        starReqSummary = "Điều kiện cấp sao bắt buộc: Sở hữu Yone 2★ hoặc Alune 2★ để mở khóa Aphelios";
+      } else if (champId === "DA_Smeech19" && !starReqSummary) {
+        starReqSummary = "Không yêu cầu cấp sao mở khóa: Chỉ cần đủ 9/9 tộc/hệ không duy nhất ở Cấp 9 (tướng kẹp 1★ vẫn mở Smeech!)";
+      } else if (champId === "DA_Sona19" && !starReqSummary) {
+        starReqSummary = "Mục tiêu cấp sao: Dàn 5 Collab + Tank 2★ ở Cấp 8 để sống lâu farm 20 Cảm Hứng → lên Cấp 10 chốt Sona 2★";
+      }
+
       const positioning = autoPositionClient(fBoard, new Set(Object.keys(coreItems)));
       const swapOutName = swapOut && state.champById.has(swapOut) ? champDisplayName(state.champById.get(swapOut)) : "";
       const tgtName = champObj ? champDisplayName(champObj) : "";
@@ -14052,6 +14561,10 @@
         phase_badge: phaseBadge,
         unlock_board: uBoard,
         final_board: fBoard,
+        unlock_star_levels: uStars,
+        star_levels: fStars,
+        star_requirement_units: starReqUnits,
+        star_requirement_summary: starReqSummary,
         swap_out: swapOut,
         swap_out_name: swapOutName,
         swap_summary: swapSummary,
@@ -14119,6 +14632,10 @@
             finalBoard: bp.final_board,
             swapOut: bp.swap_out,
             coreItemsOverride: bp.core_items,
+            unlockStarLevelsOverride: bp.unlock_star_levels || null,
+            starLevelsOverride: bp.star_levels || null,
+            starReqUnitsOverride: bp.star_requirement_units || null,
+            starReqSummaryOverride: bp.star_requirement_summary || "",
             roadmap: bp.roadmap || [],
           })
         );
@@ -14248,6 +14765,10 @@
             finalBoard: bp.final_board || [],
             swapOut: bp.swap_out || null,
             coreItemsOverride: bp.core_items || null,
+            unlockStarLevelsOverride: bp.unlock_star_levels || null,
+            starLevelsOverride: bp.star_levels || null,
+            starReqUnitsOverride: bp.star_requirement_units || null,
+            starReqSummaryOverride: bp.star_requirement_summary || "",
             roadmap: bp.roadmap || [],
           })
         );
@@ -14274,6 +14795,7 @@
             unlockBoard: cIds,
             finalBoard: cIds,
             coreItemsOverride: comp.core_items || null,
+            starLevelsOverride: comp.star_levels || null,
             roadmap: [
               comp.early_game || `Xây khung sớm hướng tới ${comp.name}.`,
               `Đánh giá Meta: Hạng TB ${formatNumber(comp.avg_placement, 2)} · Top 4 ${formatPercent(comp.top4_rate, 1)} · Win ${formatPercent(comp.win_rate, 1)}.`,
@@ -14373,32 +14895,52 @@
   function loadUnlockPlanOntoBoard(planId) {
     const plan = (state.unlockPlanData?.plans || []).find((p) => p.id === planId);
     if (!plan) return;
-    const activePhase = state.unlockPlanBoardView.get(planId) || "final";
+    const hasTwoBoards =
+      plan.unlock_board?.length &&
+      plan.final_board?.length &&
+      plan.unlock_board.join(",") !== plan.final_board.join(",");
+    const defaultPhase = new Set(["mordekaiser", "akali_kda", "aphelios"]).has(state.unlockPlanData?.target) ? "unlock" : "final";
+    const activePhase = hasTwoBoards ? state.unlockPlanBoardView.get(planId) || defaultPhase : "final";
     const champs = activePhase === "unlock" && plan.unlock_board?.length ? plan.unlock_board : plan.final_board || [];
+    const activeStarMap =
+      activePhase === "unlock" && plan.unlock_star_levels && Object.keys(plan.unlock_star_levels).length
+        ? plan.unlock_star_levels
+        : plan.star_levels && Object.keys(plan.star_levels).length
+          ? plan.star_levels
+          : computeCompStarLevelsClient({ champions: champs, core_items: plan.core_items, target_level: plan.target_level }, "final");
+
     state.board.fill(null);
+    state.boardStars.clear();
+    state.builderBoardItems.clear();
     state.selectedHex = null;
     state.previewCompId = null;
 
     const usedSlots = new Set();
     const pos = activePhase === "final" ? plan.positioning || {} : autoPositionClient(champs, new Set(Object.keys(plan.core_items || {})));
     for (const cid of champs) {
+      const ch = resolveChamp(cid);
+      const star = resolveUnitStarFromMap(activeStarMap, cid, ch, 2);
       const slot = Number(pos[cid]);
       if (Number.isInteger(slot) && slot >= 0 && slot < BOARD_SIZE && !usedSlots.has(slot)) {
         state.board[slot] = cid;
+        state.boardStars.set(cid, star);
         usedSlots.add(slot);
       } else {
         const fb = findOptimalEmptySlot(cid);
         if (fb !== -1) {
           state.board[fb] = cid;
+          state.boardStars.set(cid, star);
           usedSlots.add(fb);
         }
       }
+      const its = plan.core_items?.[cid] || [];
+      if (its.length) state.builderBoardItems.set(cid, its.slice(0, 3));
     }
     state.level = Math.min(10, Math.max(6, Number(plan.target_level) || champs.length || 9));
     if (dom.levelSelect) dom.levelSelect.value = String(state.level);
     onBoardChanged();
     navigateTo("/builder");
-    showSyncToast(`Đã lắp "${plan.name}" lên bàn cờ 4×7!`);
+    showSyncToast(`Đã lắp "${plan.name}" kèm cấp sao từng tướng lên bàn cờ 4×7!`);
     if (window.innerWidth < 768) switchMobileTab("panelBoard");
   }
 
@@ -14614,18 +15156,38 @@
     }
 
     const allEmbInfoMap = new Map(listEmblemInfosClient().map((e) => [e.id, e]));
+    const STAR_UNLOCK_DEFAULT_TARGETS = new Set(["mordekaiser", "akali_kda", "aphelios"]);
+    const selectedEmbTraitCounts = new Map();
+    for (const eid of state.unlockEmblems || []) {
+      const info = allEmbInfoMap.get(eid);
+      if (info?.trait_id) {
+        selectedEmbTraitCounts.set(info.trait_id, (selectedEmbTraitCounts.get(info.trait_id) || 0) + 1);
+      }
+    }
+
     dom.unlockResultsList.innerHTML = planData.plans
       .map((plan) => {
         const hasTwoBoards =
           plan.unlock_board?.length &&
           plan.final_board?.length &&
           plan.unlock_board.join(",") !== plan.final_board.join(",");
-        const activePhase = hasTwoBoards ? state.unlockPlanBoardView.get(plan.id) || "final" : "final";
+        const defaultPhase = STAR_UNLOCK_DEFAULT_TARGETS.has(planData.target) ? "unlock" : "final";
+        const activePhase = hasTwoBoards ? state.unlockPlanBoardView.get(plan.id) || defaultPhase : "final";
         const shownChamps = activePhase === "unlock" ? plan.unlock_board : plan.final_board;
         const activeCode =
           activePhase === "unlock"
             ? buildTeamPlannerCode(plan.unlock_board, plan.unlock_planner_code)
             : buildTeamPlannerCode(plan.final_board, plan.team_planner_code);
+
+        const activeStarMap =
+          activePhase === "unlock" && plan.unlock_star_levels && Object.keys(plan.unlock_star_levels).length
+            ? plan.unlock_star_levels
+            : plan.star_levels && Object.keys(plan.star_levels).length
+              ? plan.star_levels
+              : computeCompStarLevelsClient({ champions: shownChamps, core_items: plan.core_items, target_level: plan.target_level }, "final");
+        const starReqSet = new Set(
+          activePhase === "unlock" || !hasTwoBoards ? plan.star_requirement_units || [] : []
+        );
 
         const collabSet = new Set(plan.collab_champions || []);
         const holderByChamp = new Map((plan.emblem_holders || []).map((h) => [h.champion_id, h]));
@@ -14639,6 +15201,15 @@
             const holder = holderByChamp.get(cid);
             const items = (plan.core_items?.[cid] || []).filter((iid) => !(holder?.emblem_ids || []).includes(iid));
             const isCollabUnit = collabSet.has(cid) || cid === "DA_Sona19";
+            const unitStar = resolveUnitStarFromMap(activeStarMap, cid, ch, 2);
+            const isStarReq = starReqSet.has(cid) || starReqSet.has(resolvedId);
+            const starBadgeHtml = renderPortraitStarBadgeHtml(unitStar, {
+              isReq: isStarReq,
+              title: isStarReq
+                ? `${nm} ${unitStar}★ — Đóng góp vào điều kiện cấp sao mở khóa`
+                : `${nm} — Cấp ${unitStar} sao`,
+              ariaLabel: `${nm}: ${unitStar} sao`,
+            });
             const holderBadgeHtml = holder
               ? `<span class="emblem-holder-badge" title="Cầm ${escapeHtml(holder.emblem_names.join(" + "))}">${holder.emblem_ids
                   .map((eid) => {
@@ -14663,16 +15234,17 @@
               : "";
             return `
               <div
-                class="emblem-unit-tile ${holder ? "is-holder" : ""}"
+                class="emblem-unit-tile ${holder ? "is-holder" : ""} ${isStarReq ? "is-star-req-unit" : ""}"
                 data-tooltip-champ="${escapeHtml(resolvedId)}"
                 data-champ-id="${escapeHtml(resolvedId)}"
                 tabindex="0"
                 role="button"
-                aria-label="${escapeHtml(nm)} (${ch?.cost || 1} vàng) — nhấn xem chi tiết"
+                aria-label="${escapeHtml(nm)} (${unitStar} sao, ${ch?.cost || 1} vàng)${isStarReq ? " · Tính vào mốc sao mở khóa" : ""} — nhấn xem chi tiết"
               >
+                ${starBadgeHtml}
                 ${holderBadgeHtml}
                 ${collabTagHtml}
-                <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}">
+                <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}" title="${escapeHtml(nm)} (${unitStar}★ · ${ch?.cost || 1} vàng)${isStarReq ? " · Tính vào mốc sao mở khóa" : ""}">
                   <img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(nm)}" width="44" height="44" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>
                 </div>
                 ${itemsHtml}
@@ -14703,6 +15275,20 @@
           ? `<div class="unlock-producer-tip"><strong>Gợi ý Nhà Sản Xuất (Sona):</strong> ${escapeHtml(plan.producer_tip)}</div>`
           : "";
 
+        const totalShownStars = shownChamps.reduce((acc, cid) => acc + resolveUnitStarFromMap(activeStarMap, cid, resolveChamp(cid), 2), 0);
+        const rawStarSummary = String(plan.star_requirement_summary || "").trim();
+        const isNoStarReq = rawStarSummary.startsWith("Không yêu cầu cấp sao");
+        const starSummaryText =
+          activePhase === "final" && hasTwoBoards && starReqSet.size === 0 && rawStarSummary && !isNoStarReq && STAR_UNLOCK_DEFAULT_TARGETS.has(planData.target)
+            ? `Khung Chốt Đội Hình (Tổng ${totalShownStars}★): Đã mở khóa xong — nâng toàn đội lên cấp sao hiển thị trên từng tướng · (${rawStarSummary})`
+            : rawStarSummary || `Tổng cấp sao khung đang xem: ${totalShownStars}★ (${shownChamps.length} tướng)`;
+        const starSummaryHtml = `
+          <div class="unlock-star-summary ${isNoStarReq ? "is-no-star-req" : ""}" role="note">
+            <span class="unlock-star-summary-icon" aria-hidden="true">${isNoStarReq ? "1★ OK" : "★ SAO"}</span>
+            <span>${escapeHtml(starSummaryText)}</span>
+          </div>
+        `;
+
         const swapOrToggleHtml =
           hasTwoBoards || plan.swap_summary
             ? `
@@ -14720,7 +15306,11 @@
             `
             : "";
 
-        const traitsHtml = normalizeAndSortTraitSummaries(plan.traits || [])
+        const displayTraitsRaw =
+          activePhase === "unlock" && hasTwoBoards
+            ? computeTraitsWithEmblemsClient(shownChamps, selectedEmbTraitCounts)
+            : plan.traits || [];
+        const traitsHtml = normalizeAndSortTraitSummaries(displayTraitsRaw)
           .filter((t) => t.active_breakpoint != null || t.style > 0)
           .slice(0, 8)
           .map((t) => renderTraitChipHexHtml(t, { compact: true }))
@@ -14732,10 +15322,17 @@
         const hexPreviewObj = {
           champions: shownChamps,
           core_items: plan.core_items || {},
+          star_levels: activeStarMap,
+          star_requirement_units: Array.from(starReqSet),
           positioning:
             activePhase === "final" ? plan.positioning || {} : autoPositionClient(shownChamps, new Set(Object.keys(plan.core_items || {}))),
         };
-        const hexHtml = isHexOpen ? renderStaticHexBoardHtml(hexPreviewObj) : "";
+        const hexHtml = isHexOpen
+          ? renderStaticHexBoardHtml(hexPreviewObj, {
+              starLevels: activeStarMap,
+              starReqUnits: Array.from(starReqSet),
+            })
+          : "";
 
         return `
           <article class="unlock-plan-card">
@@ -14756,10 +15353,11 @@
             ${nuBoxHtml}
             ${producerHtml}
             ${swapOrToggleHtml}
+            ${starSummaryHtml}
 
             <div class="emblem-rec-traits">${traitsHtml}</div>
 
-            <div class="emblem-board-strip" aria-label="Danh sách tướng trong ${escapeHtml(plan.name)}">
+            <div class="emblem-board-strip" aria-label="Danh sách tướng và cấp sao trong ${escapeHtml(plan.name)}">
               ${unitTilesHtml}
             </div>
 
@@ -15384,7 +15982,15 @@
               state.board[toHex] = session.champId;
               state.board[existingIdx] = temp;
             } else {
+              const overwritten = state.board[toHex];
+              if (overwritten && overwritten !== session.champId) {
+                state.boardStars.delete(overwritten);
+                state.builderBoardItems.delete(overwritten);
+              }
               state.board[toHex] = session.champId;
+              if (!state.boardStars.has(session.champId)) {
+                state.boardStars.set(session.champId, 1);
+              }
             }
           }
           state.selectedHex = null;
@@ -16095,6 +16701,7 @@
     const existingIdx = state.board.indexOf(cid);
     if (existingIdx !== -1) {
       state.board[existingIdx] = null;
+      state.boardStars.delete(cid);
       state.builderBoardItems.delete(cid);
       onBoardChanged();
       return;
@@ -16102,6 +16709,7 @@
     const slot = findOptimalEmptySlot(cid);
     if (slot !== -1) {
       state.board[slot] = cid;
+      if (!state.boardStars.has(cid)) state.boardStars.set(cid, 1);
       onBoardChanged();
     }
   });
@@ -16198,6 +16806,7 @@
   dom.autoPositionBtn.addEventListener("click", autoArrangeBoard);
   dom.clearBoardBtn.addEventListener("click", () => {
     state.board.fill(null);
+    state.boardStars.clear();
     state.builderBoardItems.clear();
     state.builderHighlightedHexes.clear();
     state.builderLockedTipKey = null;
@@ -16221,6 +16830,21 @@
       syncBoardPreferenceButtons();
     });
   }
+  if (dom.builderStarBar) {
+    dom.builderStarBar.addEventListener("click", (e) => {
+      const selStarBtn = e.target.closest("[data-set-selected-star]");
+      if (selStarBtn) {
+        const starVal = Number(selStarBtn.dataset.setSelectedStar);
+        const targetCid = selStarBtn.dataset.targetChamp || (state.selectedHex !== null ? state.board[state.selectedHex] : null);
+        if (targetCid) setBoardChampStar(targetCid, starVal);
+        return;
+      }
+      const allBtn = e.target.closest("[data-set-all-stars]");
+      if (allBtn) {
+        setAllBoardStars(Number(allBtn.dataset.setAllStars));
+      }
+    });
+  }
   dom.clearPreviewBtn.addEventListener("click", () => {
     state.previewCompId = null;
     renderHexBoard();
@@ -16228,13 +16852,14 @@
   });
 
   dom.hexBoard.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".hex-remove-btn")) return;
+    if (e.target.closest(".hex-remove-btn") || e.target.closest(".hex-unit-stars--interactive")) return;
     const unitBtn = e.target.closest(".hex-unit-btn[data-hex-index]");
     if (!unitBtn) return;
     startPointerTracking(e, unitBtn.dataset.champId, Number(unitBtn.dataset.hexIndex));
   });
 
   dom.hexBoard.addEventListener("dblclick", (e) => {
+    if (e.target.closest(".hex-unit-stars--interactive")) return;
     const unitBtn = e.target.closest(".hex-unit-btn[data-champ-id]");
     if (unitBtn) {
       openChampionModal(unitBtn.dataset.champId, unitBtn);
@@ -16244,12 +16869,24 @@
   dom.hexBoard.addEventListener("click", (e) => {
     if (Date.now() < suppressNextClickUntil) return;
 
+    const starBtn = e.target.closest(".hex-unit-stars--interactive[data-cycle-star-hex]");
+    if (starBtn) {
+      e.stopPropagation();
+      const hexIdx = Number(starBtn.dataset.cycleStarHex);
+      const cid = starBtn.dataset.champId || state.board[hexIdx];
+      if (cid) cycleBoardChampStar(cid);
+      return;
+    }
+
     const removeBtn = e.target.closest(".hex-remove-btn[data-remove-hex]");
     if (removeBtn) {
       const idx = Number(removeBtn.dataset.removeHex);
       const removedId = state.board[idx];
       state.board[idx] = null;
-      if (removedId) state.builderBoardItems.delete(removedId);
+      if (removedId) {
+        state.boardStars.delete(removedId);
+        state.builderBoardItems.delete(removedId);
+      }
       if (state.selectedHex === idx) state.selectedHex = null;
       onBoardChanged();
       return;
@@ -16292,12 +16929,19 @@
     else if (e.key === "ArrowLeft") nextIdx = r * BOARD_COLS + Math.max(0, c - 1);
     else if (e.key === "ArrowDown") nextIdx = Math.min(BOARD_ROWS - 1, r + 1) * BOARD_COLS + c;
     else if (e.key === "ArrowUp") nextIdx = Math.max(0, r - 1) * BOARD_COLS + c;
-    else if (e.key === "Delete" || e.key === "Backspace") {
+    else if ((e.key === "1" || e.key === "2" || e.key === "3") && state.board[idx]) {
+      e.preventDefault();
+      setBoardChampStar(state.board[idx], Number(e.key));
+      return;
+    } else if (e.key === "Delete" || e.key === "Backspace") {
       if (state.board[idx]) {
         e.preventDefault();
         const removedId = state.board[idx];
         state.board[idx] = null;
-        if (removedId) state.builderBoardItems.delete(removedId);
+        if (removedId) {
+          state.boardStars.delete(removedId);
+          state.builderBoardItems.delete(removedId);
+        }
         if (state.selectedHex === idx) state.selectedHex = null;
         onBoardChanged();
         const refocus = dom.hexBoard.querySelector(`.hex-cell[data-hex-index="${idx}"] button`);
@@ -21063,6 +21707,8 @@
     if (!pt) return;
 
     state.board.fill(null);
+    state.boardStars.clear();
+    state.builderBoardItems.clear();
     state.selectedHex = null;
     state.previewCompId = null;
 
@@ -21071,6 +21717,10 @@
       const champ = resolveChamp(u.id) || resolveChamp(u.name);
       if (champ && !loadedIds.includes(champ.id)) {
         loadedIds.push(champ.id);
+        state.boardStars.set(champ.id, clampStarLevel(u.star, 1));
+        if (Array.isArray(u.items) && u.items.length) {
+          state.builderBoardItems.set(champ.id, u.items.slice(0, 3));
+        }
       }
     }
     loadedIds.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));
@@ -21083,7 +21733,7 @@
     onBoardChanged();
 
     navigateTo("/builder");
-    showSyncToast(`Đã lắp đội hình Top #${pt.placement} (${pt.game_name}) lên bàn cờ 4×7!`);
+    showSyncToast(`Đã lắp đội hình Top #${pt.placement} (${pt.game_name}) kèm cấp sao lên bàn cờ 4×7!`);
     if (window.innerWidth < 768) {
       switchMobileTab("panelBoard");
     }
@@ -21345,6 +21995,8 @@
     if (!match) return;
 
     state.board.fill(null);
+    state.boardStars.clear();
+    state.builderBoardItems.clear();
     state.selectedHex = null;
     state.previewCompId = null;
 
@@ -21353,6 +22005,10 @@
       const champ = resolveChamp(u.id) || resolveChamp(u.name);
       if (champ && !loadedIds.includes(champ.id)) {
         loadedIds.push(champ.id);
+        state.boardStars.set(champ.id, clampStarLevel(u.star, 1));
+        if (Array.isArray(u.items) && u.items.length) {
+          state.builderBoardItems.set(champ.id, u.items.slice(0, 3));
+        }
       }
     }
     loadedIds.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));

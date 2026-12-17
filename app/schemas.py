@@ -146,6 +146,7 @@ class Comp(BaseModel):
     playstyle: str = ""
     difficulty: str = ""
     star_targets: list[str] = Field(default_factory=list)
+    star_levels: dict[str, int] = Field(default_factory=dict)
     early_board: dict[str, int] = Field(default_factory=dict)
     mid_board: dict[str, int] = Field(default_factory=dict)
     item_holders: list[dict[str, Any]] = Field(default_factory=list)
@@ -745,6 +746,7 @@ class EmblemCompRecommendation(BaseModel):
     team_planner_code: str = ""
     playstyle: str = "Thuần hệ"
     is_synthesized: bool = False
+    star_levels: dict[str, int] = Field(default_factory=dict)
 
 
 class EmblemAdvisorResponse(BaseModel):
@@ -782,6 +784,10 @@ class UnlockPlanCard(BaseModel):
     phase_badge: str = ""
     unlock_board: list[str] = Field(default_factory=list)
     final_board: list[str] = Field(default_factory=list)
+    unlock_star_levels: dict[str, int] = Field(default_factory=dict)
+    star_levels: dict[str, int] = Field(default_factory=dict)
+    star_requirement_units: list[str] = Field(default_factory=list)
+    star_requirement_summary: str = ""
     swap_out: str | None = None
     swap_out_name: str = ""
     swap_summary: str = ""
