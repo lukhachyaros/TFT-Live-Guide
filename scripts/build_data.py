@@ -302,6 +302,22 @@ def main() -> int:
     missing_rich = sum(1 for a in static_dict["augments"] if not a.get("desc_rich"))
     if missing_rich:
         raise SystemExit(f"Expected all augments to have desc_rich populated ({missing_rich} missing)")
+    missing_trait_desc = sum(1 for t in static_dict["traits"] if not t.get("description_vi") or not t.get("desc_rich"))
+    if missing_trait_desc:
+        raise SystemExit(f"Expected all traits to have description_vi & desc_rich ({missing_trait_desc} missing)")
+    missing_trait_effects = sum(
+        1 for t in static_dict["traits"] if len(t.get("breakpoints") or []) >= 2 and not t.get("effects")
+    )
+    if missing_trait_effects:
+        raise SystemExit(
+            f"Expected all multi-breakpoint traits to have effects populated ({missing_trait_effects} missing)"
+        )
+    missing_item_desc = sum(1 for i in static_dict["items"] if not i.get("desc_vi") or not i.get("desc_rich"))
+    if missing_item_desc:
+        raise SystemExit(f"Expected all items to have desc_vi & desc_rich ({missing_item_desc} missing)")
+    items_with_stats = sum(1 for i in static_dict["items"] if i.get("stats"))
+    if items_with_stats < 140:
+        raise SystemExit(f"Expected >= 140 items with parsed base stats, got {items_with_stats}")
     missing_rec = sum(
         1 for entry in kb_payload["champion_bis"].values() if not entry.get("recommended_items")
     )

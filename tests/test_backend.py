@@ -4548,5 +4548,319 @@ class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
         self.assertIn("9★", morde_bp.get("star_requirement_summary", ""))
 
 
+class Round3TraitAndItemTooltipTests(unittest.TestCase):
+    """Verify Round-3 piecewise-linear curve parser, all 50 traits, and all 176 items with base stats."""
+
+    ALLOWED_RICH_TAGS: frozenset[str] = frozenset(
+        {"gold", "ad", "ap", "hp", "shield", "armor", "mr", "as", "mana", "crit", "true", "kw", "stat"}
+    )
+
+    def _assert_clean_tooltip_text(self, label: str, plain: str, rich: str) -> None:
+        self.assertTrue(plain, f"{label}: plain text must be non-empty")
+        self.assertTrue(rich, f"{label}: desc_rich must be non-empty")
+        for bad_label, pat in (
+            ("brace leak", r"\{|\}"),
+            ("at-var leak", r"@[A-Za-z0-9_]+@"),
+            ("xml tag leak", r"<[^>]+>"),
+            ("NBSP leak", r"\xa0"),
+        ):
+            self.assertIsNone(re.search(pat, plain), f"{label}: {bad_label} in {plain!r}")
+            self.assertIsNone(re.search(pat, rich), f"{label}: {bad_label} in {rich!r}")
+
+        tag_re = re.compile(r"\[(/?)(" + "|".join(sorted(self.ALLOWED_RICH_TAGS)) + r")\]")
+        stack: list[str] = []
+        for slash, tag in tag_re.findall(rich):
+            if not slash:
+                self.assertEqual(stack, [], f"{label}: nested tag [{tag}] inside {stack}")
+                stack.append(tag)
+            else:
+                self.assertTrue(stack and stack[-1] == tag, f"{label}: unbalanced [/{tag}]")
+                stack.pop()
+        self.assertEqual(stack, [], f"{label}: unclosed rich tags {stack}")
+        self.assertEqual(tag_re.sub("", rich), plain, f"{label}: stripped desc_rich drifted from plain text")
+
+    def test_curve_interpolation_formats_icons_and_legacy_enrichment(self) -> None:
+        from app.static_data import (
+            _extract_curve_series,
+            _format_number,
+            clean_tft_text,
+            parse_item_stats,
+        )
+
+        # Piecewise-linear interpolation between knots & endpoint clamping
+        self.assertAlmostEqual(_extract_curve_series({"A": [[0, 0], [2, 0.5], [3, 0.8]]}, None, "A", column=1)[0], 0.25)
+        self.assertAlmostEqual(_extract_curve_series({"R": [[1, 0.15], [3, 0.25], [4, 0.35]]}, None, "R", column=2)[0], 0.20)
+        self.assertAlmostEqual(_extract_curve_series({"D": [[1, 0.12], [3, 0.20], [4, 0.22]]}, None, "D", column=2)[0], 0.16)
+        self.assertAlmostEqual(_extract_curve_series({"G": [[0, 0], [1, 2], [3, 4]]}, None, "G", column=2)[0], 3.0)
+        self.assertAlmostEqual(_extract_curve_series({"H": [[0, 0], [1, 100], [3, 200], [4, 350]]}, None, "H", column=2)[0], 150.0)
+        self.assertAlmostEqual(_extract_curve_series({"S": [[0, 0], [1, 0.05], [2, 0.08], [4, 0.22]]}, None, "S", column=3)[0], 0.15)
+        self.assertAlmostEqual(_extract_curve_series({"E": [[0, 0], [2, 0.5]]}, None, "E", column=1)[0], 0.25)
+        self.assertAlmostEqual(_extract_curve_series({"M": [[0, 0], [2, 2]]}, None, "M", column=1)[0], 1.0)
+        # Baron Nashor 1/2/3-star series without explicit column
+        baron_series = _extract_curve_series({"Steal": [[1, 0.05], [3, 0.3], [4, 0.3]]}, None, "Steal")
+        self.assertEqual([round(x, 4) for x in baron_series], [0.05, 0.175, 0.3])
+        # Case-insensitive curveTable precedence over stale curveValues
+        self.assertEqual(
+            _extract_curve_series({"ArmorForTanksandFighters": [[1, 35]]}, {"ArmorForTanksAndFighters": [[1, 85]]}, "ArmorForTanksAndFighters", column=1),
+            [35.0],
+        )
+
+        # Formats: minus1, percentMinusOne, invertedPercent
+        self.assertEqual(_format_number(1.25, "minus1"), "25%")
+        self.assertEqual(_format_number(1.08, "percentMinusOne"), "8%")
+        self.assertEqual(_format_number(0.9, "invertedPercent"), "10%")
+        self.assertEqual(_format_number(0.82, "invertedPercent"), "18%")
+
+        # Icon preservation without double-printing & range deduplication
+        jug_txt = clean_tft_text(
+            '(2) <TFTCurveTable row="Min" format="percent" column="1" icon="icon.Dura"/> - <TFTCurveTable row="Max" format="percent" column="1" icon="icon.Dura"/>',
+            curve_table={"Min": [[1, 0.18]], "Max": [[1, 0.25]]},
+        )
+        self.assertEqual(jug_txt, "(2) 18% - 25% Chống Chịu")
+
+        bg_txt = clean_tft_text(
+            '(2) <TFTCurveTable row="Def" column="1" icon="icon.Armor, icon.MR"/>',
+            curve_table={"Def": [[1, 22]]},
+        )
+        self.assertEqual(bg_txt, "(2) 22 Giáp & Kháng Phép")
+
+        comp_txt = clean_tft_text(
+            '<img id="Icon.AD"/> +<TFTCurveTable row="AD" format="percent"/> Sức Mạnh Công Kích',
+            curve_table={"AD": [[1, 0.1]]},
+        )
+        self.assertEqual(comp_txt, "+10% Sức Mạnh Công Kích")
+
+        # Runtime counter & template brace cleanup
+        mf_clean = clean_tft_text(
+            'Ghi nhận sát thương.\n\nĐiểm Hiện Tại: <TFTAttribute attributeID="TFTTraitAttributes.Stack"/>\n'
+            '{Set19.Unit.MissFortune.Tooltip.NextBreakpoint}\nVàng đã thu được: <TFTAttribute attributeId="TFTItemAttributes.Stack"/>\n'
+            'Hồi Máu Đồng Minh: <TFTAttribute attributeID="TFTCalculationAttributes.HealthCalc1"/>',
+        )
+        self.assertEqual(mf_clean, "Ghi nhận sát thương.")
+
+        # Item statLine parsing (attributeValues + invertedPercent + percentMinusOne)
+        parsed_stats = parse_item_stats(
+            '<TFTAttribute attributeId="TFTCalculationAttributes.HealthCalc1" icon="icon.Health" fallbackRow="Base_Health"/> '
+            '<TFTCurveTable row="IncomingDmgMod" icon="icon.Dura" format="invertedPercent"/> '
+            '<TFTCurveTable row="DamageAmp" icon="icon.DamageAmp" format="percentMinusOne"/>',
+            curve_table={"Base_Health": [[1, 300]], "IncomingDmgMod": [[1, 0.9]], "DamageAmp": [[1, 1.08]]},
+            attr_values={"TFTCalculationAttributes.HealthCalc1": [300, 300, 300, 300]},
+        )
+        self.assertEqual([(s["key"], s["value"]) for s in parsed_stats], [("hp", "+300"), ("dura", "+10%"), ("dmgamp", "+8%")])
+
+        # Legacy snapshot without desc_rich / is_unique / associated_traits enriches cleanly
+        legacy_cat = StaticCatalog.from_snapshot_dict(
+            {
+                "set": 19,
+                "patch": "19.2",
+                "champions": [],
+                "traits": [
+                    {
+                        "id": "DA_Arcanist19",
+                        "name": "Pháp Sư",
+                        "name_en": "Arcanist",
+                        "name_vi": "Pháp Sư",
+                        "breakpoints": [2, 4, 6],
+                        "icon_url": "/static/assets/traits/DA_Arcanist19.webp",
+                        "description": "Nhận 25%\xa0SMPT.",
+                        "description_vi": "Nhận 25%\xa0SMPT.",
+                        "effects": [{"min_units": 2, "style": 1, "label": "2", "desc_vi": "12% SMPT"}],
+                    }
+                ],
+                "items": [
+                    {
+                        "id": "DA_Arcanist19_Emblem",
+                        "name": "Ấn Pháp Sư",
+                        "name_en": "Arcanist Emblem",
+                        "name_vi": "Ấn Pháp Sư",
+                        "icon_url": "/static/assets/items/DA_Arcanist19_Emblem.webp",
+                        "desc": "Chủ sở hữu nhận thêm tộc/hệ Pháp Sư.\n\nDuy nhất - chỉ 1 mỗi tướng",
+                        "desc_vi": "Chủ sở hữu nhận thêm tộc/hệ Pháp Sư.\n\nDuy nhất - chỉ 1 mỗi tướng",
+                        "category": "emblem",
+                    },
+                    {
+                        "id": "DA_RadiantLuckyItemChest",
+                        "name": "Rương Ánh Sáng",
+                        "name_en": "Radiant Lucky Item Chest",
+                        "name_vi": "Rương Ánh Sáng",
+                        "icon_url": "/static/assets/items/DA_RadiantLuckyItemChest.webp",
+                        "desc": "Mở rương.",
+                        "desc_vi": "Mở rương.",
+                        "category": "radiant",
+                    },
+                ],
+                "augments": [],
+            }
+        )
+        tr = legacy_cat.traits["DA_Arcanist19"]
+        self.assertIn("[ap]25% SMPT[/ap]", tr.desc_rich)
+        self.assertIn("[ap]12% SMPT[/ap]", tr.effects[0].desc_rich)
+        emb = legacy_cat.items["DA_Arcanist19_Emblem"]
+        self.assertTrue(emb.is_unique)
+        self.assertEqual(emb.associated_traits, ["DA_Arcanist19"])
+        self.assertTrue(emb.desc_rich)
+        self.assertEqual(legacy_cat.items["DA_RadiantLuckyItemChest"].category, "consumable")
+
+    def test_all_50_traits_have_complete_breakpoint_rows_and_clean_descriptions(self) -> None:
+        snap_path = Settings.from_env().snapshot_dir / "static_set19.json"
+        catalog = load_static_snapshot(snap_path, env="live")
+        self.assertEqual(len(catalog.traits), 50)
+
+        for tid, trait in catalog.traits.items():
+            self._assert_clean_tooltip_text(f"trait:{tid}", trait.description_vi, trait.desc_rich)
+            if len(trait.breakpoints) >= 2:
+                self.assertTrue(trait.effects, f"{tid}: multi-breakpoint trait missing effects[]")
+            for idx, eff in enumerate(trait.effects):
+                self.assertGreater(eff.min_units, 0, f"{tid}: eff[{idx}] min_units <= 0")
+                self.assertTrue(eff.label, f"{tid}: eff[{idx}] missing label")
+                self._assert_clean_tooltip_text(f"trait:{tid}:eff[{idx}]", eff.desc_vi, eff.desc_rich)
+                self.assertNotIn("chuck it in", eff.desc_vi.lower())
+
+        # Verify exact interpolated & special Set 19 trait breakpoints
+        jug = catalog.traits["DA_Juggernaut19"]
+        self.assertEqual([e.desc_vi for e in jug.effects], ["18% - 25% Chống Chịu", "28% - 35% Chống Chịu", "35% - 48% Chống Chịu"])
+
+        arc = catalog.traits["DA_Arcanist19"]
+        self.assertIn("25% SMPT", arc.effects[0].desc_vi)
+        self.assertIn("50% SMPT", arc.effects[1].desc_vi)
+        self.assertIn("80% SMPT", arc.effects[2].desc_vi)
+
+        ren = catalog.traits["DA_Renegade19"]
+        self.assertIn("15% Tỉ Lệ Chí Mạng", ren.effects[0].desc_vi)
+        self.assertIn("20% Tỉ Lệ Chí Mạng", ren.effects[1].desc_vi)
+        self.assertIn("16% Sát Thương Chí Mạng", ren.effects[1].desc_vi)
+        self.assertIn("25% Tỉ Lệ Chí Mạng", ren.effects[2].desc_vi)
+        self.assertIn("35% Tỉ Lệ Chí Mạng", ren.effects[3].desc_vi)
+        self.assertIn("10% Chống Chịu", ren.effects[3].desc_vi)
+
+        bg = catalog.traits["DA_Bodyguard19"]
+        self.assertEqual([e.desc_vi for e in bg.effects], ["22 Giáp & Kháng Phép", "55 Giáp & Kháng Phép", "105 Giáp & Kháng Phép"])
+
+        kda = catalog.traits["DA_KDA19"]
+        self.assertEqual(len(kda.effects), 7)
+        self.assertEqual(kda.effects[3].label, "10★")
+        self.assertIn("25%", kda.effects[3].desc_vi)
+
+        beach = catalog.traits["DA_OceanSong19"]
+        self.assertEqual([e.min_units for e in beach.effects], [3, 5, 7])
+        self.assertIn("25% Tốc Độ Đánh", beach.effects[0].desc_vi)
+        self.assertIn("5 Năng Lượng", beach.effects[0].desc_vi)
+        self.assertIn("45% Tốc Độ Đánh", beach.effects[1].desc_vi)
+        self.assertIn("20% Máu", beach.effects[2].desc_vi)
+        self.assertIn("30 Năng Lượng", beach.effects[2].desc_vi)
+
+        hs = catalog.traits["DA_Heartsteel19"]
+        self.assertEqual([e.min_units for e in hs.effects], [1, 3, 5, 7, 7])
+        self.assertEqual([e.style for e in hs.effects[-2:]], [3, 4])
+
+        pk = catalog.traits["DA_Pentakill19"]
+        self.assertEqual([e.min_units for e in pk.effects], [3, 5, 7, 7])
+        self.assertIn("3 kẻ địch", pk.effects[1].desc_vi)
+
+        td = catalog.traits["DA_TrueDamage19"]
+        self.assertEqual(len(td.effects), 6)
+        self.assertIn("18% sát thương chuẩn", td.effects[0].desc_vi)
+        self.assertIn("2 Hào Nhoáng", td.effects[0].desc_vi)
+        self.assertIn("10% Hào Nhoáng", td.effects[1].desc_vi)
+
+        self.assertIn("150 Máu", catalog.traits["DA_GlitterBomb19"].effects[1].desc_vi)
+        self.assertIn("15% Tốc Độ Đánh", catalog.traits["DA_GlitterBomb19"].effects[1].desc_vi)
+        self.assertIn("15% Tốc Độ Đánh", catalog.traits["DA_Swiftstriker19"].effects[2].desc_vi)
+        self.assertIn("25%", catalog.traits["DA_Encore19"].effects[0].desc_vi)
+        self.assertIn("1 Tai To Mặt Lớn", catalog.traits["DA_Hitmaker19"].effects[0].desc_vi)
+        self.assertEqual(catalog.traits["DA_Collab19"].effects[0].desc_vi, "12% SMCK & SMPT")
+        self.assertIn("70%/105%/500%", catalog.traits["DA_Rell19_UniqueTrait"].description_vi)
+        self.assertIn("5%/17.5%/30%", catalog.traits["DA_BaronNashor19_UniqueTrait"].description_vi)
+        self.assertIn("2500", catalog.traits["DA_Teemo19_UniqueTrait"].description_vi)
+        self.assertIn("50.000", catalog.traits["DA_MissFortune19_UniqueTrait"].description_vi)
+
+        # Verify API and exported web/data/traits.json match
+        application = create_app()
+        with TestClient(application) as client:
+            api_traits = client.get("/api/traits").json()
+        self.assertEqual(len(api_traits), 50)
+        self.assertTrue(all(t.get("description_vi") and t.get("desc_rich") for t in api_traits))
+
+        traits_json = ROOT / "web" / "data" / "traits.json"
+        if traits_json.is_file():
+            exported = json.loads(traits_json.read_text(encoding="utf-8"))
+            self.assertEqual(len(exported), 50)
+            self.assertTrue(all(t.get("description_vi") and t.get("desc_rich") for t in exported))
+
+    def test_all_176_items_have_clean_descriptions_and_complete_base_stats(self) -> None:
+        snap_path = Settings.from_env().snapshot_dir / "static_set19.json"
+        catalog = load_static_snapshot(snap_path, env="live")
+        self.assertEqual(len(catalog.items), 176)
+
+        items_with_stats = 0
+        emblems_checked = 0
+        for iid, item in catalog.items.items():
+            self._assert_clean_tooltip_text(f"item:{iid}", item.desc_vi, item.desc_rich)
+            if item.stats:
+                items_with_stats += 1
+                for st in item.stats:
+                    for field in ("key", "label", "short", "value", "token"):
+                        self.assertTrue(st.get(field), f"{iid}: stat missing {field}: {st}")
+                    self.assertTrue(st["value"].startswith(("+", "-")), f"{iid}: unsigned stat {st}")
+                    self.assertNotIn(st["value"], ("+0", "+0%"), f"{iid}: zero stat {st}")
+            if item.category == "emblem":
+                emblems_checked += 1
+                self.assertTrue(item.associated_traits, f"{iid}: emblem missing associated_traits")
+                for tid in item.associated_traits:
+                    self.assertIn(tid, catalog.traits, f"{iid}: unknown associated trait {tid}")
+
+        self.assertGreaterEqual(items_with_stats, 140)
+        self.assertEqual(emblems_checked, 22)
+
+        # Spot-check tricky base stats, units, stage scaling, unique items, and category fixes
+        def stat_map(item_id: str) -> dict[str, str]:
+            return {s["key"]: s["value"] for s in catalog.items[item_id].stats}
+
+        self.assertEqual(stat_map("DA_Artifact_RapidFireCannon").get("dmgamp"), "+8%")
+        self.assertEqual(stat_map("DA_Artifact_RapidFireCannon").get("as"), "+55%")
+        self.assertEqual(stat_map("DA_SteadfastHeart").get("hp"), "+300")
+        self.assertEqual(stat_map("DA_SteadfastHeartRadiant").get("hp"), "+500")
+        self.assertEqual(stat_map("DA_SpiritVisage").get("dura"), "+10%")
+        self.assertEqual(stat_map("DA_SpiritVisage_Radiant").get("dura"), "+18%")
+        self.assertEqual(stat_map("DA_Artifact_VoidGauntlet").get("dura"), "+10%")
+        self.assertEqual(stat_map("DA_Manager19_Emblem").get("mana"), "+2")
+        self.assertEqual(stat_map("DA_Artifact_TheIndomitable").get("armor"), "+20")
+
+        self.assertIn("35 Giáp và Kháng Phép", catalog.items["DA_AdaptiveHelm"].desc_vi)
+        self.assertIn("85 Giáp và Kháng Phép", catalog.items["DA_AdaptiveHelm_Radiant"].desc_vi)
+        self.assertIn("175/275/375/475/575", catalog.items["DA_Artifact_LichBane"].desc_vi)
+        self.assertIn("25/45/65/85/100", catalog.items["DA_Artifact_WitsEnd"].desc_vi)
+        self.assertIn("12/22/33/42/50", catalog.items["DA_Swiftstriker19_Emblem"].desc_vi)
+        self.assertIn("20% Giáp", catalog.items["DA_Artifact_AegisOfDawn"].desc_vi)
+        self.assertIn("21★", catalog.items["DA_KDA19_PrismaticQuestItem"].desc_vi)
+        self.assertEqual(catalog.items["DA_RadiantLuckyItemChest"].category, "consumable")
+        self.assertEqual(catalog.items["TFT_Emblem_CHANGEME"].associated_traits, ["DA_Prodigy19"])
+
+        # Consumables recovered from armory_items + runtime counter lines stripped
+        self.assertTrue(catalog.items["DA_Reforger"].desc_vi)
+        self.assertTrue(catalog.items["DA_Consumable_ChampionDuplicator"].desc_vi)
+        self.assertNotIn("Hồi Máu Đồng Minh", catalog.items["DA_HextechGunblade"].desc_vi)
+        self.assertNotIn("Vàng đã thu được", catalog.items["DA_Artifact_GoldCollector"].desc_vi)
+        self.assertNotIn("Số vàng đã tạo ra", catalog.items["DA_Artifact_MogulsMail"].desc_vi)
+        self.assertTrue(catalog.items["DA_Artifact_GoldCollector"].is_unique)
+        self.assertTrue(catalog.items["DA_Artifact_ZhonyasParadox"].is_unique)
+        self.assertFalse(catalog.items["DA_InfinityEdge"].is_unique)
+
+        # Verify API and exported web/data/items.json match
+        application = create_app()
+        with TestClient(application) as client:
+            api_items = client.get("/api/items").json()
+        self.assertEqual(len(api_items), 176)
+        self.assertTrue(all(i.get("desc_vi") and i.get("desc_rich") for i in api_items))
+        self.assertGreaterEqual(sum(1 for i in api_items if i.get("stats")), 140)
+
+        items_json = ROOT / "web" / "data" / "items.json"
+        if items_json.is_file():
+            exported = json.loads(items_json.read_text(encoding="utf-8"))
+            self.assertEqual(len(exported), 176)
+            self.assertTrue(all(i.get("desc_vi") and i.get("desc_rich") for i in exported))
+            self.assertGreaterEqual(sum(1 for i in exported if i.get("stats")), 140)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

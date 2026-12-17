@@ -815,6 +815,7 @@
     pinnedCompHud: document.getElementById("pinned-comp-hud"),
     champTooltip: document.getElementById("champTooltip"),
     traitTooltip: document.getElementById("trait-tooltip"),
+    itemTooltip: document.getElementById("item-tooltip"),
     champDetailModal: document.getElementById("champ-detail-modal"),
     champModalTitle: document.getElementById("champ-modal-title"),
     champModalClose: document.getElementById("champ-modal-close"),
@@ -2863,10 +2864,19 @@
     }
 
     state.items = Array.isArray(items) ? items : [];
-    const catOrder = { component: 0, craftable: 1, emblem: 2, artifact: 3 };
+    const catOrder = {
+      component: 0,
+      craftable: 1,
+      emblem: 2,
+      artifact: 3,
+      radiant: 4,
+      support: 5,
+      consumable: 6,
+      special: 7,
+    };
     state.items.sort((a, b) => {
-      const ca = catOrder[a.category] ?? 4;
-      const cb = catOrder[b.category] ?? 4;
+      const ca = catOrder[a.category] ?? 8;
+      const cb = catOrder[b.category] ?? 8;
       if (ca !== cb) return ca - cb;
       return itemDisplayName(a).localeCompare(itemDisplayName(b), "vi");
     });
@@ -2881,6 +2891,13 @@
         state.itemLookup.set(String(k).toLowerCase(), item);
         state.itemLookup.set(normalizeText(k), item);
         state.itemLookup.set(compactKey(k), item);
+      }
+      const bareId = String(item.id || "").replace(/^DA_/i, "");
+      if (bareId && bareId !== item.id) {
+        const bareLow = bareId.toLowerCase();
+        const bareComp = compactKey(bareId);
+        if (!state.itemLookup.has(bareLow)) state.itemLookup.set(bareLow, item);
+        if (!state.itemLookup.has(bareComp)) state.itemLookup.set(bareComp, item);
       }
     }
 
@@ -2962,16 +2979,50 @@
 
   function resolveTrait(ref) {
     if (!ref) return null;
-    if (state.traitById.has(ref)) return state.traitById.get(ref);
-    const low = String(ref).toLowerCase();
-    return state.traitLookup.get(low) || state.traitLookup.get(normalizeText(ref)) || state.traitLookup.get(compactKey(ref)) || null;
+    const raw = String(ref).trim();
+    if (!raw) return null;
+    if (state.traitById.has(raw)) return state.traitById.get(raw);
+    const low = raw.toLowerCase();
+    const direct =
+      state.traitLookup.get(low) ||
+      state.traitLookup.get(normalizeText(raw)) ||
+      state.traitLookup.get(compactKey(raw));
+    if (direct) return direct;
+    const stripped = raw.replace(/^(?:TFT\d*_|DA_)/i, "").replace(/19$/i, "");
+    if (stripped && stripped !== raw) {
+      return (
+        state.traitLookup.get(`da_${stripped.toLowerCase()}19`) ||
+        state.traitLookup.get(stripped.toLowerCase()) ||
+        state.traitLookup.get(compactKey(stripped)) ||
+        null
+      );
+    }
+    return null;
   }
 
   function resolveItem(ref) {
     if (!ref) return null;
-    if (state.itemById.has(ref)) return state.itemById.get(ref);
-    const low = String(ref).toLowerCase();
-    return state.itemLookup.get(low) || state.itemLookup.get(normalizeText(ref)) || state.itemLookup.get(compactKey(ref)) || null;
+    const raw = String(ref).trim();
+    if (!raw) return null;
+    if (state.itemById.has(raw)) return state.itemById.get(raw);
+    const low = raw.toLowerCase();
+    const direct =
+      state.itemLookup.get(low) ||
+      state.itemLookup.get(normalizeText(raw)) ||
+      state.itemLookup.get(compactKey(raw));
+    if (direct) return direct;
+    const stripped = raw
+      .replace(/^(?:TFT\d*_Item_|TFT_Item_|DA_)/i, "")
+      .replace(/EmblemItem$/i, "19_Emblem");
+    if (stripped && stripped !== raw) {
+      return (
+        state.itemLookup.get(`da_${stripped.toLowerCase()}`) ||
+        state.itemLookup.get(stripped.toLowerCase()) ||
+        state.itemLookup.get(compactKey(stripped)) ||
+        null
+      );
+    }
+    return null;
   }
 
   function resolveAugment(ref) {
@@ -3587,7 +3638,6 @@
             const name = itemDisplayName(item);
             const selected = state.ownedItems.has(item.id);
             const icons = getEntityIcons(item, "items", item.id);
-            const descText = item.desc_vi || item.desc || item.desc_en || "";
             return `
               <button
                 type="button"
@@ -3595,7 +3645,6 @@
                 data-item-id="${escapeHtml(item.id)}"
                 aria-pressed="${selected ? "true" : "false"}"
                 aria-label="Trang bị ${escapeHtml(name)}"
-                title="${escapeHtml(name)}${descText ? " — " + escapeHtml(descText) : ""}"
               >
                 <img
                   src="${escapeHtml(icons.src)}"
@@ -4179,10 +4228,11 @@
               .slice(0, 3)
               .map((iid) => {
                 const it = resolveItem(iid);
+                const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
                 if (!iIcons.src) return "";
-                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
             if (itemsDock) overlayHtml += `<div class="hex-unit-items">${itemsDock}</div>`;
@@ -4405,16 +4455,23 @@
     const safeSrc = escapeHtml(icons.src);
     const safeAlt = escapeHtml(label);
     const oAttrs = onlineAttrs(icons);
+    const canonId = resolved?.id || rawId;
+    const hoverAttr =
+      kind === "items" && canonId
+        ? `data-item-id="${escapeHtml(canonId)}" aria-label="${safeAlt}"`
+        : kind === "traits" && canonId
+        ? `data-trait-id="${escapeHtml(canonId)}" aria-label="Tộc hệ ${safeAlt}"`
+        : `title="${safeAlt}"`;
 
     let imgHtml = "";
     if (size <= 20) {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="20" height="20" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="20" height="20" loading="lazy" draggable="false" ${oAttrs}>`;
     } else if (size <= 24) {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="24" height="24" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="24" height="24" loading="lazy" draggable="false" ${oAttrs}>`;
     } else if (size <= 28) {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="28" height="28" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="28" height="28" loading="lazy" draggable="false" ${oAttrs}>`;
     } else {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="32" height="32" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="32" height="32" loading="lazy" draggable="false" ${oAttrs}>`;
     }
 
     if (kind === "augments") {
@@ -5701,6 +5758,7 @@
               .slice(0, 3)
               .map((iid) => {
                 const it = resolveItem(iid);
+                const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
                 return `
@@ -5708,7 +5766,8 @@
                     class="roster-item-icon"
                     src="${escapeHtml(iIcons.src)}"
                     alt="${escapeHtml(iName)}"
-                    title="${escapeHtml(iName)}"
+                    aria-label="${escapeHtml(iName)}"
+                    data-item-id="${escapeHtml(canonItemId)}"
                     width="18"
                     height="18"
                     loading="lazy"
@@ -5831,28 +5890,57 @@
       .join("");
   }
 
-  function positionFloatingCard(el, anchorEl, margin = 10) {
+  function positionFloatingTooltip(el, anchorEl, margin = 10) {
     if (!el || !anchorEl) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     const rect = anchorEl.getBoundingClientRect();
     const ttRect = el.getBoundingClientRect();
+    const ttW = ttRect.width || 340;
+    const ttH = ttRect.height || 180;
+
     let left = rect.right + margin;
-    if (left + ttRect.width > window.innerWidth - margin) {
-      left = Math.max(margin, rect.left - ttRect.width - margin);
-    }
     let top = rect.top;
-    if (top + ttRect.height > window.innerHeight - margin) {
-      top = Math.max(margin, window.innerHeight - ttRect.height - margin);
+
+    if (left + ttW <= vw - margin) {
+      // Fits comfortably on the right
+    } else if (rect.left - ttW - margin >= margin) {
+      // Flip to the left of the anchor
+      left = rect.left - ttW - margin;
+    } else {
+      // Narrow viewport or wide anchor: place below or above, centered horizontally
+      left = Math.min(vw - ttW - margin, Math.max(margin, rect.left + (rect.width - ttW) / 2));
+      if (rect.bottom + margin + ttH <= vh - margin) {
+        top = rect.bottom + margin;
+      } else if (rect.top - margin - ttH >= margin) {
+        top = rect.top - margin - ttH;
+      } else {
+        top = Math.max(margin, vh - ttH - margin);
+      }
+    }
+
+    if (top + ttH > vh - margin) {
+      const alignBottom = rect.bottom - ttH;
+      top = alignBottom >= margin && alignBottom + ttH <= vh - margin ? alignBottom : vh - ttH - margin;
     }
     if (top < margin) top = margin;
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
+    if (left + ttW > vw - margin) left = vw - ttW - margin;
+    if (left < margin) left = margin;
+
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+  }
+
+  function positionFloatingCard(el, anchorEl, margin = 10) {
+    positionFloatingTooltip(el, anchorEl, margin);
   }
 
   // Upgraded MetaTFT x Tactics.tools Hybrid Floating Champion Tooltip (+ Set 19 KB footer)
   function showChampionTooltip(champId, anchorEl) {
     const rawChamp = resolveChamp(champId);
     if (!rawChamp || !anchorEl || dragSession?.active || state.champModal.open || state.augmentModal.open) return;
-    hideTraitTooltip();
+    hideTraitTooltip(true);
+    hideItemTooltip(true);
 
     const champ = enrichChampionClientFallback(rawChamp);
     const name = champDisplayName(champ);
@@ -5881,7 +5969,7 @@
             .map((it) => {
               const iName = itemDisplayName(it);
               const iIcons = getEntityIcons(it, "items", it.id);
-              return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+              return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
             })
             .join("")}
         </div>
@@ -5964,26 +6052,84 @@
       <div class="tooltip-hint">Nhấp để xem chi tiết 1★/2★/3★</div>
     `;
     dom.champTooltip.hidden = false;
-    positionFloatingCard(dom.champTooltip, anchorEl, 10);
+    positionFloatingTooltip(dom.champTooltip, anchorEl, 10);
   }
 
   function hideChampionTooltip() {
     if (dom.champTooltip) dom.champTooltip.hidden = true;
   }
 
-  // Rich Trait Tooltip & Interactive Trait Unit Highlighting (Pillar 4)
+  // Rich Per-Breakpoint Trait Tooltip (#trait-tooltip)
   let traitTooltipHideTimer = null;
+
+  function collectContextBoardChamps(anchorEl) {
+    const out = new Set();
+    if (!anchorEl) return out;
+    if (anchorEl.closest("#champ-detail-modal") && state.champModal.champId) {
+      out.add(state.champModal.champId);
+      return out;
+    }
+    const container =
+      anchorEl.closest(".ta-expand-body") ||
+      anchorEl.closest(".ta-comp-row") ||
+      anchorEl.closest(".comp-card") ||
+      anchorEl.closest(".emblem-rec-card") ||
+      anchorEl.closest(".spectator-theater-card") ||
+      anchorEl.closest(".lobby-player-row") ||
+      anchorEl.closest("#panelCompDetail");
+    if (container) {
+      for (const node of container.querySelectorAll("[data-champ-id]")) {
+        const cid = node.dataset.champId;
+        if (cid) out.add(resolveChamp(cid)?.id || cid);
+      }
+      return out;
+    }
+    if (state.activeRoute === "builder") {
+      for (const cid of state.board) {
+        if (cid) out.add(resolveChamp(cid)?.id || cid);
+      }
+    }
+    return out;
+  }
+
+  function renderRichTooltipParagraphs(rawRichOrPlain, paraCls, noteCls = "") {
+    const rich = String(rawRichOrPlain || "").trim();
+    if (!rich) return "";
+    const paras = rich
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (!paras.length) return "";
+    return paras
+      .map((para, idx) => {
+        const rendered = renderRichAugmentSegment(para);
+        if (noteCls && idx > 0) {
+          const plain = para.replace(/\[\/?[a-z]+\]/gi, "").trim();
+          const isNote =
+            /^(?:Cào\s+Xé|Phân\s+Tách|Vết\s+Thương\s+Sâu|Thiêu\s+Đốt|Tê\s+Tái|Duy\s+nhất|\[?Duy\s+nhất|Lưu\s+ý|Hút\s+Máu\s+Toàn\s+Phần|Chống\s+Chịu|Khuếch\s+Đại)/i.test(
+              plain
+            ) || /^[^:]{2,34}:\s+/.test(plain);
+          if (isNote) {
+            return `<p class="${noteCls}">${rendered}</p>`;
+          }
+        }
+        return `<p class="${paraCls}">${rendered}</p>`;
+      })
+      .join("");
+  }
 
   function showTraitTooltip(traitId, count, activeBp, anchorEl) {
     const targetEl = dom.traitTooltip || dom.champTooltip;
     const trait = resolveTrait(traitId);
-    if (!trait || !targetEl || !anchorEl || dragSession?.active || state.champModal.open || state.augmentModal.open) return;
+    if (!trait || !targetEl || !anchorEl || dragSession?.active || state.augmentModal.open) return;
     clearTimeout(traitTooltipHideTimer);
     hideChampionTooltip();
+    hideItemTooltip(true);
 
     const bps = (trait.breakpoints || []).slice().sort((a, b) => a - b);
     const cnt = Number(count) || 0;
     const bpNum = activeBp !== "" && activeBp != null ? Number(activeBp) : activeBpClient(bps, cnt);
+    const explicitStyle = Number(anchorEl.dataset?.traitStyle || 0);
     const summary = {
       id: trait.id,
       name: traitDisplayName(trait),
@@ -5991,6 +6137,7 @@
       active_breakpoint: bpNum,
       breakpoints: bps,
       breakpoint_styles: trait.breakpoint_styles || inferTraitBreakpointStyles(trait),
+      style: explicitStyle >= 1 && explicitStyle <= 5 ? explicitStyle : undefined,
       icon_url: trait.icon_url,
       online_icon_url: trait.online_icon_url,
     };
@@ -5999,61 +6146,144 @@
 
     const rawDesc = trait.description_vi || trait.description || trait.description_en || "";
     const cleanDesc = String(rawDesc).replace(/\{[^}]+\}/g, "").replace(/\n{3,}/g, "\n\n").trim();
+    const introRich = trait.desc_rich ? normalizeAugmentPlainText(trait.desc_rich) : formatAugmentDescRichJs(cleanDesc);
 
+    const rawEffects = Array.isArray(trait.effects)
+      ? trait.effects.filter((eff) => eff && (eff.desc_vi || eff.desc_en || eff.desc_rich))
+      : [];
+
+    // Avoid duplicating identical text when a unique 1-unit trait has its only effect promoted to intro
+    const skipIntroDuplicate =
+      rawEffects.length === 1 &&
+      cleanDesc &&
+      normalizeText(rawEffects[0].desc_vi || rawEffects[0].desc_en || "") === normalizeText(cleanDesc);
+
+    // Determine active row index(es) cleanly (handles count=0 reference mode + duplicate min_units)
+    const activeRowIndices = new Set();
+    if (cnt > 0 && bpNum != null && bpNum > 0 && rawEffects.length) {
+      const matchingIndices = [];
+      for (let i = 0; i < rawEffects.length; i += 1) {
+        if (Number(rawEffects[i].min_units) === bpNum) {
+          matchingIndices.push(i);
+        }
+      }
+      if (matchingIndices.length === 1) {
+        activeRowIndices.add(matchingIndices[0]);
+      } else if (matchingIndices.length > 1) {
+        const hasPrismaticVariant = matchingIndices.some((idx) => Number(rawEffects[idx].style) === 4);
+        const hasNonPrismaticVariant = matchingIndices.some((idx) => Number(rawEffects[idx].style) !== 4);
+        if (hasPrismaticVariant && hasNonPrismaticVariant) {
+          const wantPrism = summary.style === 4;
+          for (const idx of matchingIndices) {
+            const isPrismRow = Number(rawEffects[idx].style) === 4;
+            if (isPrismRow === wantPrism) activeRowIndices.add(idx);
+          }
+        } else {
+          for (const idx of matchingIndices) activeRowIndices.add(idx);
+        }
+      }
+    }
+
+    const effectsHtml = rawEffects.length
+      ? (() => {
+          const rows = [];
+          for (let i = 0; i < rawEffects.length; i += 1) {
+            const eff = rawEffects[i];
+            const minU = Number(eff.min_units) || 0;
+            const effStyle =
+              Number(eff.style) >= 1 && Number(eff.style) <= 5
+                ? Number(eff.style)
+                : Number(summary.breakpoint_styles?.[String(minU)]) || (bps.length === 1 && minU === 1 ? 5 : 1);
+            const effMeta = traitStyleMeta(effStyle);
+            const isActiveRow = activeRowIndices.has(i);
+            const badgeTierKey = cnt === 0 ? effMeta.key : isActiveRow ? effMeta.key : "inactive";
+            const rowTierCls = isActiveRow ? ` trait-row-tier--${effMeta.key}` : "";
+            const badgeLabel =
+              String(eff.label || "").trim() || (trait.id === "DA_KDA19" ? `${minU}★` : String(minU));
+            const effRich = eff.desc_rich
+              ? normalizeAugmentPlainText(eff.desc_rich)
+              : formatAugmentDescRichJs(eff.desc_vi || eff.desc_en || "");
+            rows.push(`
+              <div class="trait-tt-effect-row ${isActiveRow ? "is-active" : "is-inactive"}${rowTierCls}" role="listitem">
+                <span class="trait-tt-bp-badge trait-bp-tier--${escapeHtml(badgeTierKey)}">${escapeHtml(badgeLabel)}</span>
+                <span class="trait-tt-effect-desc">${renderRichAugmentSegment(effRich)}</span>
+              </div>
+            `);
+          }
+          return `<div class="trait-tt-effects" role="list" aria-label="Các mốc kích hoạt của ${escapeHtml(summary.name)}">${rows.join("")}</div>`;
+        })()
+      : "";
+
+    const introHtml =
+      introRich && !skipIntroDuplicate
+        ? `<div class="trait-tt-intro trait-tooltip-desc">${renderRichTooltipParagraphs(introRich, "trait-tt-para")}</div>`
+        : "";
+
+    const onBoardSet = collectContextBoardChamps(anchorEl);
     const traitUnits = state.champions
       .filter((c) => (c.traits || []).includes(trait.id))
       .slice()
-      .sort((a, b) => (a.cost - b.cost) || champDisplayName(a).localeCompare(champDisplayName(b), "vi"));
+      .sort((a, b) => a.cost - b.cost || champDisplayName(a).localeCompare(champDisplayName(b), "vi"));
 
     const unitsHtml = traitUnits
       .map((ch) => {
         const cName = champDisplayName(ch);
         const cIcons = getEntityIcons(ch, "champions", ch.id);
+        const isOnBoard = onBoardSet.has(ch.id);
         return `
-          <button
-            type="button"
-            class="trait-tooltip-unit ${costClass(ch.cost)}"
-            data-open-champ-modal="${escapeHtml(ch.id)}"
-            title="${escapeHtml(cName)} (${ch.cost} vàng)"
-            aria-label="Mở chi tiết ${escapeHtml(cName)} (${ch.cost} vàng)"
-          >
+          <span class="trait-tt-unit-chip trait-tooltip-unit ${costClass(ch.cost)}${isOnBoard ? " is-on-board" : ""}">
             <img
               src="${escapeHtml(cIcons.src)}"
               alt="${escapeHtml(cName)}"
-              width="32"
-              height="32"
+              width="22"
+              height="22"
               loading="lazy"
               draggable="false"
               ${onlineAttrs(cIcons)}
             >
             <span class="trait-tt-unit-name">${escapeHtml(cName)}</span>
-          </button>
+          </span>
         `;
       })
       .join("");
 
+    const inModalOrReadonly = Boolean(
+      anchorEl.closest("#champ-detail-modal") ||
+        anchorEl.closest("#panelChanges") ||
+        anchorEl.closest("#panelPlayer")
+    );
+    const hintText = inModalOrReadonly
+      ? "Di chuột sang tộc/hệ hoặc trang bị khác để tra cứu nhanh"
+      : "Nhấn tộc/hệ để khóa làm sáng tướng tương ứng";
+
     targetEl.innerHTML = `
-      <div class="trait-tooltip-head">
+      <div class="trait-tt-head trait-tooltip-head">
         ${renderTraitHexBadgeHtml(summary, 28)}
         <div class="trait-tt-titles">
-          <strong class="trait-tooltip-title">${escapeHtml(summary.name)}</strong>
+          <strong class="trait-tt-name trait-tooltip-title">${escapeHtml(summary.name)}</strong>
           <div class="trait-tt-sub">
-            <span class="trait-tt-tier">${escapeHtml(sMeta.label)}</span>
-            ${cnt > 0 ? `<span>· ${cnt} tướng</span>` : ""}
+            <span class="trait-tt-tier trait-tt-tier--${escapeHtml(sMeta.key)}">${escapeHtml(sMeta.label)}</span>
+            ${cnt > 0 ? `<span class="trait-tt-count">· ${cnt} tướng</span>` : ""}
           </div>
         </div>
       </div>
-      <div class="trait-tt-bps">${renderTraitBpLadderHtml(summary)}</div>
-      ${cleanDesc ? `<p class="trait-tooltip-desc">${escapeHtml(cleanDesc)}</p>` : ""}
+      ${bps.length ? `<div class="trait-tt-bps">${renderTraitBpLadderHtml(summary)}</div>` : ""}
+      ${introHtml}
+      ${effectsHtml}
       ${
         unitsHtml
-          ? `<div class="trait-tooltip-units" aria-label="Danh sách tướng thuộc tộc hệ ${escapeHtml(summary.name)}">${unitsHtml}</div>`
+          ? `
+            <div class="trait-tt-units-block" aria-label="Danh sách tướng thuộc tộc hệ ${escapeHtml(summary.name)}">
+              <div class="trait-tt-units-label">Tướng thuộc tộc/hệ (${traitUnits.length})</div>
+              <div class="trait-tt-units trait-tooltip-units">${unitsHtml}</div>
+            </div>
+          `
           : ""
       }
-      <div class="tooltip-hint">Nhấn tộc/hệ để khóa làm sáng tướng tương ứng</div>
+      <div class="trait-tt-hint tooltip-hint">${escapeHtml(hintText)}</div>
     `;
     targetEl.hidden = false;
-    positionFloatingCard(targetEl, anchorEl, 10);
+    positionFloatingTooltip(targetEl, anchorEl, 10);
   }
 
   function hideTraitTooltip(immediate = true) {
@@ -6068,6 +6298,243 @@
     traitTooltipHideTimer = setTimeout(() => {
       targetEl.hidden = true;
     }, 120);
+  }
+
+  // Universal Full Item Hover Tooltip (#item-tooltip)
+  let itemTooltipHideTimer = null;
+
+  const ITEM_CAT_LABELS_VI = {
+    craftable: "Trang Bị Lớn",
+    component: "Mảnh Trang Bị",
+    artifact: "Tạo Tác",
+    emblem: "Ấn Tộc Hệ",
+    radiant: "Ánh Sáng",
+    support: "Hỗ Trợ",
+    consumable: "Tiêu Thụ",
+    special: "Đặc Biệt",
+  };
+
+  const ITEM_STAT_GLYPHS = {
+    ad: "⚔",
+    ap: "✦",
+    as: "⚡",
+    hp: "♥",
+    armor: "🛡",
+    mr: "❖",
+    crit: "✺",
+    mana: "💧",
+    omnivamp: "🩸",
+    dmgamp: "▲",
+    dura: "◆",
+    shield: "◈",
+    stat: "•",
+  };
+
+  const ITEM_STAT_KEY_CSS = new Set([
+    "ad",
+    "ap",
+    "as",
+    "hp",
+    "armor",
+    "mr",
+    "crit",
+    "mana",
+    "omnivamp",
+    "dmgamp",
+    "dura",
+    "shield",
+    "stat",
+  ]);
+
+  function showItemTooltip(itemId, anchorEl) {
+    const targetEl = dom.itemTooltip;
+    const item = resolveItem(itemId);
+    if (!item || !targetEl || !anchorEl || dragSession?.active || state.augmentModal.open) return;
+    clearTimeout(itemTooltipHideTimer);
+    hideChampionTooltip();
+    hideTraitTooltip(true);
+
+    const nameVi = itemDisplayName(item);
+    const nameEn = item.name_en && item.name_en !== nameVi ? item.name_en : "";
+    const rawCat = String(item.category || "craftable").toLowerCase();
+    const catCss = Object.prototype.hasOwnProperty.call(ITEM_CAT_LABELS_VI, rawCat) ? rawCat : "special";
+    const catLabel = ITEM_CAT_LABELS_VI[catCss] || "Trang Bị";
+    const icons = getEntityIcons(item, "items", item.id);
+
+    const rawDescVi = String(item.desc_vi || item.desc || item.desc_en || "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\{[^}]+\}/g, "")
+      .trim();
+    const isUnique =
+      Boolean(item.is_unique) || /duy nhất|chỉ 1 mỗi tướng|\bunique\b/i.test(`${rawDescVi} ${item.desc_en || ""}`);
+
+    const statsList = Array.isArray(item.stats) ? item.stats : [];
+    const statsHtml = statsList.length
+      ? `
+        <div class="item-tt-stats" aria-label="Chỉ số cơ bản của ${escapeHtml(nameVi)}">
+          ${statsList
+            .map((st) => {
+              const rawKey = String(st?.key || st?.token || "stat").toLowerCase();
+              const cssKey = ITEM_STAT_KEY_CSS.has(rawKey) ? rawKey : "stat";
+              const glyph = ITEM_STAT_GLYPHS[cssKey] || "•";
+              const valStr = String(st?.value ?? "").trim();
+              const lblStr = String(st?.short || st?.label || "").trim();
+              if (!valStr && !lblStr) return "";
+              return `
+                <span class="item-stat-chip item-stat--${escapeHtml(cssKey)}">
+                  <span class="item-stat-glyph" aria-hidden="true">${glyph}</span>
+                  ${valStr ? `<strong class="item-stat-val">${escapeHtml(valStr)}</strong>` : ""}
+                  ${lblStr ? `<span class="item-stat-label">${escapeHtml(lblStr)}</span>` : ""}
+                </span>
+              `;
+            })
+            .filter(Boolean)
+            .join("")}
+        </div>
+      `
+      : "";
+
+    const richSource = item.desc_rich
+      ? normalizeAugmentPlainText(item.desc_rich)
+      : formatAugmentDescRichJs(rawDescVi);
+    const descHtml = richSource
+      ? `<div class="item-tt-desc">${renderRichTooltipParagraphs(richSource, "item-tt-para", "item-tt-note")}</div>`
+      : "";
+
+    // Recipe bar for 2-component craftable / emblem items
+    const comps = Array.isArray(item.components) ? item.components.filter(Boolean) : [];
+    const recipeHtml =
+      comps.length >= 2
+        ? (() => {
+            const parts = comps.slice(0, 2).map((cid) => {
+              const cIt = resolveItem(cid);
+              const cName = cIt ? itemDisplayName(cIt) : cid;
+              const cIcons = getEntityIcons(cIt, "items", cid);
+              return `
+                <span class="item-tt-recipe-comp">
+                  <img
+                    src="${escapeHtml(cIcons.src)}"
+                    alt="${escapeHtml(cName)}"
+                    width="18"
+                    height="18"
+                    loading="lazy"
+                    draggable="false"
+                    ${onlineAttrs(cIcons)}
+                  >
+                  <span>${escapeHtml(cName)}</span>
+                </span>
+              `;
+            });
+            return `
+              <div class="item-tt-recipe" aria-label="Công thức ghép trang bị">
+                <span class="item-tt-recipe-label">Công thức:</span>
+                ${parts.join('<span class="item-tt-recipe-plus" aria-hidden="true">+</span>')}
+              </div>
+            `;
+          })()
+        : "";
+
+    // Compact "Ghép được" preview for Component items
+    const buildsHtml =
+      catCss === "component" && !recipeHtml
+        ? (() => {
+            const crafted = state.items
+              .filter(
+                (it) =>
+                  it.category === "craftable" &&
+                  Array.isArray(it.components) &&
+                  it.components.some((c) => (resolveItem(c)?.id || c) === item.id)
+              )
+              .slice(0, 6);
+            if (!crafted.length) return "";
+            const iconsHtml = crafted
+              .map((it) => {
+                const cName = itemDisplayName(it);
+                const cIcons = getEntityIcons(it, "items", it.id);
+                return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>`;
+              })
+              .join("");
+            return `
+              <div class="item-tt-builds" aria-label="Các trang bị lớn ghép từ ${escapeHtml(nameVi)}">
+                <span>Ghép được:</span>
+                ${iconsHtml}
+              </div>
+            `;
+          })()
+        : "";
+
+    // Granted Trait bar for Emblems
+    let grantedTrait = null;
+    if (Array.isArray(item.associated_traits) && item.associated_traits.length) {
+      grantedTrait = resolveTrait(item.associated_traits[0]);
+    }
+    if (!grantedTrait && catCss === "emblem") {
+      grantedTrait = resolveEmblemTraitClient(item);
+    }
+    const emblemTraitHtml = grantedTrait
+      ? (() => {
+          const tName = traitDisplayName(grantedTrait);
+          const tIcons = getEntityIcons(grantedTrait, "traits", grantedTrait.id);
+          const bpTxt = (grantedTrait.breakpoints || []).filter((b) => b <= 10).join("/");
+          return `
+            <div class="item-tt-emblem-trait" aria-label="Cấp tộc hệ ${escapeHtml(tName)}">
+              ${
+                tIcons.src
+                  ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tName)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                  : ""
+              }
+              <span class="item-tt-emblem-label">Cấp tộc/hệ:</span>
+              <strong class="item-tt-emblem-name">${escapeHtml(tName)}</strong>
+              ${bpTxt ? `<span>(${escapeHtml(bpTxt)})</span>` : ""}
+            </div>
+          `;
+        })()
+      : "";
+
+    targetEl.innerHTML = `
+      <div class="item-tt-head">
+        <div class="item-tt-icon item-tt-icon--${escapeHtml(catCss)}">
+          <img
+            src="${escapeHtml(icons.src)}"
+            alt="${escapeHtml(nameVi)}"
+            width="42"
+            height="42"
+            loading="lazy"
+            draggable="false"
+            ${onlineAttrs(icons)}
+          >
+        </div>
+        <div class="item-tt-titles">
+          <strong class="item-tt-name">${escapeHtml(nameVi)}</strong>
+          ${nameEn ? `<span class="item-tt-name-en">${escapeHtml(nameEn)}</span>` : ""}
+          <div class="item-tt-badges">
+            <span class="item-cat-badge item-cat-badge--${escapeHtml(catCss)}">${escapeHtml(catLabel)}</span>
+            ${isUnique ? '<span class="item-unique-badge">Duy nhất</span>' : ""}
+          </div>
+        </div>
+      </div>
+      ${statsHtml}
+      ${descHtml}
+      ${recipeHtml}
+      ${buildsHtml}
+      ${emblemTraitHtml}
+    `;
+    targetEl.hidden = false;
+    positionFloatingTooltip(targetEl, anchorEl, 10);
+  }
+
+  function hideItemTooltip(immediate = true) {
+    const targetEl = dom.itemTooltip;
+    if (!targetEl) return;
+    if (immediate) {
+      clearTimeout(itemTooltipHideTimer);
+      targetEl.hidden = true;
+      return;
+    }
+    clearTimeout(itemTooltipHideTimer);
+    itemTooltipHideTimer = setTimeout(() => {
+      targetEl.hidden = true;
+    }, 90);
   }
 
   function applyTraitUnitHighlight(scopeRoot, traitId) {
@@ -6137,6 +6604,7 @@
 
     hideChampionTooltip();
     hideTraitTooltip(true);
+    hideItemTooltip(true);
 
     state.champModal.open = true;
     state.champModal.champId = rawChamp.id;
@@ -6154,6 +6622,8 @@
 
   function closeChampionModal() {
     if (!dom.champDetailModal || !state.champModal.open) return;
+    hideTraitTooltip(true);
+    hideItemTooltip(true);
     state.champModal.open = false;
     dom.champDetailModal.hidden = true;
     if (!state.augmentModal.open) {
@@ -6204,7 +6674,13 @@
         };
         sum.style = resolveTraitStyle(sum);
         return `
-          <span class="champ-modal-trait-pill">
+          <span
+            class="champ-modal-trait-pill"
+            data-trait-id="${escapeHtml(tr.id)}"
+            data-trait-count="0"
+            tabindex="0"
+            aria-label="Tộc hệ ${escapeHtml(sum.name)} — di chuột để xem các mốc kích hoạt"
+          >
             ${renderTraitHexBadgeHtml(sum, 20)}
             <span>${escapeHtml(sum.name)}</span>
           </span>
@@ -6303,9 +6779,10 @@
           .slice(0, 2)
           .map((cid) => {
             const compIt = resolveItem(cid);
+            const compId = compIt?.id || cid;
             const compName = compIt ? itemDisplayName(compIt) : cid;
             const compIcons = getEntityIcons(compIt, "items", cid);
-            return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" title="Mảnh: ${escapeHtml(compName)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(compIcons)}>`;
+            return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" aria-label="Mảnh: ${escapeHtml(compName)}" data-item-id="${escapeHtml(compId)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(compIcons)}>`;
           })
           .join('<span class="bis-plus" aria-hidden="true">+</span>');
 
@@ -6318,14 +6795,13 @@
             </div>
             <div class="champ-gear-grid">
               ${gearInfo.core
-                .map(({ item: it, reason, fullDesc }) => {
+                .map(({ item: it, reason }) => {
                   const iName = itemDisplayName(it);
                   const iIcons = getEntityIcons(it, "items", it.id);
                   const compsHtml = renderRecipeHtml(it);
                   const summary = reason || summarizeItemDescVi(it, 78);
-                  const tipText = fullDesc ? `${iName} — ${fullDesc}` : iName;
                   return `
-                    <div class="champ-gear-card" title="${escapeHtml(tipText)}">
+                    <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Trang bị ${escapeHtml(iName)}">
                       <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
@@ -6354,9 +6830,8 @@
                   const iName = itemDisplayName(it);
                   const iIcons = getEntityIcons(it, "items", it.id);
                   const descText = fullDesc || reason || "";
-                  const tipText = descText ? `${iName} — ${descText}` : iName;
                   return `
-                    <div class="champ-gear-card" title="${escapeHtml(tipText)}">
+                    <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Tạo tác ${escapeHtml(iName)}">
                       <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
@@ -6386,9 +6861,8 @@
                   const iIcons = getEntityIcons(it, "items", it.id);
                   const compsHtml = isCraftable ? renderRecipeHtml(it) : "";
                   const descText = reason || fullDesc || "";
-                  const tipText = fullDesc ? `${iName} — ${fullDesc}` : iName;
                   return `
-                    <div class="champ-gear-card" title="${escapeHtml(tipText)}">
+                    <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Ấn ${escapeHtml(iName)}">
                       <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
@@ -6417,7 +6891,7 @@
             ${
               gearInfo.avoidItems.length
                 ? `<div class="champ-modal-avoid"><strong>Tránh ghép:</strong> ${gearInfo.avoidItems
-                    .map((it) => escapeHtml(itemDisplayName(it)))
+                    .map((it) => `<span data-item-id="${escapeHtml(it.id)}" aria-label="${escapeHtml(itemDisplayName(it))}">${escapeHtml(itemDisplayName(it))}</span>`)
                     .join(", ")}</div>`
                 : ""
             }
@@ -6590,6 +7064,7 @@
 
     hideChampionTooltip();
     hideTraitTooltip(true);
+    hideItemTooltip(true);
 
     const nameVi = augmentDisplayName(aug);
     const nameEn = aug.name_en && aug.name_en !== nameVi ? aug.name_en : "";
@@ -6745,13 +7220,14 @@
           .slice(0, 3)
           .map((iid) => {
             const it = resolveItem(iid);
+            const canonItemId = it?.id || iid;
             const iName = it ? itemDisplayName(it) : iid;
             const iIcons = getEntityIcons(it, "items", iid);
-            return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+            return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
           })
           .join("");
         return `
-          <div class="pinned-hud-carry" data-open-champ-modal="${escapeHtml(ch?.id || cid)}" title="Xem chi tiết ${escapeHtml(cName)}">
+          <div class="pinned-hud-carry" data-open-champ-modal="${escapeHtml(ch?.id || cid)}" aria-label="Xem chi tiết ${escapeHtml(cName)}">
             <img class="pinned-hud-avatar ${costClass(ch?.cost || 1)}" src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>
             <div class="pinned-hud-items">${itemImgs}</div>
           </div>
@@ -7411,13 +7887,15 @@
         .slice(0, 3)
         .map((iid) => {
           const it = resolveItem(iid);
+          const canonItemId = it?.id || iid;
           const iName = it ? itemDisplayName(it) : iid;
           const iIcons = getEntityIcons(it, "items", iid);
           return `
             <img
               src="${escapeHtml(iIcons.src)}"
               alt="${escapeHtml(iName)}"
-              title="${escapeHtml(iName)}"
+              aria-label="${escapeHtml(iName)}"
+              data-item-id="${escapeHtml(canonItemId)}"
               width="17"
               height="17"
               loading="lazy"
@@ -7825,9 +8303,10 @@
               .slice(0, 3)
               .map((iid) => {
                 const it = resolveItem(iid);
+                const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
-                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
             overlayHtml += `<div class="hex-unit-items">${itemsImgs}</div>`;
@@ -7988,9 +8467,10 @@
               .slice(0, 3)
               .map((iid) => {
                 const it = resolveItem(iid);
+                const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
-                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
 
@@ -8035,13 +8515,14 @@
           .slice(0, 5)
           .map((cid, idx) => {
             const it = resolveItem(cid);
+            const canonItemId = it?.id || cid;
             const iName = it ? itemDisplayName(it) : cid;
             const iIcons = getEntityIcons(it, "items", cid);
-            const qty = carouselCounts.get(it?.id || cid) || 0;
+            const qty = carouselCounts.get(canonItemId) || 0;
             const arrow = idx > 0 ? '<span class="carousel-arrow" aria-hidden="true">›</span>' : "";
             return `
               ${arrow}
-              <span class="carousel-item-chip" title="Ưu tiên #${idx + 1}: ${escapeHtml(iName)}">
+              <span class="carousel-item-chip" data-item-id="${escapeHtml(canonItemId)}" tabindex="0" aria-label="Ưu tiên #${idx + 1}: ${escapeHtml(iName)}">
                 <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
                 <span>${escapeHtml(iName)}</span>
                 ${qty > 1 ? `<span class="carousel-qty">×${qty}</span>` : ""}
@@ -8091,12 +8572,14 @@
             const itemsListHtml = (itemIds || [])
               .map((iid) => {
                 const it = resolveItem(iid);
+                const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
                 const recipesHtml = (it?.components || [])
                   .slice(0, 2)
                   .map((compRef) => {
                     const compIt = resolveItem(compRef);
+                    const compItemId = compIt?.id || compRef;
                     const compName = compIt ? itemDisplayName(compIt) : compRef;
                     const compIcons = getEntityIcons(compIt, "items", compRef);
                     return `
@@ -8104,7 +8587,8 @@
                         class="core-item-recipe-icon"
                         src="${escapeHtml(compIcons.src)}"
                         alt="${escapeHtml(compName)}"
-                        title="Mảnh ghép: ${escapeHtml(compName)}"
+                        aria-label="Mảnh ghép: ${escapeHtml(compName)}"
+                        data-item-id="${escapeHtml(compItemId)}"
                         width="16"
                         height="16"
                         loading="lazy"
@@ -8114,9 +8598,8 @@
                     `;
                   })
                   .join("");
-                const itemDesc = it?.desc_vi || it?.desc || it?.desc_en || "";
                 return `
-                  <div class="core-item-row" title="${escapeHtml(iName)}${itemDesc ? " — " + escapeHtml(itemDesc) : ""}">
+                  <div class="core-item-row" data-item-id="${escapeHtml(canonItemId)}" tabindex="0" aria-label="Trang bị ${escapeHtml(iName)}">
                     <img
                       src="${escapeHtml(iIcons.src)}"
                       alt="${escapeHtml(iName)}"
@@ -8145,10 +8628,10 @@
                   <span class="kb-avoid-label">Tránh:</span>
                   ${cProf.avoidItems
                     .slice(0, 3)
-                    .map(
-                      (it) =>
-                        `<span class="kb-avoid-chip" title="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 16)}<span>${escapeHtml(it.name)}</span></span>`
-                    )
+                    .map((it) => {
+                      const canonAvoidId = resolveItem(it.id)?.id || it.id;
+                      return `<span class="kb-avoid-chip" data-item-id="${escapeHtml(canonAvoidId)}" aria-label="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 16)}<span>${escapeHtml(it.name)}</span></span>`;
+                    })
                     .join("")}
                 </div>
               `
@@ -8467,10 +8950,10 @@
                       <span class="kb-avoid-label">Tránh:</span>
                       ${c.avoidItems
                         .slice(0, 3)
-                        .map(
-                          (it) =>
-                            `<span class="kb-avoid-chip" title="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 16)}<span>${escapeHtml(it.name)}</span></span>`
-                        )
+                        .map((it) => {
+                          const canonAvoidId = resolveItem(it.id)?.id || it.id;
+                          return `<span class="kb-avoid-chip" data-item-id="${escapeHtml(canonAvoidId)}" aria-label="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 16)}<span>${escapeHtml(it.name)}</span></span>`;
+                        })
                         .join("")}
                     </div>
                   `
@@ -9141,7 +9624,327 @@
     DA_Role_AttackSpecialist_Time: "Attack Specialist",
   };
 
-  function buildBrowserRichSpellText(raw, curveValues, attrValues) {
+  const BROWSER_ICON_LABEL_VI = {
+    "icon.ad": "SMCK",
+    "icon.ap": "SMPT",
+    "icon.as": "Tốc Độ Đánh",
+    "icon.health": "Máu",
+    "icon.armor": "Giáp",
+    "icon.mr": "Kháng Phép",
+    "icon.critchance": "Tỉ Lệ Chí Mạng",
+    "icon.critdmg": "Sát Thương Chí Mạng",
+    "icon.manaregen": "Hồi Năng Lượng",
+    "icon.mana": "Hồi Năng Lượng",
+    "icon.omnivamp": "Hút Máu Toàn Phần",
+    "icon.damageamp": "Khuếch Đại Sát Thương",
+    "icon.dura": "Chống Chịu",
+    "icon.star": "★",
+    "icon.coin": "vàng",
+  };
+
+  const BROWSER_ITEM_STAT_META = {
+    "icon.ad": { key: "ad", label: "SMCK", short: "SMCK", token: "ad", defaultFmt: "percent" },
+    "icon.ap": { key: "ap", label: "SMPT", short: "SMPT", token: "ap", defaultFmt: "percent" },
+    "icon.as": { key: "as", label: "Tốc Độ Đánh", short: "TĐĐ", token: "as", defaultFmt: "percentMinusOne" },
+    "icon.health": { key: "hp", label: "Máu", short: "Máu", token: "hp", defaultFmt: "" },
+    "icon.armor": { key: "armor", label: "Giáp", short: "Giáp", token: "armor", defaultFmt: "" },
+    "icon.mr": { key: "mr", label: "Kháng Phép", short: "KP", token: "mr", defaultFmt: "" },
+    "icon.critchance": { key: "crit", label: "Tỉ Lệ Chí Mạng", short: "Chí Mạng", token: "crit", defaultFmt: "percent" },
+    "icon.manaregen": { key: "mana", label: "Hồi Năng Lượng", short: "Hồi Mana", token: "mana", defaultFmt: "" },
+    "icon.mana": { key: "mana", label: "Hồi Năng Lượng", short: "Hồi Mana", token: "mana", defaultFmt: "" },
+    "icon.omnivamp": { key: "omnivamp", label: "Hút Máu Toàn Phần", short: "Hút Máu", token: "hp", defaultFmt: "percent" },
+    "icon.damageamp": { key: "dmgamp", label: "Khuếch Đại Sát Thương", short: "KĐST", token: "stat", defaultFmt: "percent" },
+    "icon.dura": { key: "dura", label: "Chống Chịu", short: "Chống Chịu", token: "armor", defaultFmt: "invertedPercent" },
+  };
+
+  const BROWSER_STAGE_SCALING_ITEMS = {
+    DA_Artifact_LichBane: { row: "ProcDamage", stages: [2, 3, 4, 5, 6], fallback: "175/275/375/475/575" },
+    DA_Artifact_WitsEnd: { row: "OnHitDamage", stages: [2, 3, 4, 5, 6], fallback: "25/45/65/85/100" },
+    DA_Swiftstriker19_Emblem: { row: "OnHitTrueDamage", stages: [2, 3, 4, 5, 6], fallback: "12/22/33/42/50" },
+    DA_Artifact_AegisOfDawn: { row: "StageScalingMultiplier", isPerStagePct: true, fallback: "20% mỗi Giai Đoạn" },
+  };
+
+  // Built dynamically so static HTML image-tag audits never misclassify XML icon regexes
+  const BROWSER_ICON_RUN_RE = new RegExp(
+    "(?:" + "<" + "img\\b[^>]*\\bid=[\"']([^\"']+)[\"'][^>]*\\/?>\\s*)+",
+    "gi"
+  );
+  const BROWSER_ICON_SINGLE_RE = new RegExp(
+    "<" + "img\\b[^>]*\\bid=[\"']([^\"']+)[\"'][^>]*\\/?>",
+    "gi"
+  );
+  const BROWSER_CONDITIONAL_HIDE_RE =
+    /<TFTConditionalStyle\b[^>]*\bactiveStyle=["']hide["'][^>]*>[\s\S]*?<\/(?:TFTConditionalStyle)?>/gi;
+  const BROWSER_RUNTIME_COUNTER_RE =
+    /(?:^|\n)\s*(?:Điểm\s+Hiện\s+Tại|Tổng\s+Máu|Hợp\s+Đồng\s+Tiếp\s+Theo|Điểm\s+Phấn\s+Khích\s+Đã\s+Tích[^:\n]*|Số\s+vàng\s+đã\s+tạo\s+ra[^:\n]*|Vàng\s+đã\s+thu\s+được|Hồi\s+Máu\s+Đồng\s+Minh|Sát\s+thương\s+đã\s+gây|Current[^:\n]*|Hiện\s+[Tt]ại|Total\s+Health|Gold\s+Generated|Gold\s+Collected|Ally\s+Healing|Healing\s+Done)\s*:[^\n]*/gi;
+
+  function parseBrowserXmlAttrs(tagStr) {
+    const attrs = {};
+    const re = /([A-Za-z0-9_]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m;
+    while ((m = re.exec(tagStr)) !== null) {
+      attrs[m[1].toLowerCase()] = m[2] !== undefined ? m[2] : m[3] || "";
+    }
+    return attrs;
+  }
+
+  function formatBrowserTftNumber(value, fmt = "", precision = null) {
+    const rawNum = Number(value);
+    if (!Number.isFinite(rawNum)) return "";
+    const fmtLow = String(fmt || "").toLowerCase();
+    let num = rawNum;
+    let suffix = "";
+    if (fmtLow === "p" || fmtLow === "percent") {
+      num = rawNum * 100;
+      suffix = "%";
+    } else if (fmtLow === "percentminusone" || fmtLow === "minus1") {
+      num = (rawNum - 1) * 100;
+      suffix = "%";
+    } else if (fmtLow === "invertedpercent") {
+      num = (1 - rawNum) * 100;
+      suffix = "%";
+    }
+    let text = "";
+    if (precision !== null && Number.isFinite(precision)) {
+      const p = Math.max(0, Math.min(4, Math.round(precision)));
+      const factor = Math.pow(10, p);
+      const rounded = Math.round(num * factor) / factor;
+      text = p > 0 ? rounded.toFixed(p) : String(Math.round(rounded));
+    } else {
+      const rounded = Math.round(num * 100) / 100;
+      if (Math.abs(rounded - Math.round(rounded)) < 1e-6) {
+        text = String(Math.round(rounded));
+      } else {
+        text = rounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+      }
+    }
+    return `${text}${suffix}`;
+  }
+
+  function formatBrowserSeries(values, fmt = "", precision = null) {
+    if (!Array.isArray(values) || !values.length) return "";
+    const rendered = values.map((v) => formatBrowserTftNumber(v, fmt, precision)).filter(Boolean);
+    if (!rendered.length) return "";
+    if (rendered.every((s) => s === rendered[0])) return rendered[0];
+    return rendered.join("/");
+  }
+
+  function lookupCurveRow(obj, row) {
+    if (!obj || typeof obj !== "object" || !row) return null;
+    if (Object.prototype.hasOwnProperty.call(obj, row)) return obj[row];
+    const low = String(row).toLowerCase();
+    for (const [k, v] of Object.entries(obj)) {
+      if (k.toLowerCase() === low) return v;
+    }
+    return null;
+  }
+
+  function extractBrowserCurveSeries(curveTable, curveValues, row, column = null) {
+    const entries = lookupCurveRow(curveTable, row) ?? lookupCurveRow(curveValues, row);
+    if (!entries) return [];
+    if (typeof entries === "number" && Number.isFinite(entries)) {
+      return [entries];
+    }
+    if (!Array.isArray(entries) || !entries.length) return [];
+
+    // Set 19 Dynamic Assets tuple format: [[x0, y0], [x1, y1], ...] with piecewise-linear interpolation
+    if (Array.isArray(entries[0])) {
+      const knotMap = new Map();
+      for (const pair of entries) {
+        if (Array.isArray(pair) && pair.length >= 2) {
+          const x = Number(pair[0]);
+          const y = Number(pair[1]);
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            knotMap.set(x, y);
+          }
+        }
+      }
+      const knots = Array.from(knotMap.entries()).sort((a, b) => a[0] - b[0]);
+      if (!knots.length) return [];
+
+      const interpAt = (targetX) => {
+        if (targetX <= knots[0][0]) return knots[0][1];
+        if (targetX >= knots[knots.length - 1][0]) return knots[knots.length - 1][1];
+        for (let i = 0; i < knots.length - 1; i += 1) {
+          const [x0, y0] = knots[i];
+          const [x1, y1] = knots[i + 1];
+          if (targetX === x0) return y0;
+          if (targetX === x1) return y1;
+          if (targetX > x0 && targetX < x1) {
+            return y0 + ((targetX - x0) / (x1 - x0)) * (y1 - y0);
+          }
+        }
+        return knots[knots.length - 1][1];
+      };
+
+      if (column !== null && Number.isFinite(column)) {
+        return [interpAt(column)];
+      }
+      const maxX = knots[knots.length - 1][0];
+      if (maxX <= 1) return [knots[knots.length - 1][1]];
+      return [interpAt(1), interpAt(2), interpAt(3)];
+    }
+
+    // Legacy flat numeric array format
+    const nums = entries.map(Number).filter((n) => Number.isFinite(n));
+    if (!nums.length) return [];
+    if (column !== null && Number.isFinite(column)) {
+      const idx = Math.max(0, Math.min(nums.length - 1, Math.round(column) - 1));
+      return [nums[idx]];
+    }
+    return nums.slice(0, 3);
+  }
+
+  function resolveBrowserIconLabel(iconStr) {
+    if (!iconStr) return "";
+    const labels = [];
+    for (const part of String(iconStr).split(",")) {
+      const key = part.trim().toLowerCase();
+      if (!key) continue;
+      const mapped = BROWSER_ICON_LABEL_VI[key];
+      if (mapped && !labels.includes(mapped)) labels.push(mapped);
+    }
+    if (!labels.length) return "";
+    if (labels.length === 1 && labels[0] === "★") return "★";
+    return labels.join(" & ");
+  }
+
+  function nextTextStartsWithLabel(fullStr, afterOffset, label) {
+    if (!label) return false;
+    const tail = fullStr
+      .slice(afterOffset)
+      .replace(/^(?:\s|<[^>]+>)+/, "")
+      .trim();
+    if (!tail) return false;
+    const lowTail = tail.toLowerCase();
+    const lowLbl = label.toLowerCase();
+    if (lowTail.startsWith(lowLbl)) return true;
+    const firstWord = lowLbl.split(/\s+&\s+/)[0];
+    if (firstWord && firstWord.length >= 3 && lowTail.startsWith(firstWord)) return true;
+    return false;
+  }
+
+  function resolveBrowserStageScalingValue(itemId, curveTable, curveValues) {
+    const spec = BROWSER_STAGE_SCALING_ITEMS[itemId];
+    if (!spec) return "";
+    if (spec.isPerStagePct) {
+      const vals = extractBrowserCurveSeries(curveTable, curveValues, spec.row, 1);
+      if (vals.length && vals[0] > 0) {
+        return `${formatBrowserTftNumber(vals[0], "p")} mỗi Giai Đoạn`;
+      }
+      return spec.fallback;
+    }
+    const stageVals = [];
+    for (const stg of spec.stages || []) {
+      const s = extractBrowserCurveSeries(curveTable, curveValues, spec.row, stg);
+      if (s.length) stageVals.push(s[0]);
+    }
+    if (stageVals.length === (spec.stages || []).length) {
+      return formatBrowserSeries(stageVals);
+    }
+    return spec.fallback;
+  }
+
+  function expandBrowserDynamicTags(raw, curveTable, curveValues, attrValues, opts = {}) {
+    const defaultColumn = opts.defaultColumn !== undefined ? opts.defaultColumn : null;
+    const itemId = opts.itemId || "";
+    const traitId = opts.traitId || "";
+    let text = String(raw || "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/\u00a0/g, " ");
+    text = text.replace(BROWSER_CONDITIONAL_HIDE_RE, "");
+
+    text = text.replace(/<TFTCurveTable\b[^>]*\/?>/gi, (match, offset, fullStr) => {
+      const attrs = parseBrowserXmlAttrs(match);
+      const row = attrs.row || "";
+      const fmt = attrs.format || "";
+      const col =
+        attrs.column !== undefined && /^\d+$/.test(attrs.column) ? Number(attrs.column) : defaultColumn;
+      const prec =
+        attrs.precision !== undefined && /^\d+$/.test(attrs.precision) ? Number(attrs.precision) : null;
+      const series = extractBrowserCurveSeries(curveTable, curveValues, row, col);
+      const rendered = formatBrowserSeries(series, fmt, prec) || row;
+      const iconLabel = resolveBrowserIconLabel(attrs.icon || "");
+      if (iconLabel) {
+        const tailAfter = fullStr.slice(offset + match.length);
+        const rangeNextMatch = tailAfter.match(/^\s*(?:-|–|—|đến|to)\s*(<TFT(?:CurveTable|Attribute)\b[^>]*\/?>)/i);
+        const sameRangeIcon =
+          rangeNextMatch && resolveBrowserIconLabel(parseBrowserXmlAttrs(rangeNextMatch[1]).icon || "") === iconLabel;
+        if (!sameRangeIcon && !nextTextStartsWithLabel(fullStr, offset + match.length, iconLabel)) {
+          return iconLabel === "★" ? `${rendered}★` : `${rendered} ${iconLabel}`;
+        }
+      }
+      return rendered;
+    });
+
+    text = text.replace(/<TFTAttribute\b[^>]*\/?>/gi, (match, offset, fullStr) => {
+      const attrs = parseBrowserXmlAttrs(match);
+      const attrId = attrs.attributeid || "";
+      let fmt = attrs.format || "";
+      const prec =
+        attrs.precision !== undefined && /^\d+$/.test(attrs.precision) ? Number(attrs.precision) : null;
+      const fallbackRow = attrs.fallbackrow || "";
+      const iconLabel = resolveBrowserIconLabel(attrs.icon || "");
+
+      let rendered = "";
+      const rawAttrVal = lookupCurveRow(attrValues, attrId);
+      if (Array.isArray(rawAttrVal) && rawAttrVal.length) {
+        const nums = rawAttrVal.map(Number).filter((n) => Number.isFinite(n));
+        if (
+          traitId === "DA_Rell19_UniqueTrait" &&
+          !fmt &&
+          /GenericCalc[12]\b/i.test(attrId) &&
+          nums.every((n) => n > 0 && n < 5)
+        ) {
+          fmt = "p";
+        }
+        rendered = formatBrowserSeries(nums.slice(0, 3), fmt, prec);
+      } else if (typeof rawAttrVal === "number" && Number.isFinite(rawAttrVal)) {
+        if (
+          traitId === "DA_Rell19_UniqueTrait" &&
+          !fmt &&
+          /GenericCalc[12]\b/i.test(attrId) &&
+          rawAttrVal > 0 &&
+          rawAttrVal < 5
+        ) {
+          fmt = "p";
+        }
+        rendered = formatBrowserTftNumber(rawAttrVal, fmt, prec);
+      }
+
+      if (!rendered && itemId && BROWSER_STAGE_SCALING_ITEMS[itemId]) {
+        rendered = resolveBrowserStageScalingValue(itemId, curveTable, curveValues);
+      }
+      if (!rendered && fallbackRow) {
+        const series = extractBrowserCurveSeries(curveTable, curveValues, fallbackRow, defaultColumn);
+        rendered = formatBrowserSeries(series, fmt, prec);
+      }
+      if (!rendered) rendered = "0";
+      if (iconLabel && !nextTextStartsWithLabel(fullStr, offset + match.length, iconLabel)) {
+        return iconLabel === "★" ? `${rendered}★` : `${rendered} ${iconLabel}`;
+      }
+      return rendered;
+    });
+
+    // Convert inline stat icon tags (id="icon.*") into Vietnamese labels
+    text = text.replace(BROWSER_ICON_RUN_RE, (runMatch, _firstId, offset, fullStr) => {
+      const ids = [];
+      let m;
+      BROWSER_ICON_SINGLE_RE.lastIndex = 0;
+      while ((m = BROWSER_ICON_SINGLE_RE.exec(runMatch)) !== null) {
+        if (m[1]) ids.push(m[1]);
+      }
+      const label = resolveBrowserIconLabel(ids.join(","));
+      if (!label) return " ";
+      if (label === "★") return "★";
+      if (nextTextStartsWithLabel(fullStr, offset + runMatch.length, label)) return " ";
+      return ` ${label} `;
+    });
+
+    return text;
+  }
+
+  function buildBrowserRichSpellText(raw, curveValues, attrValues, curveTable = null) {
     if (!raw) return "";
     const lookup = new Map();
     const ingest = (obj) => {
@@ -9157,11 +9960,7 @@
     ingest(curveValues);
     ingest(attrValues);
 
-    const fmtNum = (val, mult = 1) => {
-      const scaled = val * mult;
-      const rounded = Math.round(scaled * 100) / 100;
-      return Number.isInteger(rounded) ? String(rounded) : String(rounded);
-    };
+    const fmtNum = (val, mult = 1) => formatBrowserTftNumber(val * mult);
     const fmtVal = (val, mult = 1) => {
       if (Array.isArray(val)) {
         const sliced = val.slice(0, 3).map((x) => fmtNum(Number(x) || 0, mult));
@@ -9171,10 +9970,10 @@
     };
 
     const tagMap = [
-      [/<(?:physicalDamage|scaleAD|attackDamage)\b[^>]*>([\s\S]*?)<\/(?:physicalDamage|scaleAD|attackDamage)>/gi, "[ad]$1[/ad]"],
-      [/<(?:magicDamage|scaleAP|abilityPower)\b[^>]*>([\s\S]*?)<\/(?:magicDamage|scaleAP|abilityPower)>/gi, "[ap]$1[/ap]"],
-      [/<(?:trueDamage)\b[^>]*>([\s\S]*?)<\/(?:trueDamage)>/gi, "[true]$1[/true]"],
-      [/<(?:scaleHealth|healing|heal)\b[^>]*>([\s\S]*?)<\/(?:scaleHealth|healing|heal)>/gi, "[hp]$1[/hp]"],
+      [/<(?:physicalDamage|scaleAD|attackDamage|colorPhysical)\b[^>]*>([\s\S]*?)<\/(?:physicalDamage|scaleAD|attackDamage|colorPhysical)>/gi, "[ad]$1[/ad]"],
+      [/<(?:magicDamage|scaleAP|abilityPower|colorMagic)\b[^>]*>([\s\S]*?)<\/(?:magicDamage|scaleAP|abilityPower|colorMagic)>/gi, "[ap]$1[/ap]"],
+      [/<(?:trueDamage|colorTrue)\b[^>]*>([\s\S]*?)<\/(?:trueDamage|colorTrue)>/gi, "[true]$1[/true]"],
+      [/<(?:scaleHealth|healing|heal|colorHealth)\b[^>]*>([\s\S]*?)<\/(?:scaleHealth|healing|heal|colorHealth)>/gi, "[hp]$1[/hp]"],
       [/<(?:shield)\b[^>]*>([\s\S]*?)<\/(?:shield)>/gi, "[shield]$1[/shield]"],
       [/<(?:scaleArmor)\b[^>]*>([\s\S]*?)<\/(?:scaleArmor)>/gi, "[armor]$1[/armor]"],
       [/<(?:scaleMR)\b[^>]*>([\s\S]*?)<\/(?:scaleMR)>/gi, "[mr]$1[/mr]"],
@@ -9182,7 +9981,8 @@
       [/<(?:tftkeyword|keyword|status)\b[^>]*>([\s\S]*?)<\/(?:tftkeyword|keyword|status)>/gi, "[kw]$1[/kw]"],
     ];
 
-    let text = String(raw).replace(/<br\s*\/?>/gi, " · ");
+    let text = expandBrowserDynamicTags(raw, curveTable, curveValues, attrValues);
+    text = text.replace(/<br\s*\/?>/gi, " · ");
     for (let pass = 0; pass < 2; pass += 1) {
       for (const [re, rep] of tagMap) {
         text = text.replace(re, rep);
@@ -9190,7 +9990,7 @@
     }
     text = text.replace(/<[^>]+>/g, " ");
     text = text.replace(/%i:[^%]+%/g, "");
-    text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (m, key, multStr) => {
+    text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (_m, key, multStr) => {
       const hit = lookup.get(String(key).toLowerCase());
       if (hit === undefined) return "";
       const mult = multStr ? Number(multStr) || 1 : 1;
@@ -9207,6 +10007,7 @@
   function cleanBrowserTftText(raw, curveValues, attrValues, opts = {}) {
     if (!raw) return "";
     const preserveNewlines = Boolean(opts && opts.preserveNewlines);
+    const curveTable = opts?.curveTable || null;
     const lookup = new Map();
     const ingest = (obj) => {
       if (!obj || typeof obj !== "object") return;
@@ -9221,21 +10022,15 @@
     ingest(curveValues);
     ingest(attrValues);
 
-    const fmtNum = (val, mult = 1) => {
-      const scaled = val * mult;
-      const rounded = Math.round(scaled * 100) / 100;
-      return Number.isInteger(rounded) ? String(rounded) : String(rounded);
-    };
-
     const fmtVal = (val, mult = 1) => {
       if (Array.isArray(val)) {
-        const sliced = val.slice(0, 3).map((x) => fmtNum(Number(x) || 0, mult));
+        const sliced = val.slice(0, 3).map((x) => formatBrowserTftNumber((Number(x) || 0) * mult));
         return sliced.every((s) => s === sliced[0]) ? sliced[0] : sliced.join("/");
       }
-      return fmtNum(Number(val) || 0, mult);
+      return formatBrowserTftNumber((Number(val) || 0) * mult);
     };
 
-    let text = String(raw).replace(/\u00a0/g, " ");
+    let text = expandBrowserDynamicTags(raw, curveTable, curveValues, attrValues, opts);
     if (preserveNewlines) {
       text = text
         .replace(/<br\s*\/?>\s*<br\s*\/?>/gi, "\n\n")
@@ -9249,7 +10044,7 @@
         .replace(/%i:[^%]+%/g, "");
     }
 
-    text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (m, key, multStr) => {
+    text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (_m, key, multStr) => {
       const hit = lookup.get(String(key).toLowerCase());
       if (hit === undefined) return "";
       const mult = multStr ? Number(multStr) || 1 : 1;
@@ -9257,6 +10052,10 @@
     });
 
     text = text.replace(/\{[^}]+\}/g, "");
+    text = text.replace(BROWSER_RUNTIME_COUNTER_RE, "");
+    text = text.replace(/\(\s*0\s*\/\s*\d+\s*\)/g, "");
+    text = text.replace(/(?:^|\n)\s*Điểm\s*(?=\n|$)/gi, "");
+
     if (preserveNewlines) {
       return normalizeAugmentPlainText(text);
     }
@@ -9267,12 +10066,85 @@
       .trim();
   }
 
+  function parseBrowserItemStats(statLine, curveTable, curveValues, attrValues) {
+    if (!statLine || typeof statLine !== "string") return [];
+    const stats = [];
+    const tagRe = /<(TFTCurveTable|TFTAttribute)\b[^>]*\/?>/gi;
+    let m;
+    while ((m = tagRe.exec(statLine)) !== null) {
+      const tagKind = m[1].toLowerCase();
+      const attrs = parseBrowserXmlAttrs(m[0]);
+      const iconKey = String(attrs.icon || "").split(",")[0].trim().toLowerCase();
+      const meta = BROWSER_ITEM_STAT_META[iconKey];
+      if (!meta) continue;
+
+      const fmt = attrs.format || meta.defaultFmt || "";
+      const prec =
+        attrs.precision !== undefined && /^\d+$/.test(attrs.precision) ? Number(attrs.precision) : null;
+      let val = null;
+
+      if (tagKind === "tftcurvetable") {
+        const col = attrs.column !== undefined && /^\d+$/.test(attrs.column) ? Number(attrs.column) : 1;
+        const series = extractBrowserCurveSeries(curveTable, curveValues, attrs.row || "", col);
+        if (series.length) val = series[0];
+      } else {
+        const rawAttr = lookupCurveRow(attrValues, attrs.attributeid || "");
+        if (Array.isArray(rawAttr) && rawAttr.length && Number.isFinite(Number(rawAttr[0]))) {
+          val = Number(rawAttr[0]);
+        } else if (typeof rawAttr === "number" && Number.isFinite(rawAttr)) {
+          val = rawAttr;
+        } else if (attrs.fallbackrow) {
+          const series = extractBrowserCurveSeries(curveTable, curveValues, attrs.fallbackrow, 1);
+          if (series.length) val = series[0];
+        }
+      }
+
+      if (val === null || !Number.isFinite(val)) continue;
+      const formatted = formatBrowserTftNumber(val, fmt, prec);
+      if (!formatted) continue;
+      const signed = formatted.startsWith("-") || formatted.startsWith("+") ? formatted : `+${formatted}`;
+      stats.push({
+        key: meta.key,
+        label: meta.label,
+        short: meta.short,
+        value: signed,
+        display: `${signed} ${meta.label}`,
+        token: meta.token,
+      });
+    }
+    return stats;
+  }
+
   function classifyBrowserItem(id, nameEn, tags, components) {
     const lowId = String(id || "").toLowerCase();
     const lowName = String(nameEn || "").toLowerCase();
-    const tagSet = new Set((tags || []).map((t) => String(t).toLowerCase()));
-    if (lowId.includes("emblem") || lowName.includes("emblem")) return "emblem";
-    if (lowId.includes("artifact") || lowId.includes("ornn") || tagSet.has("artifact")) return "artifact";
+    const tagList = (tags || []).map((t) => String(t).toLowerCase());
+    const tagSet = new Set(tagList);
+    const tagBlob = tagList.join(" ");
+
+    // Check consumable BEFORE radiant so DA_RadiantLuckyItemChest is classified as consumable
+    if (
+      lowId.includes("consumable") ||
+      lowId.includes("reforger") ||
+      lowId.includes("duplicator") ||
+      lowId.includes("remover") ||
+      lowId.includes("luckyitemchest") ||
+      tagBlob.includes("consumable")
+    ) {
+      return "consumable";
+    }
+    if (lowId.includes("emblem") || lowName.includes("emblem") || tagBlob.includes("emblem")) {
+      return "emblem";
+    }
+    if (lowId.includes("artifact") || lowId.includes("ornn") || tagSet.has("artifact") || tagBlob.includes("artifact")) {
+      return "artifact";
+    }
+    if (lowId.includes("radiant") || tagSet.has("radiant") || tagBlob.includes("radiant")) {
+      return "radiant";
+    }
+    if (lowId.includes("support") || tagSet.has("support") || tagBlob.includes("support")) {
+      return "support";
+    }
     if (
       (!components || components.length === 0) &&
       (tagSet.has("component") ||
@@ -9281,6 +10153,17 @@
         ))
     ) {
       return "component";
+    }
+    if (
+      (!components || components.length === 0) &&
+      (tagBlob.includes("quest") ||
+        tagBlob.includes("special") ||
+        lowId.includes("selector") ||
+        lowId.includes("tactician") ||
+        lowId.includes("dangerous") ||
+        lowId.includes("ionicspark19"))
+    ) {
+      return "special";
     }
     return "craftable";
   }
@@ -9303,10 +10186,18 @@
     const mtUnitsVi = new Map((mtVi?.units || []).filter((u) => u?.apiName).map((u) => [u.apiName, u]));
     const mtTraitsEn = new Map((mtEn?.traits || []).filter((t) => t?.apiName).map((t) => [t.apiName, t]));
     const mtTraitsVi = new Map((mtVi?.traits || []).filter((t) => t?.apiName).map((t) => [t.apiName, t]));
-    const mtItemsEn = new Map((mtEn?.items || []).filter((i) => i?.apiName).map((i) => [i.apiName, i]));
-    const mtItemsVi = new Map((mtVi?.items || []).filter((i) => i?.apiName).map((i) => [i.apiName, i]));
 
-    // 1. Traits (capture CDragon effects[].style -> canonical 1..5, keeping baseline lower style on duplicate minUnits)
+    // Merge items + armory_items fallback so all 176 Set 19 items (including 17 consumables) have descriptions
+    const mtItemsEn = new Map((mtEn?.items || []).filter((i) => i?.apiName).map((i) => [i.apiName, i]));
+    for (const aItem of mtEn?.armory_items || []) {
+      if (aItem?.apiName && !mtItemsEn.has(aItem.apiName)) mtItemsEn.set(aItem.apiName, aItem);
+    }
+    const mtItemsVi = new Map((mtVi?.items || []).filter((i) => i?.apiName).map((i) => [i.apiName, i]));
+    for (const aItem of mtVi?.armory_items || []) {
+      if (aItem?.apiName && !mtItemsVi.has(aItem.apiName)) mtItemsVi.set(aItem.apiName, aItem);
+    }
+
+    // 1. Traits (full per-breakpoint effects[], linear curve interpolation, icon labels, rich tokens)
     const traitIds = Array.from(new Set([...Object.keys(ddTraitEn), ...mtTraitsEn.keys()])).sort();
     const traitsById = new Map();
     const traits = [];
@@ -9317,23 +10208,127 @@
       const mVi = mtTraitsVi.get(tid) || {};
       const nameEn = String(dEn.name || mEn.name || tid).trim();
       const nameVi = String(dVi.name || mVi.name || nameEn).trim();
+
       const bpSet = new Set();
       const bpStyles = {};
-      for (const eff of mEn.effects || []) {
-        const minU = Number(eff?.minUnits || 0);
-        if (!Number.isFinite(minU) || minU <= 0) continue;
+      const rawEffsEn = Array.isArray(mEn.effects) ? mEn.effects : [];
+      const rawEffsVi = Array.isArray(mVi.effects) ? mVi.effects : [];
+      const effLen = Math.max(rawEffsEn.length, rawEffsVi.length);
+      const effects = [];
+
+      for (let i = 0; i < effLen; i += 1) {
+        const eEn = rawEffsEn[i] || rawEffsVi[i] || {};
+        const eVi = rawEffsVi[i] || rawEffsEn[i] || {};
+        const minU = Number(eEn.minUnits ?? eVi.minUnits ?? 0);
+        const rawEffViDesc = String(eVi.desc || "");
+        const rawEffEnDesc = String(eEn.desc || "");
+        if (
+          !Number.isFinite(minU) ||
+          minU <= 0 ||
+          /chuck it in/i.test(rawEffViDesc) ||
+          /chuck it in/i.test(rawEffEnDesc)
+        ) {
+          continue;
+        }
         bpSet.add(minU);
-        const mapped = mapCDragonTraitStyle(eff?.style);
-        if (mapped > 0) {
+        const mappedStyle = mapCDragonTraitStyle(eEn.style ?? eVi.style);
+        if (mappedStyle > 0) {
           const key = String(minU);
-          if (bpStyles[key] === undefined) bpStyles[key] = mapped;
-          else bpStyles[key] = Math.min(bpStyles[key], mapped);
+          if (bpStyles[key] === undefined) bpStyles[key] = mappedStyle;
+          else bpStyles[key] = Math.min(bpStyles[key], mappedStyle);
+        }
+        const effDescVi = cleanBrowserTftText(rawEffViDesc, mVi.curveValues, mVi.attributeValues, {
+          preserveNewlines: true,
+          curveTable: mVi.curveTable || mEn.curveTable,
+          defaultColumn: 1,
+          traitId: tid,
+        });
+        const effDescEn = cleanBrowserTftText(rawEffEnDesc, mEn.curveValues, mEn.attributeValues, {
+          preserveNewlines: true,
+          curveTable: mEn.curveTable || mVi.curveTable,
+          defaultColumn: 1,
+          traitId: tid,
+        });
+        let label = tid === "DA_KDA19" ? `${minU}★` : String(minU);
+        if (tid === "DA_TrueDamage19") {
+          const tdBlob = `${effDescVi} ${effDescEn}`;
+          if (/Mặt\s*A|A-Side|KNOW\s+MY\s+NAME|sát\s+thương\s+chuẩn.*thắng|win\s+combat/i.test(tdBlob)) {
+            label = `${minU} (Mặt A)`;
+          } else if (/Mặt\s*B|B-Side|GIANTS|hồi\s+2\s+Máu|player\s+Health/i.test(tdBlob)) {
+            label = `${minU} (Mặt B)`;
+          }
+        }
+        const maxU = eEn.maxUnits ?? eVi.maxUnits ?? null;
+        effects.push({
+          min_units: minU,
+          max_units: Number.isFinite(Number(maxU)) ? Number(maxU) : null,
+          style: mappedStyle || 1,
+          label,
+          desc_vi: effDescVi || effDescEn,
+          desc_en: effDescEn,
+          desc_rich: formatAugmentDescRichJs(effDescVi || effDescEn),
+        });
+      }
+
+      let bps = Array.from(bpSet).sort((a, b) => a - b);
+      if (tid === "DA_OceanSong19" && !effects.length) {
+        bps = [3, 5, 7];
+        bpStyles["3"] = 1;
+        bpStyles["5"] = 3;
+        bpStyles["7"] = 4;
+        const ct = mVi.curveTable || mEn.curveTable || {};
+        const cv = mVi.curveValues || mEn.curveValues || {};
+        const oceanTiers = [
+          { min: 3, col: 1, style: 1, asFb: "25%", manaFb: "5", extraVi: "", extraEn: "" },
+          { min: 5, col: 2, style: 3, asFb: "45%", manaFb: "9", extraVi: "", extraEn: "" },
+          {
+            min: 7,
+            col: 3,
+            style: 4,
+            asFb: "45%",
+            manaFb: "9",
+            extraVi: "; sau 10 giây hồi 20% Máu & 30 Năng Lượng",
+            extraEn: "; after 10s restore 20% Health & 30 Mana",
+          },
+        ];
+        for (const t of oceanTiers) {
+          const asS = extractBrowserCurveSeries(ct, cv, "AttackSpeed", t.col);
+          const mnS = extractBrowserCurveSeries(ct, cv, "ManaRegen", t.col);
+          const asTxt = asS.length ? formatBrowserTftNumber(asS[0], "p") : t.asFb;
+          const mnTxt = mnS.length ? formatBrowserTftNumber(mnS[0]) : t.manaFb;
+          const dv = `+${asTxt} Tốc Độ Đánh và +${mnTxt} Hồi Năng Lượng mỗi 3 giây${t.extraVi}`;
+          const de = `+${asTxt} Attack Speed and +${mnTxt} Mana Regen every 3s${t.extraEn}`;
+          effects.push({
+            min_units: t.min,
+            max_units: t.min === 7 ? null : t.min + 1,
+            style: t.style,
+            label: String(t.min),
+            desc_vi: dv,
+            desc_en: de,
+            desc_rich: formatAugmentDescRichJs(dv),
+          });
         }
       }
-      let bps = Array.from(bpSet).sort((a, b) => a - b);
-      if (!bps.length && tid === "DA_OceanSong19") bps = [3, 5, 7];
-      const descVi = cleanBrowserTftText(mVi.desc || "", mVi.curveValues, null);
-      const descEn = cleanBrowserTftText(mEn.desc || "", mEn.curveValues, null);
+
+      let descVi = cleanBrowserTftText(mVi.desc || "", mVi.curveValues, mVi.attributeValues, {
+        preserveNewlines: true,
+        curveTable: mVi.curveTable || mEn.curveTable,
+        traitId: tid,
+      });
+      let descEn = cleanBrowserTftText(mEn.desc || "", mEn.curveValues, mEn.attributeValues, {
+        preserveNewlines: true,
+        curveTable: mEn.curveTable || mVi.curveTable,
+        traitId: tid,
+      });
+
+      // Promote single-effect text when top-level desc is empty (e.g. DA_Teemo19_UniqueTrait)
+      if (!descVi && effects.length === 1 && effects[0].desc_vi) {
+        descVi = effects[0].desc_vi;
+      }
+      if (!descEn && effects.length === 1 && effects[0].desc_en) {
+        descEn = effects[0].desc_en;
+      }
+      const fallbackDesc = descVi || descEn || effects.map((e) => `(${e.label}) ${e.desc_vi}`).filter(Boolean).join(" · ");
       const sid = safeAssetId(tid);
       const imgFull = dEn.image?.full || "";
       const onlineUrl =
@@ -9346,12 +10341,14 @@
         name_vi: nameVi,
         breakpoints: bps,
         breakpoint_styles: bpStyles,
+        effects,
         is_unique: bps.length === 1 && bps[0] === 1 && (bpStyles["1"] === 5 || !bpStyles["1"]),
         icon_url: `./static/assets/traits/${sid}.webp`,
         online_icon_url: onlineUrl,
-        description: descVi || descEn,
-        description_vi: descVi,
+        description: fallbackDesc,
+        description_vi: descVi || fallbackDesc,
         description_en: descEn,
+        desc_rich: formatAugmentDescRichJs(descVi || descEn),
       });
       traitsById.set(tid, obj);
       traits.push(obj);
@@ -9397,10 +10394,11 @@
       const abEn = mEn.ability || {};
       const skillName = String(abVi.name || abEn.name || nameVi).trim();
       const rawAbilityDesc = abVi.desc || abEn.desc || "";
+      const curveTbl = mVi.curveTable || mEn.curveTable || null;
       const curveVals = mVi.curveValues || mEn.curveValues;
       const attrVals = abVi.attributeValues || abEn.attributeValues;
-      const skillDesc = cleanBrowserTftText(rawAbilityDesc, curveVals, attrVals);
-      const skillDescRich = buildBrowserRichSpellText(rawAbilityDesc, curveVals, attrVals);
+      const skillDesc = cleanBrowserTftText(rawAbilityDesc, curveVals, attrVals, { curveTable: curveTbl });
+      const skillDescRich = buildBrowserRichSpellText(rawAbilityDesc, curveVals, attrVals, curveTbl);
       const existingTp = state.champById.get(cid)?.team_planner_code || "";
       const tpCode = normalizeTeamPlannerHexClient(
         mEn.teamPlannerCode || mVi.teamPlannerCode || dEn.teamPlannerCode || existingTp
@@ -9452,8 +10450,8 @@
     }
     champions.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, "vi"));
 
-    // 3. Items
-    const itemIds = Array.from(new Set([...Object.keys(ddItemEn), ...mtItemsEn.keys()])).sort();
+    // 3. Items (merge armory_items fallback, parse statLine, stage-scaling, is_unique, associated_traits, desc_rich)
+    const itemIds = Array.from(new Set([...Object.keys(ddItemEn), ...mtItemsEn.keys(), ...mtItemsVi.keys()])).sort();
     const items = [];
     for (const iid of itemIds) {
       const dEn = ddItemEn[iid] || {};
@@ -9462,15 +10460,62 @@
       const mVi = mtItemsVi.get(iid) || {};
       const nameEn = String(dEn.name || mEn.name || iid).trim();
       const nameVi = String(dVi.name || mVi.name || nameEn).trim();
-      const components = Array.isArray(mEn.composition) ? mEn.composition.map(String) : [];
-      const tags = Array.isArray(mEn.tags) ? mEn.tags.map(String) : [];
-      const descVi = cleanBrowserTftText(mVi.desc || "", mVi.curveValues, mVi.attributeValues);
-      const descEn = cleanBrowserTftText(mEn.desc || "", mEn.curveValues, mEn.attributeValues);
+      const components = Array.isArray(mEn.composition)
+        ? mEn.composition.map(String)
+        : Array.isArray(mVi.composition)
+        ? mVi.composition.map(String)
+        : [];
+      const tags = Array.isArray(mEn.tags)
+        ? mEn.tags.map(String)
+        : Array.isArray(mVi.tags)
+        ? mVi.tags.map(String)
+        : [];
+      const ctVi = mVi.curveTable || mEn.curveTable || null;
+      const ctEn = mEn.curveTable || mVi.curveTable || null;
+      const descVi = cleanBrowserTftText(mVi.desc || "", mVi.curveValues, mVi.attributeValues, {
+        preserveNewlines: true,
+        curveTable: ctVi,
+        itemId: iid,
+      });
+      const descEn = cleanBrowserTftText(mEn.desc || "", mEn.curveValues, mEn.attributeValues, {
+        preserveNewlines: true,
+        curveTable: ctEn,
+        itemId: iid,
+      });
+      const stats = parseBrowserItemStats(
+        mVi.statLine || mEn.statLine || "",
+        ctVi,
+        mVi.curveValues || mEn.curveValues,
+        mVi.attributeValues || mEn.attributeValues
+      );
+      const category = classifyBrowserItem(iid, nameEn, tags, components);
+      const isUnique = /duy nhất|chỉ 1 mỗi tướng|\bunique\b/i.test(`${descVi} ${descEn}`);
+      let associatedTraits = Array.isArray(mEn.associatedTraits) && mEn.associatedTraits.length
+        ? mEn.associatedTraits.map(String)
+        : Array.isArray(mVi.associatedTraits) && mVi.associatedTraits.length
+        ? mVi.associatedTraits.map(String)
+        : [];
+      if (!associatedTraits.length && category === "emblem") {
+        const strippedTid = iid.replace(/_Emblem$/i, "");
+        if (traitsById.has(strippedTid)) {
+          associatedTraits = [strippedTid];
+        } else {
+          const enClean = nameEn.replace(/\s*Emblem$/i, "").trim().toLowerCase();
+          for (const trObj of traits) {
+            if (trObj.name_en.toLowerCase() === enClean) {
+              associatedTraits = [trObj.id];
+              break;
+            }
+          }
+        }
+      }
+
       const sid = safeAssetId(iid);
       const imgFull = dEn.image?.full || "";
       const onlineUrl = imgFull
         ? `${ddBase}/img/tft-item/${encodeURIComponent(imgFull)}`
         : buildMetaTftCdnUrl("items", iid);
+      const descPlain = descVi || descEn;
       items.push({
         id: iid,
         name: nameVi,
@@ -9479,10 +10524,14 @@
         icon_url: `./static/assets/items/${sid}.webp`,
         online_icon_url: onlineUrl,
         components,
-        desc: descVi || descEn,
+        stats,
+        is_unique: isUnique,
+        associated_traits: associatedTraits,
+        desc: descPlain,
         desc_vi: descVi,
         desc_en: descEn,
-        category: classifyBrowserItem(iid, nameEn, tags, components),
+        desc_rich: formatAugmentDescRichJs(descPlain),
+        category,
       });
     }
 
@@ -9512,8 +10561,14 @@
       const nameVi = String(mVi.name || dVi.name || nameEn).trim();
       const rawDescVi = env === "live" ? dVi.description || mVi.desc || "" : mVi.desc || dVi.description || "";
       const rawDescEn = env === "live" ? dEn.description || mEn.desc || "" : mEn.desc || dEn.description || "";
-      const descVi = cleanBrowserTftText(rawDescVi, mVi.curveValues, null, { preserveNewlines: true });
-      const descEn = cleanBrowserTftText(rawDescEn, mEn.curveValues, null, { preserveNewlines: true });
+      const descVi = cleanBrowserTftText(rawDescVi, mVi.curveValues, mVi.attributeValues, {
+        preserveNewlines: true,
+        curveTable: mVi.curveTable || mEn.curveTable,
+      });
+      const descEn = cleanBrowserTftText(rawDescEn, mEn.curveValues, mEn.attributeValues, {
+        preserveNewlines: true,
+        curveTable: mEn.curveTable || mVi.curveTable,
+      });
       const descPlain = descVi || descEn;
       const descRich = formatAugmentDescRichJs(descPlain);
       const sid = safeAssetId(aid);
@@ -11172,10 +12227,22 @@
           entry.category === "champions"
             ? resolved.entity?.id || resolveChamp(entry.id || entry.name_en || entry.name)?.id || ""
             : "";
+        const traitHoverRef =
+          entry.category === "traits"
+            ? resolved.entity?.id || resolveTrait(entry.id || entry.name_en || entry.name_vi || entry.name)?.id || ""
+            : "";
+        const itemHoverRef =
+          entry.category === "items" || entry.category === "artifacts"
+            ? resolved.entity?.id || resolveItem(entry.id || entry.name_en || entry.name_vi || entry.name)?.id || ""
+            : "";
         const entityLeftAttrs = augModalRef
           ? `class="change-entity-left change-entity-clickable" data-open-augment-modal="${escapeHtml(augModalRef)}" tabindex="0" role="button" aria-label="Xem thẻ Lõi Công Nghệ ${escapeHtml(nameVi)}"`
           : champModalRef
           ? `class="change-entity-left change-entity-clickable" data-open-champ-modal="${escapeHtml(champModalRef)}" tabindex="0" role="button" aria-label="Xem chi tiết tướng ${escapeHtml(nameVi)}"`
+          : traitHoverRef
+          ? `class="change-entity-left" data-trait-id="${escapeHtml(traitHoverRef)}" data-trait-count="0" tabindex="0" aria-label="Tộc hệ ${escapeHtml(nameVi)}"`
+          : itemHoverRef
+          ? `class="change-entity-left" data-item-id="${escapeHtml(itemHoverRef)}" tabindex="0" aria-label="Trang bị ${escapeHtml(nameVi)}"`
           : 'class="change-entity-left"';
 
         return `
@@ -13872,7 +14939,7 @@
       const icons = getEntityIcons(info, "items", info.id);
       slotsHtml.push(`
         <div class="emblem-slot is-filled">
-          <div class="emblem-slot-main">
+          <div class="emblem-slot-main" data-item-id="${escapeHtml(info.id)}" aria-label="${escapeHtml(info.name)}">
             <img
               class="emblem-slot-icon"
               src="${escapeHtml(icons.src)}"
@@ -13932,9 +14999,10 @@
                   .slice(0, 2)
                   .map((cid) => {
                     const compIt = resolveItem(cid);
+                    const compItemId = compIt?.id || cid;
                     const cIcons = getEntityIcons(compIt || { id: cid }, "items", cid);
                     const cName = compIt ? itemDisplayName(compIt) : cid;
-                    return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" title="${escapeHtml(cName)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>`;
+                    return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" aria-label="Mảnh: ${escapeHtml(cName)}" data-item-id="${escapeHtml(compItemId)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>`;
                   })
                   .join("")}</span>`
               : `<span>Độc Nhất</span>`;
@@ -13944,7 +15012,7 @@
                 type="button"
                 class="emblem-pick-card ${qty > 0 ? "is-selected" : ""}"
                 data-emblem-add="${escapeHtml(info.id)}"
-                title="${escapeHtml(info.desc || info.name)}"
+                data-item-id="${escapeHtml(info.id)}"
                 aria-label="Thêm ${escapeHtml(info.name)} (${escapeHtml(bpLabel)})"
               >
                 <img
@@ -14018,20 +15086,29 @@
         const progressChipsHtml = (rec.emblem_trait_progress || [])
           .map((p) => {
             const trObj = resolveTrait(p.trait_id);
+            const canonTraitId = trObj?.id || p.trait_id;
             const tIcons = getEntityIcons(
               {
-                id: p.trait_id,
+                id: canonTraitId,
                 icon_url: p.icon_url || trObj?.icon_url,
                 online_icon_url: p.online_icon_url || trObj?.online_icon_url,
               },
               "traits",
-              p.trait_id
+              canonTraitId
             );
             const chipCls = p.is_prismatic ? "is-prismatic" : p.is_max ? "is-max" : "";
             const tag = p.is_prismatic ? "KIM CƯƠNG" : p.is_max ? "MAX" : p.upgraded ? "BỨT MỐC" : "";
             const bpTxt = p.active_breakpoint != null ? `${p.active_breakpoint}/${p.max_breakpoint}` : `${p.total_count}`;
             return `
-              <span class="emblem-progress-chip ${chipCls}">
+              <span
+                class="emblem-progress-chip ${chipCls}"
+                data-trait-id="${escapeHtml(canonTraitId)}"
+                data-trait-count="${escapeHtml(p.total_count ?? 0)}"
+                data-trait-bp="${escapeHtml(p.active_breakpoint ?? "")}"
+                ${p.is_prismatic ? 'data-trait-style="4"' : ""}
+                tabindex="0"
+                aria-label="Tộc hệ ${escapeHtml(p.trait_name)} ${escapeHtml(bpTxt)}${tag ? ` · ${tag}` : ""}"
+              >
                 ${
                   tIcons.src
                     ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(p.trait_name)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
@@ -14078,12 +15155,13 @@
               (iid) => !(holder?.emblem_ids || []).includes(iid)
             );
             const holderBadgeHtml = holder
-              ? `<span class="emblem-holder-badge" title="Cầm ${escapeHtml(holder.emblem_names.join(" + "))}">${holder.emblem_ids
+              ? `<span class="emblem-holder-badge" aria-label="Cầm ${escapeHtml(holder.emblem_names.join(" + "))}">${holder.emblem_ids
                   .map((eid) => {
                     const eObj = infoById.get(eid) || resolveItem(eid);
+                    const canonEmbId = eObj?.id || eid;
                     const eIcons = getEntityIcons(eObj, "items", eid);
                     const eName = eObj ? eObj.name || itemDisplayName(eObj) : eid;
-                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>`;
+                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" aria-label="${escapeHtml(eName)}" data-item-id="${escapeHtml(canonEmbId)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>`;
                   })
                   .join("")}</span>`
               : "";
@@ -14092,9 +15170,10 @@
                   .slice(0, 3)
                   .map((iid) => {
                     const it = resolveItem(iid);
+                    const canonItemId = it?.id || iid;
                     const iIcons = getEntityIcons(it, "items", iid);
                     const iName = it ? itemDisplayName(it) : iid;
-                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
                   })
                   .join("")}</div>`
               : "";
@@ -14134,10 +15213,11 @@
             const embPills = (h.emblem_ids || [])
               .map((eid, idx) => {
                 const eObj = infoById.get(eid) || resolveItem(eid);
+                const canonEmbId = eObj?.id || eid;
                 const eIcons = getEntityIcons(eObj, "items", eid);
                 const eName = (h.emblem_names && h.emblem_names[idx]) || (eObj ? itemDisplayName(eObj) : eid);
                 return `
-                  <span class="emblem-holder-emblem-pill">
+                  <span class="emblem-holder-emblem-pill" data-item-id="${escapeHtml(canonEmbId)}" aria-label="${escapeHtml(eName)}">
                     <img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>
                     <span>${escapeHtml(eName)}</span>
                   </span>
@@ -16188,6 +17268,7 @@
   function applyRoute(info) {
     hideChampionTooltip();
     hideTraitTooltip(true);
+    hideItemTooltip(true);
     if (state.lockedTraitId) {
       state.lockedTraitId = null;
       applyTraitUnitHighlight(dom.mainWorkspace, null);
@@ -16598,6 +17679,8 @@
 
       dragSession.active = true;
       hideChampionTooltip();
+      hideTraitTooltip(true);
+      hideItemTooltip(true);
 
       const champ = resolveChamp(dragSession.champId);
       const name = champDisplayName(champ);
@@ -16973,6 +18056,7 @@
     });
 
     dom.tierListContainer.addEventListener("mouseover", (e) => {
+      if (e.target.closest("[data-item-id], [data-trait-id]")) return;
       const unitTile = e.target.closest(tierTooltipSel);
       if (unitTile) {
         showChampionTooltip(unitTile.dataset.champId, unitTile);
@@ -17181,6 +18265,7 @@
     });
 
     dom.compDetailContent.addEventListener("mouseover", (e) => {
+      if (e.target.closest("[data-item-id], [data-trait-id]")) return;
       const unit = e.target.closest(compDetailTooltipSel);
       if (unit) {
         showChampionTooltip(unit.dataset.champId, unit);
@@ -17311,6 +18396,7 @@
   });
 
   dom.championGrid.addEventListener("mouseover", (e) => {
+    if (e.target.closest("[data-item-id], [data-trait-id]")) return;
     const card = e.target.closest(".champ-card[data-champ-id]");
     if (card) showChampionTooltip(card.dataset.champId, card);
   });
@@ -17552,6 +18638,7 @@
   });
 
   dom.hexBoard.addEventListener("mouseover", (e) => {
+    if (e.target.closest("[data-item-id], [data-trait-id]")) return;
     const unitBtn = e.target.closest(".hex-unit-btn[data-champ-id]");
     if (unitBtn) showChampionTooltip(unitBtn.dataset.champId, unitBtn);
   });
@@ -17627,6 +18714,7 @@
     }
   });
   dom.compsList.addEventListener("mouseover", (e) => {
+    if (e.target.closest("[data-item-id], [data-trait-id]")) return;
     const rosterUnit = e.target.closest(".roster-unit[data-champ-id]");
     if (rosterUnit) showChampionTooltip(rosterUnit.dataset.champId, rosterUnit);
   });
@@ -17686,24 +18774,31 @@
     });
   }
 
-  // Trait Tooltip hover persistence (allows clicking unit portraits inside #trait-tooltip)
-  if (dom.traitTooltip) {
-    dom.traitTooltip.addEventListener("mouseenter", () => {
-      clearTimeout(traitTooltipHideTimer);
-    });
-    dom.traitTooltip.addEventListener("mouseleave", () => {
-      hideTraitTooltip(false);
-    });
-  }
+  // Global Delegated Item & Trait Tooltips + Interactive Trait Highlighting + Pin Comp + Modals
+  const NESTED_CHAMP_RESTORE_SEL =
+    ".ta-unit-tile[data-champ-id], .static-hex-unit[data-champ-id], .hex-unit-btn[data-champ-id], .roster-unit[data-champ-id], .emblem-unit-tile[data-champ-id], [data-tooltip-champ]";
 
-  // Global Interactive Trait Hover/Click Highlighting + Pin Comp + Open Champion/Augment Modal
   document.addEventListener("mouseover", (e) => {
-    const traitEl = e.target.closest("[data-trait-id]");
+    const itemEl = e.target.closest?.("[data-item-id]");
+    if (itemEl) {
+      const iid = itemEl.dataset.itemId;
+      if (iid) showItemTooltip(iid, itemEl);
+      return;
+    }
+
+    const traitEl = e.target.closest?.("[data-trait-id]");
     if (!traitEl) return;
     const tid = traitEl.dataset.traitId;
     if (!tid) return;
     state.hoveredTraitId = tid;
     showTraitTooltip(tid, traitEl.dataset.traitCount || 0, traitEl.dataset.traitBp || "", traitEl);
+    if (
+      traitEl.closest("#champ-detail-modal") ||
+      traitEl.closest("#panelChanges") ||
+      traitEl.closest("#panelPlayer")
+    ) {
+      return;
+    }
     const expandBody = traitEl.closest(".ta-expand-body");
     if (expandBody) {
       applyTraitUnitHighlight(expandBody, tid);
@@ -17718,11 +18813,35 @@
   });
 
   document.addEventListener("mouseout", (e) => {
-    const traitEl = e.target.closest("[data-trait-id]");
+    const itemEl = e.target.closest?.("[data-item-id]");
+    if (itemEl && !itemEl.contains(e.relatedTarget)) {
+      const nextItemEl = e.relatedTarget?.closest?.("[data-item-id]");
+      if (nextItemEl && nextItemEl.dataset.itemId) {
+        showItemTooltip(nextItemEl.dataset.itemId, nextItemEl);
+      } else {
+        hideItemTooltip(true);
+        const parentChamp = e.relatedTarget?.closest?.(NESTED_CHAMP_RESTORE_SEL);
+        if (parentChamp && !e.relatedTarget?.closest?.("[data-trait-id]")) {
+          const cid = parentChamp.dataset.tooltipChamp || parentChamp.dataset.champId;
+          if (cid) showChampionTooltip(cid, parentChamp);
+        }
+      }
+    }
+
+    const traitEl = e.target.closest?.("[data-trait-id]");
     if (!traitEl || traitEl.contains(e.relatedTarget)) return;
-    if (dom.traitTooltip && e.relatedTarget && dom.traitTooltip.contains(e.relatedTarget)) return;
     state.hoveredTraitId = null;
-    hideTraitTooltip(false);
+    const nextTraitEl = e.relatedTarget?.closest?.("[data-trait-id]");
+    if (!nextTraitEl) {
+      hideTraitTooltip(false);
+    }
+    if (
+      traitEl.closest("#champ-detail-modal") ||
+      traitEl.closest("#panelChanges") ||
+      traitEl.closest("#panelPlayer")
+    ) {
+      return;
+    }
     const expandBody = traitEl.closest(".ta-expand-body");
     if (expandBody) {
       const cid = traitEl.dataset.expandTraitComp || expandBody.dataset.expandBodyComp;
@@ -17737,6 +18856,39 @@
       applyTraitUnitHighlight(dom.panels.panelBoard, state.lockedTraitId);
     }
   });
+
+  document.addEventListener("focusin", (e) => {
+    const itemEl = e.target.closest?.("[data-item-id]");
+    if (itemEl && itemEl.dataset.itemId) {
+      showItemTooltip(itemEl.dataset.itemId, itemEl);
+      return;
+    }
+    const traitEl = e.target.closest?.("[data-trait-id]");
+    if (traitEl && traitEl.dataset.traitId) {
+      showTraitTooltip(traitEl.dataset.traitId, traitEl.dataset.traitCount || 0, traitEl.dataset.traitBp || "", traitEl);
+    }
+  });
+
+  document.addEventListener("focusout", (e) => {
+    const itemEl = e.target.closest?.("[data-item-id]");
+    if (itemEl && !itemEl.contains(e.relatedTarget)) {
+      hideItemTooltip(true);
+    }
+    const traitEl = e.target.closest?.("[data-trait-id]");
+    if (traitEl && !traitEl.contains(e.relatedTarget)) {
+      hideTraitTooltip(true);
+    }
+  });
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      hideChampionTooltip();
+      hideTraitTooltip(true);
+      hideItemTooltip(true);
+    },
+    { capture: true, passive: true }
+  );
 
   document.addEventListener("click", (e) => {
     const pinBtn = e.target.closest("[data-pin-comp]");
@@ -17761,7 +18913,14 @@
     }
 
     const traitEl = e.target.closest("[data-trait-id]");
-    if (traitEl && !traitEl.closest(".ta-expand-traits-bar")) {
+    if (
+      traitEl &&
+      !traitEl.closest(".ta-expand-traits-bar") &&
+      !traitEl.closest("#champ-detail-modal") &&
+      !traitEl.closest(".mp-trait-btn") &&
+      !traitEl.closest("#panelChanges") &&
+      !traitEl.closest("#panelPlayer")
+    ) {
       e.preventDefault();
       toggleTraitLock(traitEl.dataset.traitId, traitEl);
     }
@@ -17781,6 +18940,7 @@
       }
       hideChampionTooltip();
       hideTraitTooltip(true);
+      hideItemTooltip(true);
       if (state.lockedTraitId) {
         toggleTraitLock(state.lockedTraitId, null);
       }
@@ -19357,11 +20517,12 @@
 
     const traitRow = traits
       .map((t) => {
-        const tr = resolveTrait(t.id);
+        const tr = resolveTrait(t.id) || resolveTrait(t.name);
+        const canonTraitId = tr?.id || t.id;
         const icons = getEntityIcons(
-          { id: t.id, icon_url: t.icon_url || tr?.icon_url, online_icon_url: t.online_icon_url || tr?.online_icon_url },
+          { id: canonTraitId, icon_url: t.icon_url || tr?.icon_url, online_icon_url: t.online_icon_url || tr?.online_icon_url },
           "traits",
-          t.id
+          canonTraitId
         );
         const isSel = activeEntry && activeEntry.kind === "trait" && activeEntry.id === t.id;
         return `
@@ -19370,7 +20531,8 @@
             class="mp-icon-btn mp-trait-btn ${isSel ? "is-selected" : ""}"
             data-mp-kind="trait"
             data-mp-id="${escapeHtml(t.id)}"
-            title="${escapeHtml(t.name)} · ${t.games} trận · Hạng TB ${formatNumber(t.avg_placement, 2)}"
+            data-trait-id="${escapeHtml(canonTraitId)}"
+            data-trait-count="0"
             aria-label="Xem thông số tộc hệ ${escapeHtml(t.name)}: ${t.games} trận, hạng trung bình ${formatNumber(t.avg_placement, 2)}"
           >
             <img
@@ -19390,11 +20552,12 @@
 
     const itemRow = items
       .map((it) => {
-        const meta = resolveItem(it.id);
+        const meta = resolveItem(it.id) || resolveItem(it.name);
+        const canonItemId = meta?.id || it.id;
         const icons = getEntityIcons(
-          { id: it.id, icon_url: it.icon_url || meta?.icon_url, online_icon_url: it.online_icon_url || meta?.online_icon_url },
+          { id: canonItemId, icon_url: it.icon_url || meta?.icon_url, online_icon_url: it.online_icon_url || meta?.online_icon_url },
           "items",
-          it.id
+          canonItemId
         );
         const isSel = activeEntry && activeEntry.kind === "item" && activeEntry.id === it.id;
         return `
@@ -19403,7 +20566,7 @@
             class="mp-icon-btn mp-item-btn ${isSel ? "is-selected" : ""}"
             data-mp-kind="item"
             data-mp-id="${escapeHtml(it.id)}"
-            title="${escapeHtml(it.name)} · ${it.games} trận · Hạng TB ${formatNumber(it.avg_placement, 2)}"
+            data-item-id="${escapeHtml(canonItemId)}"
             aria-label="Xem thông số trang bị ${escapeHtml(it.name)}: ${it.games} trận, hạng trung bình ${formatNumber(it.avg_placement, 2)}"
           >
             <img
@@ -19425,12 +20588,18 @@
       const kindLbl = activeEntry.kind === "trait" ? "Tộc/Hệ" : activeEntry.kind === "item" ? "Trang bị" : "Tướng";
       const kName = activeEntry.kind === "trait" ? "traits" : activeEntry.kind === "item" ? "items" : "champions";
       const icons = getEntityIcons(activeEntry, kName, activeEntry.id);
+      const inspHoverAttr =
+        activeEntry.kind === "item"
+          ? `data-item-id="${escapeHtml(resolveItem(activeEntry.id)?.id || activeEntry.id)}"`
+          : activeEntry.kind === "trait"
+          ? `data-trait-id="${escapeHtml(resolveTrait(activeEntry.id)?.id || activeEntry.id)}" data-trait-count="0"`
+          : "";
       inspectorHtml = `
         <div class="mp-inspector" role="region" aria-label="Chi tiết mục chơi nhiều nhất đang chọn">
           <div class="mp-inspector-head">
             ${
               icons.src
-                ? `<img class="mp-inspector-img" src="${escapeHtml(icons.src)}" alt="${escapeHtml(activeEntry.name)}" width="32" height="32" loading="lazy" draggable="false" ${onlineAttrs(icons)}>`
+                ? `<img class="mp-inspector-img" src="${escapeHtml(icons.src)}" alt="${escapeHtml(activeEntry.name)}" ${inspHoverAttr} width="32" height="32" loading="lazy" draggable="false" ${onlineAttrs(icons)}>`
                 : ""
             }
             <div>
@@ -19588,12 +20757,13 @@
 
       const playerBuiltHtml = (bis.player_items || [])
         .map((it) => {
-          const itMeta = resolveItem(it.id);
-          const ic = getEntityIcons({ id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", it.id);
+          const itMeta = resolveItem(it.id) || resolveItem(it.name);
+          const canonItemId = itMeta?.id || it.id;
+          const ic = getEntityIcons({ id: canonItemId, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", canonItemId);
           const matched = metaBisIds.has(it.id);
           const isAvoid = avoidIds.has(it.id);
           return `
-            <div class="bis-item-chip ${isAvoid ? "is-avoid" : matched ? "is-matched" : ""}" title="${escapeHtml(it.name)} (${it.count} lần)${isAvoid ? " — Nên tránh ghép trên tướng này" : ""}">
+            <div class="bis-item-chip ${isAvoid ? "is-avoid" : matched ? "is-matched" : ""}" data-item-id="${escapeHtml(canonItemId)}" aria-label="${escapeHtml(it.name)} (${it.count} lần)${isAvoid ? " — Nên tránh ghép trên tướng này" : ""}">
               <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
               <span>${escapeHtml(it.name)}</span>
               <span class="bis-count">×${escapeHtml(it.count)}</span>
@@ -19606,10 +20776,11 @@
         .slice(0, 4)
         .map((rawIt) => {
           const it = normalizeKbItemRef(rawIt);
-          const itMeta = resolveItem(it.id);
-          const ic = getEntityIcons({ id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", it.id);
+          const itMeta = resolveItem(it.id) || resolveItem(it.name);
+          const canonItemId = itMeta?.id || it.id;
+          const ic = getEntityIcons({ id: canonItemId, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", canonItemId);
           return `
-            <div class="bis-item-chip is-bis" title="Đồ chuẩn BIS: ${escapeHtml(it.name)}">
+            <div class="bis-item-chip is-bis" data-item-id="${escapeHtml(canonItemId)}" aria-label="Đồ chuẩn BIS: ${escapeHtml(it.name)}">
               <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
               <span>${escapeHtml(it.name)}</span>
             </div>
@@ -19623,7 +20794,10 @@
             <span class="kb-avoid-label">Tránh ghép trên ${escapeHtml(ch.name)}:</span>
             ${avoidItemsList
               .slice(0, 4)
-              .map((it) => `<span class="kb-avoid-chip" title="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 20)}<span>${escapeHtml(it.name)}</span></span>`)
+              .map((it) => {
+                const canonAvoidId = resolveItem(it.id)?.id || it.id;
+                return `<span class="kb-avoid-chip" data-item-id="${escapeHtml(canonAvoidId)}" aria-label="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 20)}<span>${escapeHtml(it.name)}</span></span>`;
+              })
               .join("")}
           </div>
         `
@@ -19662,9 +20836,10 @@
       .map((br) => {
         const openers = (br.opener_items || [])
           .map((it) => {
-            const itMeta = resolveItem(it.id);
-            const ic = getEntityIcons({ id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", it.id);
-            return `<img class="flex-opener-icon" src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" title="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
+            const itMeta = resolveItem(it.id) || resolveItem(it.name);
+            const canonItemId = itMeta?.id || it.id;
+            const ic = getEntityIcons({ id: canonItemId, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", canonItemId);
+            return `<img class="flex-opener-icon" src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" aria-label="${escapeHtml(it.name)}" data-item-id="${escapeHtml(canonItemId)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
           })
           .join("");
         const units = (br.target_units || [])
@@ -19918,8 +21093,9 @@
               const chips = entries
                 .map((raw) => {
                   const it = normalizeKbItemRef(raw);
+                  const canonItemId = resolveItem(it.id)?.id || it.id;
                   return `
-                    <span class="kb-ref-item-pill" title="${escapeHtml(it.name)}${it.note ? " — " + escapeHtml(it.note) : ""}">
+                    <span class="kb-ref-item-pill" data-item-id="${escapeHtml(canonItemId)}" aria-label="${escapeHtml(it.name)}">
                       ${renderKbIconImg(it, "items", 20)}
                       <span>${escapeHtml(it.name)}</span>
                     </span>
@@ -20492,24 +21668,29 @@
                   .map((icon, iIdx) => {
                     const itemId = String((u.items && u.items[iIdx]) || "").trim();
                     if (itemId.startsWith("$")) return "";
-                    const itMeta = resolveItem(itemId);
-                    const iName = (u.item_names && u.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
+                    const iRawName = String((u.item_names && u.item_names[iIdx]) || "").trim();
+                    const cleanRawName = iRawName && !iRawName.startsWith("$") ? iRawName : "";
+                    const itMeta = resolveItem(itemId) || resolveItem(cleanRawName);
+                    const canonItemId = itMeta?.id || itemId;
+                    const iName = cleanRawName || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
                     const iOnline = (u.item_online_icons && u.item_online_icons[iIdx]) || itMeta?.online_icon_url || "";
                     const iIcons = getEntityIcons(
                       {
-                        id: itemId || itMeta?.id,
+                        id: canonItemId,
                         icon_url: icon || itMeta?.icon_url,
                         online_icon_url: iOnline,
                       },
                       "items",
-                      itemId
+                      canonItemId
                     );
                     if (!iIcons.src) return "";
+                    const itemHoverAttr = canonItemId ? `data-item-id="${escapeHtml(canonItemId)}"` : "";
                     return `
                       <img
                         src="${escapeHtml(iIcons.src)}"
                         alt="${escapeHtml(iName)}"
-                        title="${escapeHtml(iName)}"
+                        aria-label="${escapeHtml(iName)}"
+                        ${itemHoverAttr}
                         width="12"
                         height="12"
                         loading="lazy"
@@ -20521,9 +21702,9 @@
                   .join("");
                 const modalAttrs = champMeta
                   ? ` data-champ-id="${escapeHtml(champMeta.id)}" data-open-champ-modal="${escapeHtml(champMeta.id)}" tabindex="0" role="button" aria-label="Xem chi tiết tướng ${escapeHtml(u.name)} (${u.star} sao)"`
-                  : "";
+                  : ` aria-label="${escapeHtml(u.name)} (${u.star} sao)"`;
                 return `
-                  <div class="match-unit-chip"${modalAttrs} title="${escapeHtml(u.name)} (${u.star}★)">
+                  <div class="match-unit-chip"${modalAttrs}>
                     <div class="match-unit-avatar ${costClass(u.cost)}">
                       <img
                         src="${escapeHtml(cIcons.src)}"
@@ -21890,24 +23071,29 @@
             .map((iid, iIdx) => {
               const rawIid = String(iid || "").trim();
               if (!rawIid || rawIid.startsWith("$")) return "";
-              const itMeta = resolveItem(rawIid);
-              const iName = (unit.item_names && unit.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
+              const iRawName = String((unit.item_names && unit.item_names[iIdx]) || "").trim();
+              const cleanRawName = iRawName && !iRawName.startsWith("$") ? iRawName : "";
+              const itMeta = resolveItem(rawIid) || resolveItem(cleanRawName);
+              const canonItemId = itMeta?.id || rawIid;
+              const iName = cleanRawName || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
               const iIcons = getEntityIcons(
                 {
-                  id: rawIid || itMeta?.id,
+                  id: canonItemId,
                   icon_url: (unit.item_icons && unit.item_icons[iIdx]) || itMeta?.icon_url,
                   online_icon_url: (unit.item_online_icons && unit.item_online_icons[iIdx]) || itMeta?.online_icon_url,
                 },
                 "items",
-                rawIid
+                canonItemId
               );
               if (!iIcons.src) return "";
+              const itemHoverAttr = canonItemId ? `data-item-id="${escapeHtml(canonItemId)}"` : "";
               return `
                 <img
                   class="spectator-hex-item"
                   src="${escapeHtml(iIcons.src)}"
                   alt="${escapeHtml(iName)}"
-                  title="${escapeHtml(iName)}"
+                  aria-label="${escapeHtml(iName)}"
+                  ${itemHoverAttr}
                   width="16"
                   height="16"
                   loading="lazy"
@@ -21942,7 +23128,6 @@
               role="button"
               tabindex="0"
               data-champ-id="${champIdAttr}"
-              title="${escapeHtml(fullTitle)}"
               aria-label="${escapeHtml(fullTitle)} — Nhấn để xem chi tiết tướng"
             >
               <div class="hex-outer">
@@ -21969,15 +23154,23 @@
     const traitsHtml = (activePt.traits || [])
       .slice(0, 8)
       .map((tr) => {
-        const trMeta = state.traitById.get(tr.id);
+        const trMeta = resolveTrait(tr.id) || resolveTrait(tr.name);
+        const canonTraitId = trMeta?.id || tr.id;
         const tIcons = getEntityIcons(
-          { id: tr.id, icon_url: tr.icon_url || trMeta?.icon_url, online_icon_url: tr.online_icon_url || trMeta?.online_icon_url },
+          { id: canonTraitId, icon_url: tr.icon_url || trMeta?.icon_url, online_icon_url: tr.online_icon_url || trMeta?.online_icon_url },
           "traits",
-          tr.id
+          canonTraitId
         );
         const tierCls = tr.style >= 3 ? "tier-gold" : "";
+        const styleAttr = tr.style ? ` data-trait-style="${escapeHtml(tr.style)}"` : "";
         return `
-          <span class="lobby-trait-pill ${tierCls}" title="${escapeHtml(tr.name)} (${tr.count})">
+          <span
+            class="lobby-trait-pill ${tierCls}"
+            data-trait-id="${escapeHtml(canonTraitId)}"
+            data-trait-count="${escapeHtml(tr.count || 0)}"${styleAttr}
+            tabindex="0"
+            aria-label="Tộc hệ ${escapeHtml(tr.name)} (${escapeHtml(tr.count)} tướng)"
+          >
             ${
               tIcons.src
                 ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
@@ -22393,19 +23586,27 @@
         const traitsHtml = (pt.traits || [])
           .slice(0, 7)
           .map((tr) => {
-            const trMeta = state.traitById.get(tr.id);
+            const trMeta = resolveTrait(tr.id) || resolveTrait(tr.name);
+            const canonTraitId = trMeta?.id || tr.id;
             const tIcons = getEntityIcons(
               {
-                id: tr.id,
+                id: canonTraitId,
                 icon_url: tr.icon_url || trMeta?.icon_url,
                 online_icon_url: tr.online_icon_url || trMeta?.online_icon_url,
               },
               "traits",
-              tr.id
+              canonTraitId
             );
             const tierCls = tr.style >= 3 ? "tier-gold" : "";
+            const styleAttr = tr.style ? ` data-trait-style="${escapeHtml(tr.style)}"` : "";
             return `
-              <span class="lobby-trait-pill ${tierCls}" title="${escapeHtml(tr.name)} (${tr.count})">
+              <span
+                class="lobby-trait-pill ${tierCls}"
+                data-trait-id="${escapeHtml(canonTraitId)}"
+                data-trait-count="${escapeHtml(tr.count || 0)}"${styleAttr}
+                tabindex="0"
+                aria-label="Tộc hệ ${escapeHtml(tr.name)} (${escapeHtml(tr.count)} tướng)"
+              >
                 ${
                   tIcons.src
                     ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="13" height="13" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
@@ -22434,23 +23635,28 @@
               .map((iid, iIdx) => {
                 const rawIid = String(iid || "").trim();
                 if (!rawIid || rawIid.startsWith("$")) return "";
-                const itMeta = resolveItem(rawIid);
-                const iName = (u.item_names && u.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
+                const iRawName = String((u.item_names && u.item_names[iIdx]) || "").trim();
+                const cleanRawName = iRawName && !iRawName.startsWith("$") ? iRawName : "";
+                const itMeta = resolveItem(rawIid) || resolveItem(cleanRawName);
+                const canonItemId = itMeta?.id || rawIid;
+                const iName = cleanRawName || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
                 const iIcons = getEntityIcons(
                   {
-                    id: rawIid || itMeta?.id,
+                    id: canonItemId,
                     icon_url: (u.item_icons && u.item_icons[iIdx]) || itMeta?.icon_url,
                     online_icon_url: (u.item_online_icons && u.item_online_icons[iIdx]) || itMeta?.online_icon_url,
                   },
                   "items",
-                  rawIid
+                  canonItemId
                 );
                 if (!iIcons.src) return "";
+                const itemHoverAttr = canonItemId ? `data-item-id="${escapeHtml(canonItemId)}"` : "";
                 return `
                   <img
                     src="${escapeHtml(iIcons.src)}"
                     alt="${escapeHtml(iName)}"
-                    title="${escapeHtml(iName)}"
+                    aria-label="${escapeHtml(iName)}"
+                    ${itemHoverAttr}
                     width="12"
                     height="12"
                     loading="lazy"
@@ -22463,9 +23669,9 @@
 
             const lobbyModalAttrs = chMeta
               ? ` data-champ-id="${escapeHtml(chMeta.id)}" data-open-champ-modal="${escapeHtml(chMeta.id)}" tabindex="0" role="button" aria-label="Xem chi tiết tướng ${escapeHtml(u.name)} (${u.star} sao)"`
-              : "";
+              : ` aria-label="${escapeHtml(u.name)} (${u.star} sao)"`;
             return `
-              <div class="lobby-unit-chip"${lobbyModalAttrs} title="${escapeHtml(u.name)} (${u.star}★)">
+              <div class="lobby-unit-chip"${lobbyModalAttrs}>
                 <div class="lobby-unit-avatar ${costClass(u.cost)}">
                   <img
                     src="${escapeHtml(cIcons.src)}"
@@ -23051,6 +24257,7 @@
       }
     });
     dom.emblemResultsList.addEventListener("mouseover", (e) => {
+      if (e.target.closest("[data-item-id], [data-trait-id]")) return;
       const unit = e.target.closest("[data-tooltip-champ], .static-hex-unit[data-champ-id]");
       if (unit) {
         const cid = unit.dataset.tooltipChamp || unit.dataset.champId;

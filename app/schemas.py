@@ -42,6 +42,18 @@ class Champion(BaseModel):
     stats: dict[str, Any] = Field(default_factory=dict)
 
 
+class TraitEffect(BaseModel):
+    """Per-breakpoint activation tier effect for a Set 19 trait."""
+
+    min_units: int
+    max_units: int | None = None
+    style: int = 0
+    label: str = ""
+    desc_vi: str = ""
+    desc_en: str = ""
+    desc_rich: str = ""
+
+
 class Trait(BaseModel):
     """Canonical Set 19 trait/synergy metadata."""
 
@@ -57,6 +69,8 @@ class Trait(BaseModel):
     description: str = ""
     description_en: str = ""
     description_vi: str = ""
+    desc_rich: str = ""
+    effects: list[TraitEffect] = Field(default_factory=list)
 
 
 class Item(BaseModel):
@@ -72,7 +86,11 @@ class Item(BaseModel):
     desc: str = ""
     desc_en: str = ""
     desc_vi: str = ""
+    desc_rich: str = ""
     category: str = "craftable"
+    stats: list[dict[str, Any]] = Field(default_factory=list)
+    is_unique: bool = False
+    associated_traits: list[str] = Field(default_factory=list)
 
 
 class Augment(BaseModel):
@@ -876,6 +894,7 @@ __all__ = [
     "SuggestResponse",
     "SuggestedComp",
     "Trait",
+    "TraitEffect",
     "UnlockPlanCard",
     "UnlockPlannerRequest",
     "UnlockPlannerResponse",

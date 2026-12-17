@@ -17,7 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from .http_client import make_async_transport
-from .schemas import Augment, Champion, ChampionSkill, CompTraitSummary, Item, Trait
+from .schemas import Augment, Champion, ChampionSkill, CompTraitSummary, Item, Trait, TraitEffect
 
 log = logging.getLogger("tft.static_data")
 
@@ -308,7 +308,7 @@ def _format_number(value: float, fmt: str | None = None, precision: int | None =
     if fmt_low in ("p", "percent"):
         num = value * 100.0
         suffix = "%"
-    elif fmt_low == "percentminusone":
+    elif fmt_low in ("percentminusone", "minus1"):
         num = (value - 1.0) * 100.0
         suffix = "%"
     elif fmt_low == "invertedpercent":
@@ -341,50 +341,97 @@ def _format_series(values: list[float], fmt: str | None = None, precision: int |
     return "/".join(rendered)
 
 
+def _lookup_curve_entries(
+    curve_table: dict[str, Any] | None,
+    curve_values: dict[str, Any] | None,
+    row: str,
+) -> list[Any] | None:
+    """Look up a curve row preferring curveTable (exact then case-insensitive) before curveValues."""
+    if not row:
+        return None
+    row_low = row.lower()
+    for mapping in (curve_table, curve_values):
+        if not isinstance(mapping, dict):
+            continue
+        exact = mapping.get(row)
+        if isinstance(exact, list) and exact:
+            return exact
+        for key, val in mapping.items():
+            if key.lower() == row_low and isinstance(val, list) and val:
+                return val
+    return None
+
+
+def _parse_curve_knots(entries: list[Any] | None) -> list[tuple[float, float]]:
+    """Parse [[x, y], ...] curve knot pairs sorted strictly by ascending x."""
+    if not isinstance(entries, list) or not entries:
+        return []
+    by_x: dict[float, float] = {}
+    for pair in entries:
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+            try:
+                by_x[float(pair[0])] = float(pair[1])
+            except (TypeError, ValueError):
+                continue
+    return sorted(by_x.items(), key=lambda item: item[0])
+
+
+def _interp_curve_knots(knots: list[tuple[float, float]], target_x: float) -> float:
+    """Evaluate a piecewise-linear curve at target_x, clamping outside endpoint knots."""
+    if not knots:
+        return 0.0
+    if target_x <= knots[0][0]:
+        return knots[0][1]
+    if target_x >= knots[-1][0]:
+        return knots[-1][1]
+    for idx in range(len(knots) - 1):
+        x0, y0 = knots[idx]
+        x1, y1 = knots[idx + 1]
+        if target_x == x0:
+            return y0
+        if target_x == x1:
+            return y1
+        if x0 < target_x < x1:
+            return y0 + (y1 - y0) * ((target_x - x0) / (x1 - x0))
+    return knots[-1][1]
+
+
 def _extract_curve_series(
     curve_table: dict[str, Any] | None,
     curve_values: dict[str, Any] | None,
     row: str,
     column: int | None = None,
 ) -> list[float]:
-    """Extract numeric star-level values for a `<TFTCurveTable row='...'/>` reference."""
-    entries = None
-    if curve_table and row in curve_table:
-        entries = curve_table[row]
-    elif curve_values and row in curve_values:
-        entries = curve_values[row]
-    if not isinstance(entries, list) or not entries:
-        return []
-
-    by_star: dict[int, float] = {}
-    for pair in entries:
-        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
-            star = int(pair[0])
-            val = float(pair[1])
-            by_star[star] = val
-
-    if not by_star:
+    """Extract numeric values for `<TFTCurveTable row='...'/>` via piecewise-linear interpolation."""
+    entries = _lookup_curve_entries(curve_table, curve_values, row)
+    knots = _parse_curve_knots(entries)
+    if not knots:
         return []
 
     if column is not None:
-        if column in by_star:
-            return [by_star[column]]
-        candidates = [k for k in sorted(by_star) if k <= column]
-        if candidates:
-            return [by_star[candidates[-1]]]
-        return [next(iter(by_star.values()))]
+        return [_interp_curve_knots(knots, float(column))]
 
-    max_star = max(by_star)
-    if max_star <= 1:
-        return [by_star[max_star]]
-    out: list[float] = []
-    sorted_keys = sorted(by_star)
-    last_val = by_star[sorted_keys[0]]
-    for star in (1, 2, 3):
-        if star in by_star:
-            last_val = by_star[star]
-        out.append(last_val)
-    return out
+    max_x = knots[-1][0]
+    if max_x <= 1.0:
+        return [knots[-1][1]]
+    return [_interp_curve_knots(knots, float(star)) for star in (1, 2, 3)]
+
+
+def _extract_curve_stage_series(
+    curve_table: dict[str, Any] | None,
+    curve_values: dict[str, Any] | None,
+    row: str,
+) -> list[float]:
+    """Extract ordered deduplicated stage-scaling knot values from a curve row."""
+    entries = _lookup_curve_entries(curve_table, curve_values, row)
+    knots = _parse_curve_knots(entries)
+    if not knots:
+        return []
+    vals: list[float] = []
+    for _, y in knots:
+        if not vals or abs(vals[-1] - y) > 1e-9:
+            vals.append(y)
+    return vals
 
 
 def _parse_attrs(tag: str) -> dict[str, str]:
@@ -444,7 +491,7 @@ def _scale_numeric_series(
     if fmt_low in ("p", "percent"):
         unit = "%"
         converted = [float(v) * 100.0 for v in values]
-    elif fmt_low == "percentminusone":
+    elif fmt_low in ("percentminusone", "minus1"):
         unit = "%"
         converted = [(float(v) - 1.0) * 100.0 for v in values]
     elif fmt_low == "invertedpercent":
@@ -842,26 +889,254 @@ def enrich_champion_skill_from_plain(skill: ChampionSkill, role: str = "") -> Ch
     )
 
 
+_ICON_LABELS_VI: dict[str, str] = {
+    "icon.ad": "SMCK",
+    "icon.ap": "SMPT",
+    "icon.as": "Tốc Độ Đánh",
+    "icon.health": "Máu",
+    "icon.armor": "Giáp",
+    "icon.mr": "Kháng Phép",
+    "icon.critchance": "Tỉ Lệ Chí Mạng",
+    "icon.critdmg": "Sát Thương Chí Mạng",
+    "icon.manaregen": "Hồi Năng Lượng",
+    "icon.mana": "Hồi Năng Lượng",
+    "icon.omnivamp": "Hút Máu Toàn Phần",
+    "icon.damageamp": "Khuếch Đại Sát Thương",
+    "icon.dura": "Chống Chịu",
+    "icon.star": "★",
+    "icon.coin": "vàng",
+}
+
+_ICON_LABELS_EN: dict[str, str] = {
+    "icon.ad": "AD",
+    "icon.ap": "AP",
+    "icon.as": "Attack Speed",
+    "icon.health": "Health",
+    "icon.armor": "Armor",
+    "icon.mr": "Magic Resist",
+    "icon.critchance": "Crit Chance",
+    "icon.critdmg": "Crit Damage",
+    "icon.manaregen": "Mana Regen",
+    "icon.mana": "Mana Regen",
+    "icon.omnivamp": "Omnivamp",
+    "icon.damageamp": "Damage Amp",
+    "icon.dura": "Durability",
+    "icon.star": "★",
+    "icon.coin": "gold",
+}
+
+_ICON_DUP_TAIL_RE: dict[str, re.Pattern[str]] = {
+    "icon.ad": re.compile(r"^\s*(?:SMCK|Sức Mạnh Công Kích|AD|Attack Damage)\b", flags=re.IGNORECASE),
+    "icon.ap": re.compile(r"^\s*(?:SMPT|Sức Mạnh Phép Thuật|AP|Ability Power)\b", flags=re.IGNORECASE),
+    "icon.as": re.compile(r"^\s*(?:Tốc Độ Đánh|TĐĐ|Attack Speed)\b", flags=re.IGNORECASE),
+    "icon.health": re.compile(r"^\s*(?:Máu|Health)\b", flags=re.IGNORECASE),
+    "icon.armor": re.compile(r"^\s*(?:Giáp|Armor)\b", flags=re.IGNORECASE),
+    "icon.mr": re.compile(r"^\s*(?:Kháng Phép|Magic Resist)\b", flags=re.IGNORECASE),
+    "icon.critchance": re.compile(r"^\s*(?:Tỉ Lệ Chí Mạng|Tỷ Lệ Chí Mạng|Crit(?:ical Strike)? Chance)\b", flags=re.IGNORECASE),
+    "icon.critdmg": re.compile(r"^\s*(?:Sát Thương Chí Mạng|Crit(?:ical Strike)? Damage)\b", flags=re.IGNORECASE),
+    "icon.manaregen": re.compile(r"^\s*(?:Hồi (?:Phục )?Năng Lượng|Năng Lượng|Mana(?: Regen)?)\b", flags=re.IGNORECASE),
+    "icon.mana": re.compile(r"^\s*(?:Hồi (?:Phục )?Năng Lượng|Năng Lượng|Mana(?: Regen)?)\b", flags=re.IGNORECASE),
+    "icon.omnivamp": re.compile(r"^\s*(?:Hút Máu|Omnivamp)\b", flags=re.IGNORECASE),
+    "icon.damageamp": re.compile(r"^\s*(?:Khuếch Đại Sát Thương|Damage Amp)\b", flags=re.IGNORECASE),
+    "icon.dura": re.compile(r"^\s*(?:Chống Chịu|Durability)\b", flags=re.IGNORECASE),
+    "icon.coin": re.compile(r"^\s*(?:\d+\s*)?(?:vàng|gold)\b", flags=re.IGNORECASE),
+}
+
+# Verified Set 19 item statLine icon -> (key, full VI label, short VI label, semantic token)
+_ITEM_STAT_ICON_META: dict[str, tuple[str, str, str, str]] = {
+    "icon.ad": ("ad", "SMCK", "SMCK", "ad"),
+    "icon.ap": ("ap", "SMPT", "SMPT", "ap"),
+    "icon.as": ("as", "Tốc Độ Đánh", "TĐĐ", "as"),
+    "icon.health": ("hp", "Máu", "Máu", "hp"),
+    "icon.armor": ("armor", "Giáp", "Giáp", "armor"),
+    "icon.mr": ("mr", "Kháng Phép", "KP", "mr"),
+    "icon.critchance": ("crit", "Tỉ Lệ Chí Mạng", "Chí Mạng", "crit"),
+    "icon.manaregen": ("mana", "Hồi Năng Lượng", "Hồi Mana", "mana"),
+    "icon.mana": ("mana", "Hồi Năng Lượng", "Hồi Mana", "mana"),
+    "icon.omnivamp": ("omnivamp", "Hút Máu Toàn Phần", "Hút Máu", "hp"),
+    "icon.damageamp": ("dmgamp", "Khuếch Đại Sát Thương", "KĐST", "stat"),
+    "icon.dura": ("dura", "Chống Chịu", "Chống Chịu", "armor"),
+}
+
+# Stage-scaling Set 19 items whose runtime GenericCalc1 attribute has no static attr_values array
+_ITEM_STAGE_SCALING_CURVE_FALLBACKS: dict[str, str] = {
+    "DA_Artifact_LichBane": "ProcDamage",
+    "DA_Artifact_WitsEnd": "OnHitDamage",
+    "DA_Swiftstriker19_Emblem": "OnHitTrueDamage",
+    "DA_Artifact_AegisOfDawn": "StageScalingMultiplier",
+}
+
+# Clean intro summaries for the 4 multi-tier Set 19 traits whose raw top-level desc is null
+_TRAIT_INTRO_SUMMARIES: dict[str, tuple[str, str]] = {
+    "DA_DemonVision19": (
+        "Triệu hồi Thần Tượng Hỏa Ngục hỗ trợ chiến đấu và cường hóa sức mạnh theo các mốc Rock.",
+        "Summon the Infernal Idol to fight alongside Rock champions, empowering it at higher tiers.",
+    ),
+    "DA_EDM19": (
+        "Cường hóa toàn diện các Kỹ Năng của tướng EDM khi kích hoạt.",
+        "Empowers EDM champions' Abilities when active.",
+    ),
+    "DA_Heartsteel19": (
+        "Mỗi thành viên Heartsteel trao hiệu ứng thưởng riêng cho toàn đội; đạt mốc cao để chọn Bias và kích hoạt Kim Cương.",
+        "Heartsteel members grant team-wide bonuses; reach higher tiers to choose Biases and unlock Prismatic.",
+    ),
+    "DA_RnB19": (
+        "Giảm sát thương Kỹ Năng nhận vào cho toàn đội và liên kết linh hồn giữa Mel và Rell.",
+        "Reduces incoming Ability damage for your team and soul-links your strongest Mel and Rell.",
+    ),
+}
+
+_EMBLEM_TRAIT_OVERRIDES: dict[str, str] = {
+    "da_oceansong19_emblem": "DA_OceanSong19",
+    "da_illbeats19_emblem": "DA_Illbeats19",
+    "tft_emblem_changeme": "DA_Prodigy19",
+}
+
+_UNIQUE_ITEM_RE = re.compile(
+    r"duy\s+nhất|chỉ\s+1\s+mỗi\s+tướng|\bunique\b",
+    flags=re.IGNORECASE,
+)
+
+_RUNTIME_INLINE_PARENS_RE = re.compile(
+    r"\s*\(\s*(?:\{[^}]*XPGained\}[^)]*|<TFTAttribute\b[^>]*Stack[^>]*/?>\s*/[^)]+)\)",
+    flags=re.IGNORECASE,
+)
+
+_RUNTIME_COUNTER_LINE_RE = re.compile(
+    r"^[ \t]*(?:<[^>]+>[ \t]*)*(?:"
+    r"(?:Điểm\s+)?Hiện\s*[Tt]ại"
+    r"|Current(?:\s+Score|\s+Hats)?"
+    r"|Tổng\s+Máu"
+    r"|Total\s+Health"
+    r"|Hợp\s+Đồng\s+Tiếp\s+Theo"
+    r"|Next\s+Contract"
+    r"|Điểm\s+Phấn\s+Khích\s+Đã\s+Tích[^\n:]*"
+    r"|Hype\s+Stored[^\n:]*"
+    r"|Số\s+Mũ\s+hiện\s+tại"
+    r"|(?:Số\s+)?[Vv]àng\s+đã\s+(?:tạo\s+ra|thu\s+được)[^\n:]*"
+    r"|Gold\s+(?:generated|collected)[^\n:]*"
+    r"|Hồi\s+Máu\s+Đồng\s+Minh"
+    r"|Ally\s+Healing"
+    r")[ \t]*(?:</?[A-Za-z]*>[ \t]*)*:[^\n]*$",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
+
+_SAME_ICON_RANGE_FOLLOW_RE = re.compile(
+    r'^\s*(?:-|–|to|đến)\s*<TFTCurveTable\b[^>]*\bicon="([^"]+)"',
+    flags=re.IGNORECASE,
+)
+
+_SLASH_PERCENT_INHERIT_RE = re.compile(
+    r'^(?:/(?:<TFT(?:Attribute|CurveTable)\b[^>]*/?>|\d+(?:\.\d+)?%?))*?/(?:<TFT(?:Attribute|CurveTable)\b[^>]*\bformat="(?:p|percent)"|\d+(?:\.\d+)?%)',
+    flags=re.IGNORECASE,
+)
+
+_IMG_RUN_RE = re.compile(
+    r'(?:<img\b[^>]*\bid="[^"]+"[^>]*/?>(?:\s*<img\b[^>]*\bid="[^"]+"[^>]*/?>)*)',
+    flags=re.IGNORECASE,
+)
+
+_IMG_ID_RE = re.compile(r'\bid="([^"]+)"', flags=re.IGNORECASE)
+
+_HIGH_SCORE_LIST_RE = re.compile(
+    r"((?:Điểm Cao|High Scores):)\s*\n((?:\d{4,}(?:\n|$)){3,})",
+    flags=re.IGNORECASE,
+)
+
+
+def _normalize_icon_keys(raw_icon: str) -> tuple[str, ...]:
+    """Parse comma-separated Riot icon identifiers into lowercased canonical keys."""
+    out: list[str] = []
+    for part in str(raw_icon or "").split(","):
+        key = part.strip().lower()
+        if key and key not in out:
+            out.append(key)
+    return tuple(out)
+
+
+def _format_icon_keys(icon_keys: tuple[str, ...], lang: Literal["vi", "en"] = "vi") -> str:
+    """Map normalized Riot icon keys into a readable Vietnamese or English stat label."""
+    table = _ICON_LABELS_EN if lang == "en" else _ICON_LABELS_VI
+    labels: list[str] = []
+    for key in icon_keys:
+        lbl = table.get(key)
+        if lbl and lbl not in labels:
+            labels.append(lbl)
+    if not labels:
+        return ""
+    if labels == ["★"]:
+        return "★"
+    return " & ".join(labels)
+
+
+def _trailing_already_has_stat(icon_keys: tuple[str, ...], trailing_raw: str) -> bool:
+    """Return True if the plain text immediately following an icon already names that stat."""
+    plain_tail = re.sub(r"<[^>]+>", "", trailing_raw[:64])
+    if not plain_tail:
+        return False
+    for key in icon_keys:
+        pat = _ICON_DUP_TAIL_RE.get(key)
+        if pat and pat.match(plain_tail):
+            return True
+    return False
+
+
+def _format_thousands(num_text: str, lang: Literal["vi", "en"]) -> str:
+    """Format large integer score thresholds cleanly (e.g. 50000 -> 50.000 in VI, 50,000 in EN)."""
+    sep = "," if lang == "en" else "."
+    try:
+        return f"{int(num_text):,}".replace(",", sep)
+    except ValueError:
+        return num_text
+
+
 def clean_tft_text(
     raw: str | None,
     *,
     curve_table: dict[str, Any] | None = None,
     curve_values: dict[str, Any] | None = None,
     attr_values: dict[str, Any] | None = None,
+    default_column: int | None = None,
+    lang: Literal["vi", "en"] = "vi",
+    preserve_icons: bool = True,
+    stage_scaling_row: str | None = None,
 ) -> str:
-    """Resolve TFT curve/attribute tags and strip Riot XML markup into readable text."""
+    """Resolve TFT curve/attribute/icon tags and strip Riot XML & runtime counters into readable text."""
     if not raw:
         return ""
+
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
+    text = _CONDITIONAL_ACTIVE_HIDE_RE.sub("", text)
+    text = _RUNTIME_INLINE_PARENS_RE.sub("", text)
+    text = _RUNTIME_COUNTER_LINE_RE.sub("", text)
+    text = re.sub(r"\{[^}]+\}", "", text)
 
     def replace_curve(match: re.Match[str]) -> str:
         attrs = _parse_attrs(match.group(0))
         row = attrs.get("row", "")
         fmt = attrs.get("format")
-        col = int(attrs["column"]) if attrs.get("column", "").isdigit() else None
+        col = int(attrs["column"]) if attrs.get("column", "").isdigit() else default_column
         prec = int(attrs["precision"]) if attrs.get("precision", "").isdigit() else None
         series = _extract_curve_series(curve_table, curve_values, row, column=col)
+        if not series and attrs.get("fallbackrow"):
+            series = _extract_curve_series(curve_table, curve_values, attrs["fallbackrow"], column=col)
         rendered = _format_series(series, fmt=fmt, precision=prec)
-        return rendered if rendered else row
+        if not rendered:
+            return row
+
+        icon_raw = attrs.get("icon", "")
+        if preserve_icons and icon_raw:
+            icon_keys = _normalize_icon_keys(icon_raw)
+            trailing_raw = text[match.end() : match.end() + 180]
+            range_match = _SAME_ICON_RANGE_FOLLOW_RE.match(trailing_raw)
+            same_range_tail = bool(range_match and _normalize_icon_keys(range_match.group(1)) == icon_keys)
+            if not same_range_tail and not _trailing_already_has_stat(icon_keys, trailing_raw):
+                icon_label = _format_icon_keys(icon_keys, lang=lang)
+                if icon_label == "★":
+                    return f"{rendered}★"
+                if icon_label:
+                    return f"{rendered} {icon_label}"
+        return rendered
 
     def replace_attr(match: re.Match[str]) -> str:
         attrs = _parse_attrs(match.group(0))
@@ -869,37 +1144,380 @@ def clean_tft_text(
         fmt = attrs.get("format")
         prec = int(attrs["precision"]) if attrs.get("precision", "").isdigit() else None
         fallback_row = attrs.get("fallbackrow", "")
-        if attr_values and attr_id in attr_values and isinstance(attr_values[attr_id], list):
-            vals = [float(v) for v in attr_values[attr_id]]
+        trailing_raw = text[match.end() : match.end() + 180]
+
+        if not fmt and _SLASH_PERCENT_INHERIT_RE.match(trailing_raw):
+            fmt = "p"
+
+        vals: list[float] = []
+        if attr_values and attr_id:
+            if attr_id in attr_values and isinstance(attr_values[attr_id], list):
+                vals = [float(v) for v in attr_values[attr_id]]
+            else:
+                attr_low = attr_id.lower()
+                for k, v in attr_values.items():
+                    if k.lower() == attr_low and isinstance(v, list):
+                        vals = [float(x) for x in v]
+                        break
+        if vals:
             rendered = _format_series(vals, fmt=fmt, precision=prec)
             if rendered:
                 return rendered
+
         if fallback_row:
-            series = _extract_curve_series(curve_table, curve_values, fallback_row)
+            series = _extract_curve_series(curve_table, curve_values, fallback_row, column=default_column)
             rendered = _format_series(series, fmt=fmt, precision=prec)
             if rendered:
                 return rendered
+
+        if stage_scaling_row:
+            stage_vals = _extract_curve_stage_series(curve_table, curve_values, stage_scaling_row)
+            if stage_vals:
+                rendered_parts = [_format_number(float(v), fmt=fmt, precision=prec) for v in stage_vals]
+                if len(set(rendered_parts)) == 1:
+                    return rendered_parts[0]
+                return "/".join(rendered_parts)
+
         return "0"
 
-    text = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
-    text = _CONDITIONAL_ACTIVE_HIDE_RE.sub("", text)
     text = re.sub(r"<TFTCurveTable\b[^>]*/?>", replace_curve, text, flags=re.IGNORECASE)
     text = re.sub(r"<TFTAttribute\b[^>]*/?>", replace_attr, text, flags=re.IGNORECASE)
-    text = re.sub(
-        r"(?:<Rules>)?\s*(?:Current|Hiện tại):[^\n]*(?:</>|)",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    )
+
+    if preserve_icons:
+        def replace_img_run(match: re.Match[str]) -> str:
+            raw_ids = _IMG_ID_RE.findall(match.group(0))
+            icon_keys = _normalize_icon_keys(",".join(raw_ids))
+            if not icon_keys:
+                return ""
+            if icon_keys == ("icon.star",):
+                return "★"
+            trailing_raw = text[match.end() : match.end() + 72]
+            plain_tail = re.sub(r"<[^>]+>", "", trailing_raw)
+            # Suppress decorative leading stat icons before "+10% ..." on component items
+            if re.match(r"^\s*\+", plain_tail):
+                return ""
+            if _trailing_already_has_stat(icon_keys, trailing_raw):
+                return ""
+            label = _format_icon_keys(icon_keys, lang=lang)
+            if not label:
+                return ""
+            prev_char = text[match.start() - 1] if match.start() > 0 else ""
+            needs_space = bool(prev_char and (prev_char.isalnum() or prev_char == "%"))
+            return f" {label}" if needs_space else label
+
+        text = _IMG_RUN_RE.sub(replace_img_run, text)
+
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
     text = re.sub(r"%i:[^%\s]+%", "", text)
+    # Fix missing spaces where Riot's raw template abuts a word and a percent number (e.g. "ít đi10%")
+    text = re.sub(r"([A-Za-zÀ-ỹ])(\d+(?:[.,]\d+)?%)", r"\1 \2", text)
     lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in text.split("\n")]
     collapsed: list[str] = []
     for line in lines:
         if line or (collapsed and collapsed[-1] != ""):
             collapsed.append(line)
-    return "\n".join(collapsed).strip()
+    cleaned = "\n".join(collapsed).strip()
+
+    def _compact_high_scores(m: re.Match[str]) -> str:
+        nums = [ln.strip() for ln in m.group(2).splitlines() if ln.strip().isdigit()]
+        formatted = " / ".join(_format_thousands(n, lang) for n in nums)
+        return f"{m.group(1)} {formatted}"
+
+    cleaned = _HIGH_SCORE_LIST_RE.sub(_compact_high_scores, cleaned)
+    return cleaned.strip()
+
+
+def parse_item_stats(
+    stat_line: str | None,
+    *,
+    curve_table: dict[str, Any] | None = None,
+    curve_values: dict[str, Any] | None = None,
+    attr_values: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Parse Riot Set 19 item `statLine` XML tags into structured base stat dictionaries."""
+    if not stat_line:
+        return []
+
+    stats: list[dict[str, Any]] = []
+    for match in re.finditer(r"<(TFTCurveTable|TFTAttribute)\b[^>]*/?>", stat_line, flags=re.IGNORECASE):
+        tag_kind = match.group(1).lower()
+        attrs = _parse_attrs(match.group(0))
+        icon_key = (attrs.get("icon") or "").strip().lower()
+        meta = _ITEM_STAT_ICON_META.get(icon_key)
+        if not meta:
+            continue
+
+        fmt = attrs.get("format")
+        prec = int(attrs["precision"]) if attrs.get("precision", "").isdigit() else None
+        raw_val: float | None = None
+
+        if tag_kind == "tftcurvetable":
+            row = attrs.get("row", "")
+            col = int(attrs["column"]) if attrs.get("column", "").isdigit() else 1
+            series = _extract_curve_series(curve_table, curve_values, row, column=col)
+            if not series and attrs.get("fallbackrow"):
+                series = _extract_curve_series(curve_table, curve_values, attrs["fallbackrow"], column=col)
+            if series:
+                raw_val = float(series[0])
+        else:
+            attr_id = attrs.get("attributeid", "")
+            if attr_values and attr_id:
+                arr = attr_values.get(attr_id)
+                if arr is None:
+                    low_id = attr_id.lower()
+                    arr = next((v for k, v in attr_values.items() if k.lower() == low_id), None)
+                if isinstance(arr, list) and arr:
+                    raw_val = float(arr[0])
+            if raw_val is None and attrs.get("fallbackrow"):
+                series = _extract_curve_series(curve_table, curve_values, attrs["fallbackrow"], column=1)
+                if series:
+                    raw_val = float(series[0])
+
+        if raw_val is None:
+            continue
+
+        formatted = _format_number(raw_val, fmt=fmt, precision=prec)
+        if not formatted:
+            continue
+        signed = formatted if formatted.startswith(("+", "-")) else f"+{formatted}"
+        key, label, short_label, token = meta
+        stats.append(
+            {
+                "key": key,
+                "label": label,
+                "short": short_label,
+                "value": signed,
+                "token": token,
+            }
+        )
+    return stats
+
+
+def _detect_unique_item(desc_vi: str, desc_en: str = "") -> bool:
+    """Detect whether an item is unique (1 per champion) from localized descriptions."""
+    return bool(_UNIQUE_ITEM_RE.search(f"{desc_vi or ''}\n{desc_en or ''}"))
+
+
+def _resolve_item_associated_traits(
+    item_id: str,
+    name_vi: str,
+    name_en: str,
+    category: str,
+    raw_associated: list[Any] | None,
+    traits: dict[str, Trait],
+) -> list[str]:
+    """Resolve canonical Set 19 trait ID(s) granted by an emblem or trait-linked item."""
+    resolved: list[str] = []
+    if raw_associated:
+        for ref in raw_associated:
+            s_ref = str(ref or "").strip()
+            if s_ref in traits and s_ref not in resolved:
+                resolved.append(s_ref)
+    if resolved or category != "emblem":
+        return resolved
+
+    low_id = item_id.lower()
+    if low_id in _EMBLEM_TRAIT_OVERRIDES:
+        tid = _EMBLEM_TRAIT_OVERRIDES[low_id]
+        if tid in traits:
+            return [tid]
+
+    by_low = {tid.lower(): tid for tid in traits}
+    by_compact = {compact_key(tid): tid for tid in traits}
+    for tid, tr in traits.items():
+        for lbl in (tr.name_vi, tr.name_en, tr.name):
+            if lbl:
+                by_compact.setdefault(compact_key(lbl), tid)
+
+    base_id = re.sub(r"_emblem$", "", low_id)
+    if base_id in by_low:
+        return [by_low[base_id]]
+    c_base = compact_key(base_id)
+    if c_base in by_compact:
+        return [by_compact[c_base]]
+
+    for raw_name in (name_vi, name_en):
+        stripped = re.sub(r"^(?:ấn|an)\s+", "", raw_name.strip(), flags=re.IGNORECASE)
+        stripped = re.sub(r"\s+emblem$", "", stripped, flags=re.IGNORECASE).strip()
+        c_name = compact_key(stripped)
+        if c_name in by_compact:
+            return [by_compact[c_name]]
+        if c_name in TRAIT_ALIASES and TRAIT_ALIASES[c_name] in traits:
+            return [TRAIT_ALIASES[c_name]]
+
+    return resolved
+
+
+def _synthesize_oceansong_effects(
+    curve_table: dict[str, Any] | None,
+    curve_values: dict[str, Any] | None,
+) -> list[TraitEffect]:
+    """Synthesize real (3)/(5)/(7) Beach Pop breakpoint rows from Riot's live curveTable."""
+    as_vals = [
+        _format_series(_extract_curve_series(curve_table, curve_values, "AttackSpeed", column=col), fmt="percent")
+        or default
+        for col, default in ((1, "25%"), (2, "45%"), (3, "45%"))
+    ]
+    mana_vals = [
+        _format_series(_extract_curve_series(curve_table, curve_values, "ManaRegen", column=col))
+        or default
+        for col, default in ((1, "5"), (2, "9"), (3, "9"))
+    ]
+    regen_sec = _format_series(_extract_curve_series(curve_table, curve_values, "RegenEveryXSeconds", column=1)) or "3"
+    breeze_sec = _format_series(_extract_curve_series(curve_table, curve_values, "OceanBreezeAfterXSeconds", column=1)) or "10"
+    breeze_hp = _format_series(_extract_curve_series(curve_table, curve_values, "OceanBreezeHealing", column=3), fmt="percent") or "20%"
+    breeze_mana = _format_series(_extract_curve_series(curve_table, curve_values, "OceanBreezeMana", column=3)) or "30"
+
+    specs: list[tuple[int, int | None, int, str, str]] = [
+        (
+            3,
+            4,
+            1,
+            f"{as_vals[0]} Tốc Độ Đánh, hồi {mana_vals[0]} Năng Lượng mỗi {regen_sec} giây",
+            f"{as_vals[0]} Attack Speed, restore {mana_vals[0]} Mana every {regen_sec} seconds",
+        ),
+        (
+            5,
+            6,
+            2,
+            f"{as_vals[1]} Tốc Độ Đánh, hồi {mana_vals[1]} Năng Lượng mỗi {regen_sec} giây",
+            f"{as_vals[1]} Attack Speed, restore {mana_vals[1]} Mana every {regen_sec} seconds",
+        ),
+        (
+            7,
+            None,
+            3,
+            f"{as_vals[2]} Tốc Độ Đánh, hồi {mana_vals[2]} Năng Lượng mỗi {regen_sec} giây; sau {breeze_sec} giây, hồi {breeze_hp} Máu & {breeze_mana} Năng Lượng",
+            f"{as_vals[2]} Attack Speed, restore {mana_vals[2]} Mana every {regen_sec} seconds; after {breeze_sec} seconds, restore {breeze_hp} Health & {breeze_mana} Mana",
+        ),
+    ]
+    return [
+        TraitEffect(
+            min_units=min_u,
+            max_units=max_u,
+            style=style,
+            label=str(min_u),
+            desc_vi=d_vi,
+            desc_en=d_en,
+            desc_rich=format_augment_desc_rich(d_vi),
+        )
+        for min_u, max_u, style, d_vi, d_en in specs
+    ]
+
+
+def _clean_effect_prefix(
+    trait_id: str,
+    min_u: int,
+    raw_vi: str,
+    clean_vi: str,
+    clean_en: str,
+) -> tuple[str, str, str]:
+    """Extract clean tier badge label and strip redundant leading `(N)` / `N)` prefix from effect text."""
+    # True Damage carries 2 alternating sides (A-Side: Win / B-Side: Lose) across 6 rows
+    if trait_id == "DA_TrueDamage19":
+        is_side_a = bool(
+            re.search(r"Mặt\s*A|A-Side|SideB_|KNOW MY NAME", f"{raw_vi}\n{clean_vi}\n{clean_en}", flags=re.IGNORECASE)
+        )
+        side_vi = "Mặt A" if is_side_a else "Mặt B"
+        label = f"{min_u} ({side_vi})"
+        d_vi = re.sub(r"^Mặt\s+([AB])\s*:\s*([^\n]+)\n\s*\d+\)\s*", r"Mặt \1 (\2): ", clean_vi).strip()
+        d_vi = re.sub(r"^\(?\d+★?\)?\s*", "", d_vi).strip()
+        d_en = re.sub(r"^([AB])-Side\s*:\s*([^\n]+)\n\s*\d+\)\s*", r"\1-Side (\2): ", clean_en).strip()
+        d_en = re.sub(r"^\(?\d+★?\)?\s*", "", d_en).strip()
+        return label, d_vi, d_en
+
+    is_star = bool(re.match(r"^\(\d+★\)\s*", clean_vi) or re.match(r"^\(\d+★\)\s*", clean_en))
+    label = f"{min_u}★" if is_star else str(min_u)
+    d_vi = re.sub(r"^(?:\(\d+★?\)|\d+\))\s*", "", clean_vi).strip()
+    d_en = re.sub(r"^(?:\(\d+★?\)|\d+\))\s*", "", clean_en).strip()
+    return label, d_vi, d_en
+
+
+def build_trait_effects(
+    trait_id: str,
+    raw_effects_vi: list[dict[str, Any]] | None,
+    raw_effects_en: list[dict[str, Any]] | None,
+    *,
+    curve_table_vi: dict[str, Any] | None = None,
+    curve_values_vi: dict[str, Any] | None = None,
+    attr_values_vi: dict[str, Any] | None = None,
+    curve_table_en: dict[str, Any] | None = None,
+    curve_values_en: dict[str, Any] | None = None,
+    attr_values_en: dict[str, Any] | None = None,
+    bp_styles: dict[str, int] | None = None,
+) -> list[TraitEffect]:
+    """Parse ordered per-breakpoint TraitEffect rows from MetaTFT Set 19 trait effects."""
+    if trait_id == "DA_OceanSong19":
+        return _synthesize_oceansong_effects(curve_table_vi or curve_table_en, curve_values_vi or curve_values_en)
+
+    effs_vi = raw_effects_vi or []
+    effs_en = raw_effects_en or []
+    primary = effs_vi if effs_vi else effs_en
+    styles_map = bp_styles or {}
+    parsed: list[TraitEffect] = []
+
+    for idx, eff in enumerate(primary):
+        if not isinstance(eff, dict):
+            continue
+        eff_en = effs_en[idx] if idx < len(effs_en) and isinstance(effs_en[idx], dict) else eff
+        try:
+            min_u = int(eff.get("minUnits") or eff_en.get("minUnits") or 0)
+        except (TypeError, ValueError):
+            continue
+        if min_u <= 0:
+            continue
+
+        raw_desc_vi = str(eff.get("desc") or "").strip()
+        raw_desc_en = str(eff_en.get("desc") or "").strip()
+        if "chuck it in" in raw_desc_vi.lower() or "chuck it in" in raw_desc_en.lower():
+            continue
+        if not raw_desc_vi and not raw_desc_en:
+            continue
+
+        clean_vi = clean_tft_text(
+            raw_desc_vi or raw_desc_en,
+            curve_table=curve_table_vi or curve_table_en,
+            curve_values=curve_values_vi or curve_values_en,
+            attr_values=attr_values_vi or attr_values_en,
+            default_column=1,
+            lang="vi",
+        )
+        clean_en = clean_tft_text(
+            raw_desc_en or raw_desc_vi,
+            curve_table=curve_table_en or curve_table_vi,
+            curve_values=curve_values_en or curve_values_vi,
+            attr_values=attr_values_en or attr_values_vi,
+            default_column=1,
+            lang="en",
+        )
+        if not clean_vi and not clean_en:
+            continue
+
+        label, desc_vi, desc_en = _clean_effect_prefix(trait_id, min_u, raw_desc_vi or raw_desc_en, clean_vi, clean_en)
+        style = map_cdragon_trait_style(eff.get("style") if eff.get("style") is not None else eff_en.get("style"))
+        if style <= 0:
+            style = int(styles_map.get(str(min_u), 1))
+
+        raw_max = eff.get("maxUnits") if eff.get("maxUnits") is not None else eff_en.get("maxUnits")
+        max_units: int | None = None
+        if isinstance(raw_max, (int, float)):
+            max_int = int(raw_max)
+            if min_u <= max_int < 200:
+                max_units = max_int
+
+        parsed.append(
+            TraitEffect(
+                min_units=min_u,
+                max_units=max_units,
+                style=style,
+                label=label,
+                desc_vi=desc_vi or desc_en,
+                desc_en=desc_en or desc_vi,
+                desc_rich=format_augment_desc_rich(desc_vi or desc_en),
+            )
+        )
+    return parsed
 
 
 _AUG_RICH_TAGS: tuple[str, ...] = (
@@ -922,7 +1540,7 @@ _AUG_RICH_SPAN_RE = re.compile(
     r"\[(" + "|".join(_AUG_RICH_TAGS) + r")\][^\[]*?\[/\1\]"
 )
 
-_AUG_NUM_PAT = r"[+\-]?\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)*%?"
+_AUG_NUM_PAT = r"[+\-]?\d+(?:[.,]\d+)?%?(?:/\d+(?:[.,]\d+)?%?)*"
 
 _AUG_RICH_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     # Compound AD + AP (e.g. "4% Sức Mạnh Công Kích và Sức Mạnh Phép Thuật", "30% SMCK & SMPT")
@@ -1085,6 +1703,14 @@ _AUG_RICH_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"[mana]\1[/mana]",
     ),
+    # Range combat stats (e.g. "18% - 25% Chống Chịu")
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*[-–]\s*{_AUG_NUM_PAT}\s*(?:Chống Chịu|Khuếch Đại Sát Thương))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[stat]\1[/stat]",
+    ),
     # Generic combat stats / durations / rounds / hexes
     (
         re.compile(
@@ -1093,10 +1719,10 @@ _AUG_RICH_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"[stat]\1[/stat]",
     ),
-    # Standalone percentages
+    # Standalone percentages (including slash-delimited star series like 70%/105%/500%)
     (
         re.compile(
-            r"(?<![0-9A-Za-zÀ-ỹ/])([+\-]?\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)*%)(?![0-9A-Za-zÀ-ỹ%])"
+            r"(?<![0-9A-Za-zÀ-ỹ/.])([+\-]?\d+(?:[.,]\d+)?(?:%?(?:/\d+(?:[.,]\d+)?%?)*)%)(?![0-9A-Za-zÀ-ỹ%/])"
         ),
         r"[stat]\1[/stat]",
     ),
@@ -1387,22 +2013,23 @@ def _classify_item(item_id: str, name_en: str, tags: list[str], components: list
         return "component"
     if "Emblem" in tag_set or "Item.Equippable.Item.Emblem" in tag_set or "emblem" in id_low or "emblem" in name_low:
         return "emblem"
+    if (
+        "Consumable" in tag_set
+        or "Item.Equippable.Consumable" in tag_set
+        or any("consumable" in t.lower() for t in tag_set)
+        or "consumable" in id_low
+        or item_id == "DA_Reforger"
+        or "selector" in id_low
+        or "contract" in id_low
+        or (item_id.startswith("DA_IonicSpark19_") and "emblem" not in id_low and "quest" not in id_low)
+    ):
+        return "consumable"
     if "Radiant" in tag_set or "Item.Equippable.Item.Radiant" in tag_set or "radiant" in id_low:
         return "radiant"
     if "Artifact" in tag_set or "Item.Equippable.Item.Artifact" in tag_set or "artifact" in id_low:
         return "artifact"
     if "Item.Equippable.Item.Support" in tag_set:
         return "support"
-    if (
-        "Consumable" in tag_set
-        or "Item.Equippable.Consumable" in tag_set
-        or "consumable" in id_low
-        or item_id == "DA_Reforger"
-        or "selector" in id_low
-        or "contract" in id_low
-        or (item_id.startswith("DA_IonicSpark19_") and "emblem" not in id_low)
-    ):
-        return "consumable"
     if "Item.Equippable.Item.Craftable" in tag_set or len(components) == 2 or "tactician" in id_low:
         return "craftable"
     return "special"
@@ -1512,7 +2139,7 @@ class StaticCatalog:
         self._build_indexes()
 
     def _ensure_enriched_entities(self) -> None:
-        """Idempotently populate Wave 2 champion & trait enrichment fields on cached/offline catalogs."""
+        """Idempotently populate Wave 2 & Round 3 champion, trait, item & augment enrichments on cached catalogs."""
         for tid, trait in self.traits.items():
             if not trait.breakpoint_styles and trait.breakpoints:
                 trait.breakpoint_styles = infer_trait_breakpoint_styles(trait.breakpoints, trait_id=tid)
@@ -1525,6 +2152,29 @@ class StaticCatalog:
                 and trait.breakpoint_styles.get("1") == 5
             ):
                 trait.is_unique = True
+            if "\xa0" in trait.description:
+                trait.description = trait.description.replace("\xa0", " ")
+            if "\xa0" in trait.description_vi:
+                trait.description_vi = trait.description_vi.replace("\xa0", " ")
+            if "\xa0" in trait.description_en:
+                trait.description_en = trait.description_en.replace("\xa0", " ")
+            if not trait.description_vi and tid in _TRAIT_INTRO_SUMMARIES:
+                intro_vi, intro_en = _TRAIT_INTRO_SUMMARIES[tid]
+                trait.description_vi = intro_vi
+                trait.description = intro_vi
+                if not trait.description_en:
+                    trait.description_en = intro_en
+            raw_trait_desc = trait.description_vi or trait.description or trait.description_en
+            if raw_trait_desc and (not trait.desc_rich or "\xa0" in trait.desc_rich):
+                trait.desc_rich = format_augment_desc_rich(raw_trait_desc)
+            for eff in trait.effects:
+                if "\xa0" in eff.desc_vi:
+                    eff.desc_vi = eff.desc_vi.replace("\xa0", " ")
+                if "\xa0" in eff.desc_en:
+                    eff.desc_en = eff.desc_en.replace("\xa0", " ")
+                raw_eff = eff.desc_vi or eff.desc_en
+                if raw_eff and (not eff.desc_rich or "\xa0" in eff.desc_rich):
+                    eff.desc_rich = format_augment_desc_rich(raw_eff)
 
         for champ in self.champions.values():
             if not champ.role_vi:
@@ -1537,6 +2187,30 @@ class StaticCatalog:
                     champ.skill.desc_rich or champ.skill.desc,
                 )
             champ.stats = enrich_champion_stats(champ.stats)
+
+        for iid, item in self.items.items():
+            if "\xa0" in item.desc:
+                item.desc = item.desc.replace("\xa0", " ")
+            if "\xa0" in item.desc_vi:
+                item.desc_vi = item.desc_vi.replace("\xa0", " ")
+            if "\xa0" in item.desc_en:
+                item.desc_en = item.desc_en.replace("\xa0", " ")
+            if iid == "DA_RadiantLuckyItemChest" and item.category == "radiant":
+                item.category = "consumable"
+            if not item.is_unique and _detect_unique_item(item.desc_vi or item.desc, item.desc_en):
+                item.is_unique = True
+            if item.category == "emblem" and not item.associated_traits:
+                item.associated_traits = _resolve_item_associated_traits(
+                    iid,
+                    item.name_vi or item.name,
+                    item.name_en or item.name,
+                    item.category,
+                    None,
+                    self.traits,
+                )
+            raw_item_desc = item.desc_vi or item.desc or item.desc_en
+            if raw_item_desc and (not item.desc_rich or "\xa0" in item.desc_rich):
+                item.desc_rich = format_augment_desc_rich(raw_item_desc)
 
         for aug in self.augments.values():
             if "\xa0" in aug.desc:
@@ -2180,6 +2854,8 @@ async def build_static_catalog_from_remote(
     mt_traits_vi = {t["apiName"]: t for t in raw["mt_vi"].get("traits", []) if t.get("apiName")}
     mt_items_en = {i["apiName"]: i for i in raw["mt_en"].get("items", []) if i.get("apiName")}
     mt_items_vi = {i["apiName"]: i for i in raw["mt_vi"].get("items", []) if i.get("apiName")}
+    mt_armory_en = {i["apiName"]: i for i in raw["mt_en"].get("armory_items", []) if i.get("apiName")}
+    mt_armory_vi = {i["apiName"]: i for i in raw["mt_vi"].get("armory_items", []) if i.get("apiName")}
 
     asset_sources: dict[str, dict[str, str]] = {
         "champions": {},
@@ -2220,12 +2896,42 @@ async def build_static_catalog_from_remote(
             m_en.get("desc") or "",
             curve_table=m_en.get("curveTable"),
             curve_values=m_en.get("curveValues"),
+            attr_values=m_en.get("attributeValues"),
+            lang="en",
         )
         desc_vi = clean_tft_text(
             m_vi.get("desc") or m_en.get("desc") or "",
             curve_table=m_vi.get("curveTable") or m_en.get("curveTable"),
             curve_values=m_vi.get("curveValues") or m_en.get("curveValues"),
+            attr_values=m_vi.get("attributeValues") or m_en.get("attributeValues"),
+            lang="vi",
         )
+        parsed_effects = build_trait_effects(
+            tid,
+            m_vi.get("effects"),
+            m_en.get("effects"),
+            curve_table_vi=m_vi.get("curveTable"),
+            curve_values_vi=m_vi.get("curveValues"),
+            attr_values_vi=m_vi.get("attributeValues"),
+            curve_table_en=m_en.get("curveTable"),
+            curve_values_en=m_en.get("curveValues"),
+            attr_values_en=m_en.get("attributeValues"),
+            bp_styles=bp_styles,
+        )
+
+        if is_unique and not desc_vi and parsed_effects:
+            desc_vi = parsed_effects[0].desc_vi
+            desc_en = desc_en or parsed_effects[0].desc_en
+            parsed_effects = []
+        elif not desc_vi:
+            if tid in _TRAIT_INTRO_SUMMARIES:
+                desc_vi, fallback_en = _TRAIT_INTRO_SUMMARIES[tid]
+                if not desc_en:
+                    desc_en = fallback_en
+            elif parsed_effects:
+                desc_vi = "\n".join(f"({e.label}) {e.desc_vi}" for e in parsed_effects)
+                if not desc_en:
+                    desc_en = "\n".join(f"({e.label}) {e.desc_en}" for e in parsed_effects)
 
         sid = safe_asset_id(tid)
         # MetaTFT CDN provides crisp 256x256 trait PNGs; fall back to DDragon if needed.
@@ -2240,6 +2946,7 @@ async def build_static_catalog_from_remote(
         asset_sources["traits"][sid] = online_url
         icon_url = resolve_icon_url("traits", sid, online_url, web_dir=wdir)
 
+        final_vi = desc_vi or desc_en
         traits[tid] = Trait(
             id=tid,
             name=name_vi,
@@ -2250,9 +2957,11 @@ async def build_static_catalog_from_remote(
             is_unique=is_unique,
             icon_url=icon_url,
             online_icon_url=online_url,
-            description=desc_vi or desc_en,
+            description=final_vi,
             description_en=desc_en,
-            description_vi=desc_vi or desc_en,
+            description_vi=final_vi,
+            desc_rich=format_augment_desc_rich(final_vi),
+            effects=parsed_effects,
         )
 
     # 2. Champions (DDragon canonical units + any shopUnit=True in MetaTFT for PBE additions)
@@ -2345,31 +3054,52 @@ async def build_static_catalog_from_remote(
             stats=_extract_champion_stats(stats),
         )
 
-    # 3. Items (union of Data Dragon items + extra Set 19 items/emblems in MetaTFT)
+    # 3. Items (union of Data Dragon items + extra Set 19 items/emblems in MetaTFT; armory_items as metadata fallback)
     items: dict[str, Item] = {}
     all_item_ids = sorted(set(dd_item_en.keys()) | set(mt_items_en.keys()))
     for iid in all_item_ids:
         d_en = dd_item_en.get(iid) or {}
         d_vi = dd_item_vi.get(iid) or {}
-        m_en = mt_items_en.get(iid) or {}
-        m_vi = mt_items_vi.get(iid) or {}
+        m_en = mt_items_en.get(iid) or mt_armory_en.get(iid) or {}
+        m_vi = mt_items_vi.get(iid) or mt_armory_vi.get(iid) or {}
 
         name_en = str(d_en.get("name") or m_en.get("name") or iid).strip()
         name_vi = str(d_vi.get("name") or m_vi.get("name") or name_en).strip()
         components = [str(c) for c in (m_en.get("composition") or []) if c]
-        tags = [str(t) for t in (m_en.get("tags") or []) if t]
+        tags = [str(t) for t in (m_en.get("tags") or m_vi.get("tags") or []) if t]
+        category = _classify_item(iid, name_en, tags, components)
+        stage_row = _ITEM_STAGE_SCALING_CURVE_FALLBACKS.get(iid)
 
         desc_en = clean_tft_text(
             m_en.get("desc") or "",
             curve_table=m_en.get("curveTable"),
             curve_values=m_en.get("curveValues"),
             attr_values=m_en.get("attributeValues"),
+            lang="en",
+            stage_scaling_row=stage_row,
         )
         desc_vi = clean_tft_text(
             m_vi.get("desc") or m_en.get("desc") or "",
             curve_table=m_vi.get("curveTable") or m_en.get("curveTable"),
             curve_values=m_vi.get("curveValues") or m_en.get("curveValues"),
             attr_values=m_vi.get("attributeValues") or m_en.get("attributeValues"),
+            lang="vi",
+            stage_scaling_row=stage_row,
+        )
+        item_stats = parse_item_stats(
+            m_vi.get("statLine") or m_en.get("statLine") or "",
+            curve_table=m_vi.get("curveTable") or m_en.get("curveTable"),
+            curve_values=m_vi.get("curveValues") or m_en.get("curveValues"),
+            attr_values=m_vi.get("attributeValues") or m_en.get("attributeValues"),
+        )
+        is_unique_item = _detect_unique_item(desc_vi, desc_en)
+        associated_traits = _resolve_item_associated_traits(
+            iid,
+            name_vi,
+            name_en,
+            category,
+            m_en.get("associatedTraits") or m_vi.get("associatedTraits"),
+            traits,
         )
 
         sid = safe_asset_id(iid)
@@ -2382,6 +3112,7 @@ async def build_static_catalog_from_remote(
         asset_sources["items"][sid] = online_url
         icon_url = resolve_icon_url("items", sid, online_url, web_dir=wdir)
 
+        final_vi = desc_vi or desc_en
         items[iid] = Item(
             id=iid,
             name=name_vi,
@@ -2390,10 +3121,14 @@ async def build_static_catalog_from_remote(
             icon_url=icon_url,
             online_icon_url=online_url,
             components=components,
-            desc=desc_vi or desc_en,
+            desc=final_vi,
             desc_en=desc_en,
-            desc_vi=desc_vi or desc_en,
-            category=_classify_item(iid, name_en, tags, components),
+            desc_vi=final_vi,
+            desc_rich=format_augment_desc_rich(final_vi),
+            category=category,
+            stats=item_stats,
+            is_unique=is_unique_item,
+            associated_traits=associated_traits,
         )
 
     # 4. Augments (union of all ~368+ Set 19 augments from DDragon + MetaTFT)
@@ -2750,6 +3485,7 @@ __all__ = [
     "TRAIT_BREAKPOINT_OVERRIDES",
     "TRAIT_STYLE_RANK",
     "build_static_catalog_from_remote",
+    "build_trait_effects",
     "check_upstream_version_fingerprint",
     "clean_tft_text",
     "compact_key",
@@ -2759,6 +3495,7 @@ __all__ = [
     "enrich_champion_skill_from_plain",
     "enrich_champion_stats",
     "extract_trait_breakpoint_styles",
+    "format_augment_desc_rich",
     "format_role_vi",
     "get_pbe_catalog",
     "get_snapshot_path",
@@ -2768,6 +3505,7 @@ __all__ = [
     "map_cdragon_trait_style",
     "norm_text",
     "parse_champion_skill_rich",
+    "parse_item_stats",
     "parse_release_version",
     "resolve_icon_url",
     "resolve_trait_style",
