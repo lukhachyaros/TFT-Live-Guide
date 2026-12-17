@@ -1,4 +1,4 @@
-"""Emblem-driven optimal composition advisor for 1-5 Set 19 emblems.
+"""Emblem-driven optimal composition advisor for unlimited Set 19 emblems.
 
 Recommends focused vertical, chase-breakpoint, multi-emblem core, and
 emblem-upgraded live meta compositions without forcing multi-trait flex.
@@ -395,7 +395,7 @@ def _assign_emblems_to_board(
     core_item_champs: set[str] | None = None,
     meta_freq: Counter[str] | None = None,
 ) -> tuple[list[EmblemHolderAssignment], int]:
-    """Assign 1-5 emblems to optimal valid non-native holders following TFT rules.
+    """Assign selected emblems to optimal valid non-native holders following TFT rules.
 
     Rules enforced:
       - Champion cannot hold an emblem of a trait they natively possess.
@@ -975,6 +975,11 @@ def _build_synthesized_focused_comps(
                 reasons.append(f"Kích hoạt chắc chắn mốc {prog.active_breakpoint} {prog.trait_name} ({prog.native_count} tướng + {prog.emblem_count} Ấn)")
         if placed == len(selected_emblems):
             reasons.append(f"Tận dụng trọn vẹn {placed}/{len(selected_emblems)} Ấn trên tướng cầm ấn tối ưu")
+        elif placed > 0:
+            reasons.append(
+                f"Gắn tối đa {placed}/{len(selected_emblems)} Ấn hợp lệ trên bàn cờ Cấp {board_level} "
+                f"(tăng cấp hoặc dùng Vương Miện Chiến Thuật để gắn thêm Ấn dư)"
+            )
 
         # Deduplicate reasons preserving order
         dedup_reasons = list(dict.fromkeys(reasons))[:5]
@@ -1006,7 +1011,7 @@ def _build_synthesized_focused_comps(
             is_synthesized=True,
         )
 
-    # Case A: Single distinct emblem trait (1..5 copies of same emblem)
+    # Case A: Single distinct emblem trait (any number of copies of the same emblem)
     if len(ordered_traits) == 1:
         tid = ordered_traits[0]
         e_cnt = emblem_trait_counts[tid]
@@ -1020,12 +1025,13 @@ def _build_synthesized_focused_comps(
         # 1) Primary pure vertical board at target_level
         best_bp = _highest_reachable_bp(trait, pool_sz, e_cnt, target_level)
         native_needed = max(0, best_bp - e_cnt)
-        # Ensure room for e_cnt non-native emblem holders on the board
-        native_cap = max(0, min(pool_sz, target_level - e_cnt))
+        # Ensure room for up to min(e_cnt, target_level) non-native emblem holders on the board
+        effective_e_cnt = min(e_cnt, target_level)
+        native_cap = max(0, min(pool_sz, target_level - effective_e_cnt))
         native_take = min(native_needed, native_cap)
-        if native_take == 0 and pool_sz > 0 and target_level > e_cnt:
-            # Keep 1 strongest native carry/tank of the trait when player has 4-5 identical emblems
-            native_take = min(1, target_level - e_cnt)
+        if native_take == 0 and pool_sz > 0 and target_level > effective_e_cnt:
+            # Keep 1 strongest native carry/tank of the trait when player stacks many identical emblems
+            native_take = min(1, target_level - effective_e_cnt)
 
         native_ids = _pick_best_native_units(tid, native_take, catalog, meta_freq)
 
@@ -1154,7 +1160,7 @@ def _build_synthesized_focused_comps(
 
         return results
 
-    # Case B: Multiple distinct emblem traits (2..5 emblems across >=2 traits)
+    # Case B: Multiple distinct emblem traits (any number of emblems across >=2 traits)
     # Build focused multi-emblem cores anchored by bridge champions (no random flex!)
     distinct_set = set(ordered_traits)
     # Generate up to 2 orientations: primary = trait 0 vertical max + others, secondary = trait 1 vertical max + others
@@ -1190,7 +1196,8 @@ def _build_synthesized_focused_comps(
             rem_slots = target_level - len(cand_board)
             for tid, e_cnt in emblem_trait_counts.items():
                 non_native_now = sum(1 for x in cand_board if tid not in catalog.champions[x].traits)
-                if non_native_now + rem_slots < e_cnt:
+                required_holders = min(e_cnt, target_level)
+                if non_native_now + rem_slots < required_holders:
                     return False
             return True
 
@@ -1320,7 +1327,7 @@ def _adapt_meta_comps_for_emblems(
     bis_map: dict[str, list[str]],
     meta_freq: Counter[str],
 ) -> list[EmblemCompRecommendation]:
-    """Evaluate and upgrade live Patch 19.2 meta comps using the player's 1-5 emblems."""
+    """Evaluate and upgrade live Patch 19.2 meta comps using the player's selected emblems."""
     results: list[EmblemCompRecommendation] = []
     emblem_tids = set(emblem_trait_counts.keys())
 
@@ -1677,7 +1684,7 @@ def recommend_emblem_comps(
     catalog: CatalogProtocol,
     patch: str = "",
 ) -> EmblemAdvisorResponse:
-    """Recommend optimal focused and meta-upgraded compositions for 1-5 emblems."""
+    """Recommend optimal focused and meta-upgraded compositions for any number of emblems."""
     resolved_patch = patch or getattr(catalog, "patch", "") or (comps[0].patch if comps else "")
     all_emblems = list_emblem_infos(catalog)
 

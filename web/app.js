@@ -6657,9 +6657,8 @@
   }
 
   // ==========================================================================
-  // Emblem Advisor Engine & UI (/emblems — 1 to 5 Emblems Optimal Comps)
+  // Emblem Advisor Engine & UI (/emblems — Unlimited Emblems Optimal Comps)
   // ==========================================================================
-  const MAX_EMBLEMS = 5;
   const EMBLEM_TRAIT_OVERRIDES = {
     da_oceansong19_emblem: "DA_OceanSong19",
     da_illbeats19_emblem: "DA_Illbeats19",
@@ -7435,6 +7434,10 @@
       }
       if (placed === selectedInfos.length) {
         reasons.push(`Tận dụng trọn vẹn ${placed}/${selectedInfos.length} Ấn trên tướng cầm ấn tối ưu`);
+      } else if (placed > 0) {
+        reasons.push(
+          `Gắn tối đa ${placed}/${selectedInfos.length} Ấn hợp lệ trên bàn cờ Cấp ${boardLevel} (tăng cấp hoặc dùng Vương Miện Chiến Thuật để gắn thêm Ấn dư)`
+        );
       }
       return {
         id,
@@ -7475,9 +7478,10 @@
         const poolSz = poolCounts.get(tid) || 0;
         const bestBp = highestReachableBpClient(tr, poolSz, eCnt, targetLevel);
         const nativeNeeded = Math.max(0, bestBp - eCnt);
-        const nativeCap = Math.max(0, Math.min(poolSz, targetLevel - eCnt));
+        const effectiveECnt = Math.min(eCnt, targetLevel);
+        const nativeCap = Math.max(0, Math.min(poolSz, targetLevel - effectiveECnt));
         let nativeTake = Math.min(nativeNeeded, nativeCap);
-        if (nativeTake === 0 && poolSz > 0 && targetLevel > eCnt) nativeTake = Math.min(1, targetLevel - eCnt);
+        if (nativeTake === 0 && poolSz > 0 && targetLevel > effectiveECnt) nativeTake = Math.min(1, targetLevel - effectiveECnt);
 
         const nativeIds = pickBestNativeUnitsClient(tid, nativeTake, metaFreq);
         const partnerCounts = new Map();
@@ -7586,7 +7590,8 @@
         const remSlots = targetLevel - cand.length;
         for (const [tid, eCnt] of emblemTraitCounts.entries()) {
           const nonNative = cand.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
-          if (nonNative + remSlots < eCnt) return false;
+          const requiredHolders = Math.min(eCnt, targetLevel);
+          if (nonNative + remSlots < requiredHolders) return false;
         }
         return true;
       };
@@ -8090,10 +8095,6 @@
   }
 
   function addSelectedEmblem(emblemId) {
-    if (state.selectedEmblems.length >= MAX_EMBLEMS) {
-      showSyncToast(`Đã đạt tối đa ${MAX_EMBLEMS} Ấn — hãy gỡ bớt 1 ô trước khi thêm.`);
-      return;
-    }
     const allInfos = listEmblemInfosClient();
     const info = resolveEmblemRefClient(emblemId, allInfos);
     if (!info) return;
@@ -8126,8 +8127,7 @@
     const ids = String(rawIds || "")
       .split(",")
       .map((s) => resolveEmblemRefClient(s.trim(), allInfos)?.id)
-      .filter(Boolean)
-      .slice(0, MAX_EMBLEMS);
+      .filter(Boolean);
     state.selectedEmblems = ids;
     state.expandedEmblemHexIds.clear();
     syncEmblemRouteUrl();
@@ -8192,10 +8192,16 @@
     }
 
     if (dom.emblemSelectedCountPill) {
-      dom.emblemSelectedCountPill.textContent = `${state.selectedEmblems.length} / ${MAX_EMBLEMS} Ấn`;
+      dom.emblemSelectedCountPill.textContent = `${state.selectedEmblems.length} Ấn đã chọn`;
     }
     if (dom.emblemsTabBadge) {
-      dom.emblemsTabBadge.textContent = state.selectedEmblems.length ? `${state.selectedEmblems.length} Ấn` : "1–5";
+      if (state.selectedEmblems.length > 0) {
+        dom.emblemsTabBadge.hidden = false;
+        dom.emblemsTabBadge.textContent = `${state.selectedEmblems.length}`;
+      } else {
+        dom.emblemsTabBadge.hidden = true;
+        dom.emblemsTabBadge.textContent = "0";
+      }
       window.requestAnimationFrame(syncNavTabIndicator);
     }
     if (dom.copyEmblemLinkBtn) dom.copyEmblemLinkBtn.disabled = state.selectedEmblems.length === 0;
@@ -8208,53 +8214,55 @@
       btn.setAttribute("aria-pressed", btn.dataset.emblemCraft === state.emblemCraftFilter ? "true" : "false");
     }
 
-    // 1. Render 5 visual emblem slots
+    // 1. Render unlimited dynamic emblem slots + interactive "+ Thêm Ấn" trigger
     const slotsHtml = [];
-    for (let i = 0; i < MAX_EMBLEMS; i += 1) {
+    for (let i = 0; i < state.selectedEmblems.length; i += 1) {
       const eid = state.selectedEmblems[i];
       const info = eid ? infoById.get(eid) : null;
-      if (info) {
-        const icons = getEntityIcons(info, "items", info.id);
-        const canDup = state.selectedEmblems.length < MAX_EMBLEMS;
-        slotsHtml.push(`
-          <div class="emblem-slot is-filled">
-            <div class="emblem-slot-main">
-              <img
-                class="emblem-slot-icon"
-                src="${escapeHtml(icons.src)}"
-                alt="${escapeHtml(info.name)}"
-                width="34"
-                height="34"
-                loading="lazy"
-                draggable="false"
-                ${onlineAttrs(icons)}
-              >
-              <div class="emblem-slot-meta">
-                <span class="emblem-slot-name">${escapeHtml(info.name)}</span>
-                <span class="emblem-slot-trait">Mốc: ${escapeHtml((info.trait_breakpoints || []).filter((b) => b <= 10).join("/"))}</span>
-              </div>
-            </div>
-            <div class="emblem-slot-actions">
-              ${
-                canDup
-                  ? `<button type="button" class="emblem-slot-btn" data-emblem-dup="${escapeHtml(info.id)}" aria-label="Thêm 1 ${escapeHtml(info.name)} nữa" title="Thêm 1 ấn trùng">+</button>`
-                  : ""
-              }
-              <button type="button" class="emblem-slot-btn is-remove" data-emblem-remove="${i}" aria-label="Gỡ ${escapeHtml(info.name)} khỏi ô ${i + 1}" title="Gỡ ấn">✕</button>
+      if (!info) continue;
+      const icons = getEntityIcons(info, "items", info.id);
+      slotsHtml.push(`
+        <div class="emblem-slot is-filled">
+          <div class="emblem-slot-main">
+            <img
+              class="emblem-slot-icon"
+              src="${escapeHtml(icons.src)}"
+              alt="${escapeHtml(info.name)}"
+              width="34"
+              height="34"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(icons)}
+            >
+            <div class="emblem-slot-meta">
+              <span class="emblem-slot-name">${escapeHtml(info.name)}</span>
+              <span class="emblem-slot-trait">Mốc: ${escapeHtml((info.trait_breakpoints || []).filter((b) => b <= 10).join("/"))}</span>
             </div>
           </div>
-        `);
-      } else {
-        slotsHtml.push(`
-          <div class="emblem-slot" aria-label="Ô Ấn trống số ${i + 1}">
-            <span>+ Ấn #${i + 1}</span>
+          <div class="emblem-slot-actions">
+            <button type="button" class="emblem-slot-btn" data-emblem-dup="${escapeHtml(info.id)}" aria-label="Thêm 1 ${escapeHtml(info.name)} nữa" title="Thêm 1 ấn trùng">+</button>
+            <button type="button" class="emblem-slot-btn is-remove" data-emblem-remove="${i}" aria-label="Gỡ ${escapeHtml(info.name)} khỏi ô ${i + 1}" title="Gỡ ấn">✕</button>
           </div>
-        `);
-      }
+        </div>
+      `);
     }
+    slotsHtml.push(`
+      <button
+        type="button"
+        class="emblem-slot emblem-slot-add ${state.selectedEmblems.length === 0 ? "is-empty-wide" : ""}"
+        data-emblem-focus-picker="1"
+        aria-label="Chọn thêm Ấn tộc hệ từ danh sách bên dưới"
+      >
+        <span>${
+          state.selectedEmblems.length === 0
+            ? "+ Nhấn chọn bất kỳ Ấn tộc/hệ nào bên dưới để thêm (không giới hạn số lượng)"
+            : "+ Thêm Ấn khác"
+        }</span>
+      </button>
+    `);
     dom.emblemSelectedSlots.innerHTML = slotsHtml.join("");
 
-    // 2. Render 22-emblem picker grid
+    // 2. Render 22-emblem picker grid (never capped/disabled)
     const q = normalizeText(state.emblemSearch);
     const filteredEmblems = allInfos.filter((info) => {
       if (state.emblemCraftFilter !== "all" && info.craft_type !== state.emblemCraftFilter) return false;
@@ -8265,7 +8273,6 @@
       return true;
     });
 
-    const isFull = state.selectedEmblems.length >= MAX_EMBLEMS;
     dom.emblemPickerGrid.innerHTML = filteredEmblems.length
       ? filteredEmblems
           .map((info) => {
@@ -8290,7 +8297,6 @@
                 data-emblem-add="${escapeHtml(info.id)}"
                 title="${escapeHtml(info.desc || info.name)}"
                 aria-label="Thêm ${escapeHtml(info.name)} (${escapeHtml(bpLabel)})"
-                ${isFull ? "disabled" : ""}
               >
                 <img
                   class="emblem-pick-icon"
@@ -8321,7 +8327,7 @@
       if (dom.emblemSummaryBanner) dom.emblemSummaryBanner.hidden = true;
       dom.emblemResultsList.innerHTML = `
         <div class="empty-state">
-          <span>Chọn từ <strong>1 đến 5 Ấn tộc/hệ</strong> ở phía trên (hoặc nhấn một tình huống mẫu) để xem ngay các đội hình tối ưu nhất, tướng cầm ấn chuẩn và sơ đồ xếp bài 4×7.</span>
+          <span>Chọn bất kỳ <strong>Ấn tộc/hệ</strong> nào bạn có ở phía trên (có thể thêm nhiều Ấn trùng hoặc khác hệ không giới hạn, hoặc nhấn một tình huống mẫu) để xem ngay các đội hình tối ưu nhất, tướng cầm ấn chuẩn và sơ đồ xếp bài 4×7.</span>
         </div>
       `;
       return;
@@ -8621,7 +8627,6 @@
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean)
-            .slice(0, MAX_EMBLEMS)
         : [];
       const lvlRaw = Number(params.get("lvl"));
       const lvl = Number.isInteger(lvlRaw) && lvlRaw >= 7 && lvlRaw <= 10 ? lvlRaw : 8;
@@ -8792,7 +8797,7 @@
           const allInfos = listEmblemInfosClient();
           const resolved = info.emblems.map((ref) => resolveEmblemRefClient(ref, allInfos)?.id).filter(Boolean);
           if (resolved.length) {
-            state.selectedEmblems = resolved.slice(0, MAX_EMBLEMS);
+            state.selectedEmblems = resolved;
             refreshEmblemAdvice();
           } else {
             renderEmblemAdvisor();
@@ -8882,8 +8887,7 @@
         state.emblemFocusMode = req.mode || "optimal";
         state.selectedEmblems = (req.emblems || [])
           .map((ref) => resolveEmblemRefClient(ref, allInfos)?.id)
-          .filter(Boolean)
-          .slice(0, MAX_EMBLEMS);
+          .filter(Boolean);
         if (state.selectedEmblems.length) {
           refreshEmblemAdvice();
         } else {
@@ -11353,7 +11357,7 @@
           .join("");
 
         const actionBtn = br.route_link
-          ? `<a href="${escapeHtml(routeHref(br.route_link))}" data-route="${escapeHtml(br.route_link)}" class="btn btn-sm btn-primary" aria-label="Mở trang Tư vấn 1 đến 5 Ấn Tộc Hệ">Mở Tư Vấn 1–5 Ấn →</a>`
+          ? `<a href="${escapeHtml(routeHref(br.route_link))}" data-route="${escapeHtml(br.route_link)}" class="btn btn-sm btn-primary" aria-label="Mở trang Tư vấn Ấn Tộc Hệ">Mở Tư Vấn Ấn →</a>`
           : br.target_comp_id
             ? `<button type="button" class="btn btn-sm btn-team-code" data-copy-team-code-comp="${escapeHtml(br.target_comp_id)}" aria-label="Sao chép mã Team Planner đội hình ${escapeHtml(br.target_comp_name)}">Mã Team</button><button type="button" class="btn btn-sm" data-coach-preview="${escapeHtml(br.target_comp_id)}" aria-label="Lắp thử đội hình ${escapeHtml(br.target_comp_name)} lên bàn cờ">Lắp thử lên bàn cờ</button>`
             : "";
@@ -12851,6 +12855,12 @@
       const dupBtn = e.target.closest("[data-emblem-dup]");
       if (dupBtn) {
         addSelectedEmblem(dupBtn.dataset.emblemDup);
+        return;
+      }
+      const focusBtn = e.target.closest("[data-emblem-focus-picker]");
+      if (focusBtn && dom.emblemSearch) {
+        dom.emblemSearch.focus();
+        dom.emblemPickerGrid?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
     });
   }

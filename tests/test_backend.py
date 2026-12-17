@@ -2197,9 +2197,9 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
 
 
 class EmblemAdvisorTests(unittest.TestCase):
-    """Verify 1-5 emblem advisor endpoints, TFT holder rules, vertical focus, and Builder integration."""
+    """Verify unlimited emblem advisor endpoints, TFT holder rules, vertical focus, and Builder integration."""
 
-    def test_emblems_catalog_and_advisor_1_to_5_emblems(self) -> None:
+    def test_emblems_catalog_and_advisor_unlimited_emblems(self) -> None:
         application = create_app()
         with TestClient(application) as client:
             emb_resp = client.get("/api/emblems")
@@ -2218,15 +2218,8 @@ class EmblemAdvisorTests(unittest.TestCase):
             self.assertEqual(champs_resp.status_code, 200)
             champ_traits = {c["id"]: set(c["traits"]) for c in champs_resp.json()}
 
-            # Validation boundaries: 0 emblems, 6 emblems, unknown emblem -> 422
+            # Validation boundaries: 0 emblems or unknown emblem -> 422 (NO upper emblem cap!)
             self.assertEqual(client.post("/api/emblem-advisor", json={"emblems": []}).status_code, 422)
-            self.assertEqual(
-                client.post(
-                    "/api/emblem-advisor",
-                    json={"emblems": ["DA_KDA19_Emblem"] * 6},
-                ).status_code,
-                422,
-            )
             self.assertEqual(
                 client.post(
                     "/api/emblem-advisor",
@@ -2244,22 +2237,27 @@ class EmblemAdvisorTests(unittest.TestCase):
                 (["DA_Pentakill19_Emblem", "DA_Mosher19_Emblem"], 8, "optimal", "DA_Pentakill19", 5),
                 # 3 stacked Ionic Spark emblems -> 10 Ionic Spark prismatic chase
                 (["DA_IonicSpark19_Emblem"] * 3, 9, "optimal", "DA_IonicSpark19", 7),
-                # 5 stacked Bodyguard emblems -> 6 Bodyguard max with 5 distinct non-Bodyguard holders
-                (["DA_Bodyguard19_Emblem"] * 5, 8, "optimal", "DA_Bodyguard19", 6),
-                # 5 distinct emblems -> meta / cohesive combo activating multiple traits cleanly
+                # 6 stacked K/DA emblems (beyond old cap of 5!) -> hits 7+ or 10 K/DA cleanly
+                (["DA_KDA19_Emblem"] * 6, 8, "optimal", "DA_KDA19", 7),
+                # 8 mixed emblems across 4 traits -> clean holder allocation without cap error
                 (
                     [
                         "DA_KDA19_Emblem",
+                        "DA_KDA19_Emblem",
                         "DA_Arcanist19_Emblem",
+                        "DA_Arcanist19_Emblem",
+                        "DA_Bodyguard19_Emblem",
                         "DA_Bodyguard19_Emblem",
                         "DA_Manager19_Emblem",
                         "TFT_Emblem_CHANGEME",
                     ],
                     9,
-                    "meta",
-                    "DA_Bodyguard19",
-                    2,
+                    "optimal",
+                    "DA_KDA19",
+                    5,
                 ),
+                # 10 stacked Bodyguard emblems on Lv.8 board -> places max valid holders cleanly
+                (["DA_Bodyguard19_Emblem"] * 10, 8, "vertical", "DA_Bodyguard19", 6),
             ]
 
             for emb_ids, lvl, mode, expected_tid, min_bp in scenarios:

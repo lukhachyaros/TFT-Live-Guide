@@ -117,10 +117,10 @@
         class="view-tab-btn"
         id="navLinkEmblems"
         data-route="/emblems"
-        aria-label="Mở tư vấn đội hình tối ưu theo 1 đến 5 Ấn tộc hệ"
+        aria-label="Mở tư vấn đội hình tối ưu theo Ấn tộc hệ"
       >
         <span>Ấn Tộc/Hệ</span>
-        <span class="view-tab-badge" id="emblemsTabBadge">1–5</span>
+        <span class="view-tab-badge" id="emblemsTabBadge" hidden>0</span>
       </a>
       <a
         href="./builder"
@@ -219,7 +219,7 @@
 
   <nav class="mobile-route-nav" aria-label="Chuyển trang nhanh trên di động">
     <a href="./tier-list" class="mobile-route-link" data-route="/tier-list" aria-current="page">Tier List</a>
-    <a href="./emblems" class="mobile-route-link" data-route="/emblems">Ấn 1–5</a>
+    <a href="./emblems" class="mobile-route-link" data-route="/emblems">Ấn Hệ</a>
     <a href="./builder" class="mobile-route-link" data-route="/builder">Bàn cờ</a>
     <a href="./patch-notes" class="mobile-route-link" data-route="/patch-notes">Patch</a>
     <a href="./pbe" class="mobile-route-link" data-route="/pbe">PBE</a>
@@ -311,8 +311,8 @@
         </div>
         <div class="tier-list-hero-actions">
           <span class="panel-meta" id="tierListCount">Đang tải…</span>
-          <a href="./emblems" data-route="/emblems" class="btn btn-sm" aria-label="Mở tư vấn đội hình tối ưu theo 1 đến 5 Ấn tộc hệ">
-            Gợi ý theo Ấn (1–5)
+          <a href="./emblems" data-route="/emblems" class="btn btn-sm" aria-label="Mở tư vấn đội hình tối ưu theo Ấn tộc hệ">
+            Gợi ý theo Ấn
           </a>
           <a href="./builder" data-route="/builder" class="btn btn-sm btn-primary" aria-label="Mở Bàn cờ 4x7 để ghép đội hình theo tướng đang có">
             Mở Bàn Cờ 4×7 →
@@ -381,20 +381,20 @@
       ></div>
     </section>
 
-    <!-- Route /emblems: Optimal Composition Advisor by Emblems (1-5 Emblems) -->
+    <!-- Route /emblems: Optimal Composition Advisor by Emblems (Unlimited) -->
     <section
       id="panelEmblems"
       class="panel panel-emblems"
-      aria-label="Tư vấn đội hình tối ưu theo Ấn tộc hệ từ 1 đến 5 ấn"
+      aria-label="Tư vấn đội hình tối ưu theo Ấn tộc hệ không giới hạn số lượng"
       hidden
     >
       <div class="tier-list-hero">
         <div class="tier-list-hero-text">
-          <h2 class="tier-list-title">Chơi Gì Khi Có Ấn? (1–5 Ấn Tộc/Hệ)</h2>
-          <p class="tier-list-subtitle">Chọn 1 đến 5 Ấn bạn nhận được (có thể chọn trùng nhiều Ấn cùng hệ). Hệ thống tìm đội hình thuần hệ tối đa &amp; tối ưu nhất mà không ép flex nhiều hệ.</p>
+          <h2 class="tier-list-title">Chơi Gì Khi Có Ấn?</h2>
+          <p class="tier-list-subtitle">Tự do thêm bất kỳ số lượng Ấn bạn nhận được (có thể chọn trùng nhiều Ấn cùng hệ, không giới hạn). Hệ thống tìm đội hình thuần hệ tối đa &amp; tối ưu nhất mà không ép flex nhiều hệ.</p>
         </div>
         <div class="tier-list-hero-actions">
-          <span class="panel-meta" id="emblemSelectedCountPill">0 / 5 Ấn</span>
+          <span class="panel-meta" id="emblemSelectedCountPill">0 Ấn đã chọn</span>
           <button
             type="button"
             id="copyEmblemLinkBtn"
@@ -419,7 +419,7 @@
       <div class="emblem-workbench">
         <div class="emblem-tray-card">
           <div class="emblem-tray-head">
-            <span class="emblem-tray-title">Ấn bạn đang có (nhấn vào ô hoặc nút + để thêm trùng, tối đa 5)</span>
+            <span class="emblem-tray-title">Ấn bạn đang có (nhấn vào thẻ Ấn bên dưới hoặc nút + để thêm tự do, không giới hạn)</span>
             <div class="emblem-options-bar">
               <div class="emblem-opt-group">
                 <label for="emblemLevelSelect" class="emblem-opt-label">Cấp mục tiêu</label>
@@ -442,7 +442,7 @@
             id="emblemSelectedSlots"
             class="emblem-selected-slots"
             role="region"
-            aria-label="5 ô chứa Ấn tộc hệ đã chọn"
+            aria-label="Danh sách Ấn tộc hệ đã chọn"
           ></div>
 
           <div class="emblem-presets-row" id="emblemPresetsRow" aria-label="Chọn nhanh một số tình huống Ấn phổ biến">
@@ -451,7 +451,7 @@
             <button type="button" class="chip-btn" data-emblem-preset="DA_KDA19_Emblem,DA_KDA19_Emblem" aria-label="Thử nhanh 2 Ấn K/DA">2× K/DA</button>
             <button type="button" class="chip-btn" data-emblem-preset="DA_Pentakill19_Emblem,DA_Mosher19_Emblem" aria-label="Thử nhanh Ấn Pentakill và Đồ Tể">Pentakill + Đồ Tể</button>
             <button type="button" class="chip-btn" data-emblem-preset="DA_IonicSpark19_Emblem,DA_IonicSpark19_Emblem,DA_IonicSpark19_Emblem" aria-label="Thử nhanh 3 Ấn Ionic Spark">3× Ionic Spark</button>
-            <button type="button" class="chip-btn" data-emblem-preset="DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem" aria-label="Thử nhanh 5 Ấn Vệ Sĩ">5× Vệ Sĩ</button>
+            <button type="button" class="chip-btn" data-emblem-preset="DA_KDA19_Emblem,DA_KDA19_Emblem,DA_KDA19_Emblem,DA_KDA19_Emblem,DA_KDA19_Emblem,DA_KDA19_Emblem" aria-label="Thử nhanh 6 Ấn K/DA">6× K/DA</button>
           </div>
         </div>
 

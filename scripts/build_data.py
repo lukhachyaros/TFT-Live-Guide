@@ -352,7 +352,7 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
 
     top_routes: list[tuple[str, str]] = [
         ("tier-list", f"Tier List Đội Hình TFT Set 19 (Patch {patch}) — TFT Live Guide"),
-        ("emblems", f"Tư Vấn Đội Hình Theo Ấn (1–5 Ấn) Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("emblems", f"Tư Vấn Đội Hình Theo Ấn Set 19 (Patch {patch}) — TFT Live Guide"),
         ("builder", f"Bàn Cờ 4x7 & Gợi Ý Đội Hình Set 19 (Patch {patch}) — TFT Live Guide"),
         ("patch-notes", f"Bản Cập Nhật TFT {patch} — TFT Live Guide"),
         ("pbe", "Cập Nhật PBE TFT Set 19 — TFT Live Guide"),

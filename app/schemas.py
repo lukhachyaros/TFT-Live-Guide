@@ -512,9 +512,9 @@ class EmblemInfo(BaseModel):
 
 
 class EmblemAdvisorRequest(BaseModel):
-    """Input payload for 1-5 emblem optimal composition recommendation."""
+    """Input payload for unlimited emblem optimal composition recommendation."""
 
-    emblems: list[str] = Field(..., min_length=1, max_length=5)
+    emblems: list[str] = Field(..., min_length=1)
     target_level: int = Field(default=8, ge=6, le=10)
     focus_mode: Literal["optimal", "vertical", "meta"] = "optimal"
     max_results: int = Field(default=12, ge=1, le=20)
@@ -559,7 +559,7 @@ class EmblemSwapPlan(BaseModel):
 
 
 class EmblemCompRecommendation(BaseModel):
-    """Optimal focused or meta-upgraded composition tailored to 1-5 emblems."""
+    """Optimal focused or meta-upgraded composition tailored to selected emblems."""
 
     id: str
     name: str

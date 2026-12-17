@@ -1253,7 +1253,7 @@ def _build_flex_pivot_branches(comps: list[Comp], catalog: StaticCatalog) -> lis
         {
             "key": "emblem",
             "title": "Nhánh Đánh Sâu Khi Có Ấn (Không Cần Flex)",
-            "trigger_label": "Nhận 1–5 Ấn Tộc/Hệ từ Lõi, Xẻng hoặc Chảo Vàng",
+            "trigger_label": "Nhận Ấn Tộc/Hệ từ Lõi, Xẻng hoặc Chảo Vàng (không giới hạn số lượng)",
             "opener_items": _resolve_item_icons(["DA_Component_Spatula", "DA_Component_FryingPan", "DA_KDA19_Emblem"]),
             "target_comp_id": emb_mini["id"],
             "target_comp_name": emb_mini["name"],

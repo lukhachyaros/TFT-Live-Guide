@@ -4475,7 +4475,7 @@ a.btn {
 }
 
 /* ============================================================================
-   Dedicated Emblem Advisor Page (/emblems — 1 to 5 Emblems Optimizer)
+   Dedicated Emblem Advisor Page (/emblems — Unlimited Emblems Optimizer)
    ============================================================================ */
 .panel-emblems {
   gap: var(--space-4);
@@ -4540,12 +4540,12 @@ a.btn {
 
 .emblem-selected-slots {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: var(--space-2);
 }
 
 .emblem-slot {
-  min-height: 68px;
+  min-height: 64px;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   border: 1px dashed var(--border-strong);
@@ -4557,6 +4557,24 @@ a.btn {
   gap: 8px;
   font-size: 12px;
   font-weight: 600;
+}
+
+.emblem-slot-add {
+  cursor: pointer;
+  width: 100%;
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.emblem-slot-add:hover,
+.emblem-slot-add:focus-visible {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: var(--bg-accent-tint);
+  transform: translateY(-1px);
+}
+
+.emblem-slot.is-empty-wide {
+  grid-column: 1 / -1;
 }
 
 .emblem-slot.is-filled {
