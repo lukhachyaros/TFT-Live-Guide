@@ -32,12 +32,13 @@ if str(ROOT) not in sys.path:
 
 from app.config import Settings, get_settings  # noqa: E402
 from app.knowledge_base import build_kb_export_payload  # noqa: E402
+from app.merger import enrich_comps  # noqa: E402
 from app.pbe import (  # noqa: E402
     build_pbe_changes,
     load_pbe_changes_snapshot,
     save_pbe_changes_snapshot,
 )
-from app.schemas import PbeCatalogResponse, PbeChangesResponse  # noqa: E402
+from app.schemas import Comp, PbeCatalogResponse, PbeChangesResponse  # noqa: E402
 from app.sources import create_pipeline  # noqa: E402
 from app.static_data import (  # noqa: E402
     TRUSTED_ICON_PREFIXES,
@@ -249,7 +250,13 @@ def main() -> int:
     _validate_offline_payloads(catalog, comps_payload)
 
     static_dict = catalog.to_snapshot_dict()
-    comps_list = comps_payload.get("comps") or []
+    raw_comps = comps_payload.get("comps") or []
+    enriched_models = enrich_comps(
+        [c if isinstance(c, Comp) else Comp.model_validate(c) for c in raw_comps],
+        catalog,
+    )
+    comps_list = [c.model_dump() for c in enriched_models]
+    comps_payload = {**comps_payload, "comps": comps_list}
     patch = comps_payload.get("patch") or catalog.patch or cfg.tft_patch
     updated_at = comps_payload.get("updated_at") or catalog.updated_at
 

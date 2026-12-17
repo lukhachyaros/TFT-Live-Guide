@@ -350,12 +350,33 @@
           </div>
         </div>
 
-        <div class="tier-playstyle-row" id="playstyleFilterChips" role="group" aria-label="Lọc đội hình theo lối chơi">
-          <button type="button" class="chip-btn" data-playstyle="all" aria-pressed="true" aria-label="Hiện tất cả lối chơi">Mọi lối chơi</button>
-          <button type="button" class="chip-btn" data-playstyle="fast9" aria-pressed="false" aria-label="Lọc đội hình Fast 9">Fast 9</button>
-          <button type="button" class="chip-btn" data-playstyle="fast8" aria-pressed="false" aria-label="Lọc đội hình Fast 8">Fast 8</button>
-          <button type="button" class="chip-btn" data-playstyle="reroll" aria-pressed="false" aria-label="Lọc đội hình Reroll">Reroll</button>
-          <button type="button" class="chip-btn" data-playstyle="flex" aria-pressed="false" aria-label="Lọc đội hình Linh hoạt">Linh hoạt</button>
+        <div class="tier-controls-bottom">
+          <div class="tier-playstyle-row" id="playstyleFilterChips" role="group" aria-label="Lọc đội hình theo lối chơi">
+            <button type="button" class="chip-btn" data-playstyle="all" aria-pressed="true" aria-label="Hiện tất cả lối chơi">Mọi lối chơi</button>
+            <button type="button" class="chip-btn" data-playstyle="fast9" aria-pressed="false" aria-label="Lọc đội hình Fast 9">Fast 9</button>
+            <button type="button" class="chip-btn" data-playstyle="fast8" aria-pressed="false" aria-label="Lọc đội hình Fast 8">Fast 8</button>
+            <button type="button" class="chip-btn" data-playstyle="reroll" aria-pressed="false" aria-label="Lọc đội hình Reroll">Reroll</button>
+            <button type="button" class="chip-btn" data-playstyle="flex" aria-pressed="false" aria-label="Lọc đội hình Linh hoạt">Linh hoạt</button>
+          </div>
+
+          <div class="tier-controls-secondary">
+            <div class="tier-damage-filters" id="tier-damage-filters" role="group" aria-label="Lọc đội hình theo loại sát thương chính">
+              <button type="button" class="ta-dmg-filter" data-dmg="all" aria-pressed="true" aria-label="Hiện tất cả loại sát thương">Tất cả</button>
+              <button type="button" class="ta-dmg-filter ta-dmg-filter--ad" data-dmg="ad" aria-pressed="false" aria-label="Lọc đội hình sát thương Vật Lý (AD)">Vật Lý (AD)</button>
+              <button type="button" class="ta-dmg-filter ta-dmg-filter--ap" data-dmg="ap" aria-pressed="false" aria-label="Lọc đội hình sát thương Phép (AP)">Phép (AP)</button>
+              <button type="button" class="ta-dmg-filter ta-dmg-filter--hybrid" data-dmg="hybrid" aria-pressed="false" aria-label="Lọc đội hình sát thương Hỗn Hợp">Hỗn Hợp</button>
+            </div>
+
+            <button
+              type="button"
+              id="tier-toggle-names"
+              class="board-util-btn btn-toggle-names"
+              aria-pressed="true"
+              aria-label="Hiện hoặc ẩn tên tướng dưới chân dung trong Tier List"
+            >
+              Hiện tên
+            </button>
+          </div>
         </div>
       </div>
 
@@ -766,6 +787,38 @@
         </span>
       </div>
 
+      <div class="board-prep-toolbar board-prep-toolbar--builder" role="toolbar" aria-label="Công cụ nhanh cho bàn cờ 4x7">
+        <div class="board-prep-actions">
+          <button
+            type="button"
+            id="builder-mirror-btn"
+            class="board-util-btn btn-mirror-board"
+            aria-label="Đảo cánh ngang toàn bộ đội hình trên bàn cờ 4x7"
+            title="Lật ngang trái ↔ phải để xoay góc chủ lực và né khống chế đối thủ"
+          >
+            ⇄ Đảo cánh
+          </button>
+          <button
+            type="button"
+            id="builder-coords-btn"
+            class="board-util-btn btn-toggle-coords"
+            aria-pressed="false"
+            aria-label="Hiện hoặc ẩn tọa độ ô lục giác A1 đến D7 trên bàn cờ"
+          >
+            Tọa độ
+          </button>
+          <button
+            type="button"
+            id="builder-names-btn"
+            class="board-util-btn btn-toggle-names"
+            aria-pressed="true"
+            aria-label="Hiện hoặc ẩn tên tướng trên bàn cờ 4x7"
+          >
+            Hiện tên
+          </button>
+        </div>
+      </div>
+
       <div class="hex-board-wrap">
         <div
           id="hexBoard"
@@ -774,6 +827,13 @@
           aria-label="Bàn cờ TFT 4 hàng 7 cột — kéo thả hoặc dùng phím mũi tên, Enter để chọn và đặt tướng, Delete để gỡ"
         ></div>
       </div>
+
+      <div
+        id="builder-utility-rail"
+        class="utility-coverage-rail"
+        role="region"
+        aria-label="Độ phủ hiệu ứng Giảm Kháng Phép, Giảm Giáp, Giảm Hồi Máu và tổng giá vàng bàn cờ"
+      ></div>
 
       <ul id="positioningTips" class="tips-list" aria-label="Gợi ý xếp vị trí và huấn luyện trực tiếp Mùa 19"></ul>
     </section>
@@ -1050,8 +1110,37 @@
     </section>
   </main>
 
+  <!-- Pin-to-Play Sticky HUD -->
+  <aside id="pinned-comp-hud" class="pinned-hud" aria-label="Đội hình đang ghim" hidden></aside>
+
   <!-- Rich Champion Tooltip -->
   <div id="champTooltip" class="champ-tooltip" role="tooltip" hidden></div>
+
+  <!-- Rich Trait Tooltip -->
+  <div id="trait-tooltip" class="trait-tooltip" role="tooltip" hidden></div>
+
+  <!-- Champion Detail Inspector Modal -->
+  <div
+    id="champ-detail-modal"
+    class="modal-backdrop champ-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="champ-modal-title"
+    hidden
+  >
+    <div class="champ-modal-card">
+      <h2 id="champ-modal-title" class="sr-only">Chi tiết tướng Set 19</h2>
+      <button
+        type="button"
+        id="champ-modal-close"
+        class="champ-modal-close"
+        aria-label="Đóng cửa sổ chi tiết tướng"
+      >
+        ✕
+      </button>
+      <div id="champ-modal-body" class="champ-modal-body"></div>
+    </div>
+  </div>
 
   <script defer src="./app.js"></script>
 </body>

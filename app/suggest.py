@@ -548,6 +548,7 @@ def _merge_emblem_traits(
 ) -> list[CompTraitSummary]:
     """Fold owned emblem items into active trait summaries without mutating base list."""
     from .emblem_advisor import resolve_emblem_trait
+    from .static_data import infer_trait_breakpoint_styles, resolve_trait_style, sort_trait_summaries
 
     emblem_additions: Counter[str] = Counter()
     for item_id, qty in owned_items.items():
@@ -563,7 +564,7 @@ def _merge_emblem_traits(
             emblem_additions[trait.id] += qty
 
     if not emblem_additions:
-        return base_traits
+        return sort_trait_summaries(base_traits)
 
     by_id: dict[str, CompTraitSummary] = {t.id: t.model_copy() for t in base_traits}
     for tid, qty in emblem_additions.items():
@@ -586,26 +587,23 @@ def _merge_emblem_traits(
         for bp in sorted(bps):
             if new_count >= bp:
                 active_bp = bp
+        bp_styles = dict(trait.breakpoint_styles) if trait.breakpoint_styles else infer_trait_breakpoint_styles(
+            bps, trait_id=tid
+        )
+        style = resolve_trait_style(trait, active_bp, breakpoint_styles=bp_styles, breakpoints=bps)
         by_id[tid] = CompTraitSummary(
             id=tid,
             name=trait.name_vi or trait.name or trait.name_en or tid,
             count=new_count,
             active_breakpoint=active_bp,
             breakpoints=bps,
+            style=style,
+            breakpoint_styles=bp_styles,
             icon_url=trait.icon_url,
             online_icon_url=trait.online_icon_url or "",
         )
 
-    merged = list(by_id.values())
-    merged.sort(
-        key=lambda t: (
-            0 if t.active_breakpoint is not None else 1,
-            -(t.active_breakpoint or 0),
-            -t.count,
-            t.name,
-        )
-    )
-    return merged
+    return sort_trait_summaries(list(by_id.values()))
 
 
 def suggest_comps(
@@ -615,6 +613,8 @@ def suggest_comps(
     patch: str = "",
 ) -> SuggestResponse:
     """Score, filter, and sort meta compositions by win_rate descending."""
+    from .merger import enrich_comp
+
     resolved_patch = patch or getattr(catalog, "patch", "") or (comps[0].patch if comps else "")
     slot_ids, unique_board_ids = _resolve_board(catalog, req.champions)
     base_traits = catalog.compute_traits(unique_board_ids) if unique_board_ids else []
@@ -624,7 +624,7 @@ def suggest_comps(
 
     scored = [
         score_comp(
-            comp=comp,
+            comp=enrich_comp(comp, catalog),
             req=req,
             catalog=catalog,
             unique_board_ids=unique_board_ids,

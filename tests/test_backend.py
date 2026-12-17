@@ -2780,5 +2780,361 @@ class KnowledgeBaseTests(unittest.TestCase):
         self.assertEqual(janna_card["hex_hint"], "C2 / C6")
 
 
+class Wave2EnrichmentAndSortingTests(unittest.TestCase):
+    """Verify Wave 2 Champion/Trait/Comp enrichments, canonical trait style sorting, and legacy backward compatibility."""
+
+    def test_champion_enrichment_cdragon_and_offline_fallback(self) -> None:
+        from app.static_data import (
+            derive_damage_type,
+            enrich_champion_stats,
+            format_role_vi,
+            parse_champion_skill_rich,
+        )
+
+        raw_desc = (
+            '<Bright>Nội Tại:</> Nhận <TFTCurveTable format="p" style="colorStat" row="PassiveOmnivamp"/> Hút Máu Toàn Phần.\r\n\r\n'
+            '<Bright>Kích Hoạt:</> Nhận <TFTAttribute style="colorStat" icon="icon.AP" attributeID="TFTCalculationAttributes.ShieldCalc1"/> '
+            'Lá Chắn trong <TFTCurveTable row="ShieldDuration"/> giây và gây '
+            '<TFTConditionalStyle tag="X" inactiveStyle="hide"><TFTAttribute style="colorMagic" icon="icon.AP" attributeID="TFTCalculationAttributes.MagicDamageCalc1"/></>'
+            '<TFTConditionalStyle tag="X" activeStyle="hide"><TFTAttribute style="Rules" icon="icon.AP" attributeID="TFTCalculationAttributes.MagicDamageCalc1"/></> '
+            'sát thương phép cùng <keyword>Mê Hoặc</> kẻ địch.'
+        )
+        desc, desc_rich, passive, active, scalings = parse_champion_skill_rich(
+            raw_desc,
+            curve_table={"PassiveOmnivamp": [[1, 0.3], [2, 0.3], [3, 1.0]], "ShieldDuration": [[1, 4], [3, 4]]},
+            attr_values={
+                "TFTCalculationAttributes.ShieldCalc1": [300, 400, 600],
+                "TFTCalculationAttributes.MagicDamageCalc1": [200, 300, 1200],
+            },
+        )
+        self.assertNotIn("<", desc)
+        self.assertNotIn("<", desc_rich)
+        self.assertIn("[hp]30%/30%/100%[/hp]", desc_rich)
+        self.assertIn("[shield]300/400/600[/shield]", desc_rich)
+        self.assertIn("[ap]200/300/1200[/ap]", desc_rich)
+        self.assertNotIn("[shield]4[/shield]", desc_rich)
+        self.assertNotIn("200/300/1200200/300/1200", desc_rich)
+        self.assertIn("[kw]Mê Hoặc[/kw]", desc_rich)
+        self.assertIn("30%/30%/100%", passive)
+        self.assertIn("200/300/1200", active)
+        self.assertEqual([s["type"] for s in scalings], ["hp", "shield", "ap"])
+        self.assertEqual(scalings[0]["unit"], "%")
+        self.assertEqual(scalings[0]["values"], [30, 30, 100])
+        self.assertEqual(scalings[1]["values"], [300, 400, 600])
+        self.assertEqual(scalings[2]["values"], [200, 300, 1200])
+
+        # Roles & damage types
+        self.assertEqual(format_role_vi("DA_Role_MagicCaster"), "Pháp Sư Phép")
+        self.assertEqual(format_role_vi("Attack Marksman"), "Xạ Thủ Vật Lý")
+        self.assertEqual(format_role_vi("Hybrid Specialist"), "Đặc Thù Hỗn Hợp")
+        self.assertEqual(derive_damage_type("Attack Marksman", "", "Gây 100/150/250 sát thương vật lý."), "physical")
+        self.assertEqual(derive_damage_type("Magic Caster", "", "Gây 200/300/500 sát thương phép."), "magic")
+        self.assertEqual(derive_damage_type("Attack Fighter", "", "Gây sát thương vật lý và sát thương phép."), "hybrid")
+        self.assertEqual(derive_damage_type("Magic Tank", "", "Gây 150/225/350 sát thương chuẩn."), "true")
+
+        # Stats enrichment
+        st = enrich_champion_stats({"hp": 850, "damage": 60, "attackSpeed": 0.8, "armor": 40})
+        self.assertEqual(st["ap"], 100)
+        self.assertEqual(st["hp_by_star"], [850, 1530, 2754])
+        self.assertEqual(st["ad_by_star"], [60, 90, 135])
+        self.assertEqual(st["dps"], 48.0)
+        self.assertEqual(st["dps_by_star"], [48.0, 72.0, 108.0])
+        self.assertEqual(st["armor"], 40)
+
+        # Offline legacy snapshot loading populates all Wave 2 champion & trait fields automatically
+        legacy_payload = {
+            "set": 19,
+            "patch": "19.2",
+            "champions": [
+                {
+                    "id": "DA_LegacyCarry19",
+                    "name": "LegacyCarry",
+                    "name_en": "LegacyCarry",
+                    "name_vi": "LegacyCarry",
+                    "cost": 4,
+                    "traits": ["DA_LegacyTrait19", "DA_LegacyUnique19"],
+                    "trait_names": ["LegacyTrait", "LegacyUnique"],
+                    "icon_url": "/static/assets/champions/DA_19_Ahri.webp",
+                    "role": "Attack Marksman",
+                    "range": 4,
+                    "skill": {
+                        "name": "Power Shot",
+                        "desc": "Nội Tại: Tăng tốc.\n\nKích Hoạt: Bắn gây 120/180/450 sát thương vật lý và Thiêu Đốt mục tiêu.",
+                        "mana_start": 10,
+                        "mana_max": 60,
+                    },
+                    "stats": {"hp": 800, "damage": 70, "attackSpeed": 0.8},
+                }
+            ],
+            "traits": [
+                {
+                    "id": "DA_LegacyTrait19",
+                    "name": "LegacyTrait",
+                    "name_en": "LegacyTrait",
+                    "name_vi": "LegacyTrait",
+                    "breakpoints": [2, 4, 6],
+                    "icon_url": "/static/assets/traits/DA_Arcanist19.webp",
+                },
+                {
+                    "id": "DA_LegacyUnique19",
+                    "name": "LegacyUnique",
+                    "name_en": "LegacyUnique",
+                    "name_vi": "LegacyUnique",
+                    "breakpoints": [1],
+                    "icon_url": "/static/assets/traits/DA_Sona19_UniqueTrait.webp",
+                },
+            ],
+            "items": [],
+            "augments": [],
+        }
+        offline_cat = StaticCatalog.from_snapshot_dict(legacy_payload)
+        champ = offline_cat.champions["DA_LegacyCarry19"]
+        self.assertEqual(champ.damage_type, "physical")
+        self.assertEqual(champ.role_vi, "Xạ Thủ Vật Lý")
+        self.assertEqual(champ.stats["ap"], 100)
+        self.assertEqual(champ.stats["hp_by_star"], [800, 1440, 2592])
+        self.assertEqual(champ.stats["ad_by_star"], [70, 105, 158])
+        self.assertEqual(champ.stats["dps"], 56.0)
+        self.assertIn("[ad]120/180/450[/ad]", champ.skill.desc_rich)
+        self.assertIn("[kw]Thiêu Đốt[/kw]", champ.skill.desc_rich)
+        self.assertTrue(champ.skill.passive)
+        self.assertTrue(champ.skill.active)
+        self.assertEqual(champ.skill.scalings[0]["values"], [120, 180, 450])
+
+        legacy_trait = offline_cat.traits["DA_LegacyTrait19"]
+        self.assertEqual(legacy_trait.breakpoint_styles, {"2": 1, "4": 2, "6": 3})
+        self.assertFalse(legacy_trait.is_unique)
+        legacy_unique = offline_cat.traits["DA_LegacyUnique19"]
+        self.assertEqual(legacy_unique.breakpoint_styles, {"1": 5})
+        self.assertTrue(legacy_unique.is_unique)
+
+    def test_trait_cdragon_styles_and_canonical_sort_order(self) -> None:
+        from app.static_data import extract_trait_breakpoint_styles, sort_trait_summaries
+
+        # CDragon raw styles: 1=bronze, 3=silver, 4=gold, 5=prismatic, 6=unique
+        styles_ionic, uniq_ionic = extract_trait_breakpoint_styles(
+            [
+                {"minUnits": 3, "style": 1},
+                {"minUnits": 5, "style": 3},
+                {"minUnits": 7, "style": 4},
+                {"minUnits": 10, "style": 5},
+            ],
+            [3, 5, 7, 10],
+            trait_id="DA_IonicSpark19",
+        )
+        self.assertEqual(styles_ionic, {"3": 1, "5": 2, "7": 3, "10": 4})
+        self.assertFalse(uniq_ionic)
+
+        # Duplicate minUnits with Gold baseline (4) + Prismatic quest (5) stays Gold (3)
+        styles_hs, _ = extract_trait_breakpoint_styles(
+            [
+                {"minUnits": 1, "style": 1},
+                {"minUnits": 3, "style": 3},
+                {"minUnits": 7, "style": 4},
+                {"minUnits": 7, "style": 5},
+            ],
+            [1, 3, 7],
+            trait_id="DA_Heartsteel19",
+        )
+        self.assertEqual(styles_hs, {"1": 1, "3": 2, "7": 3})
+
+        styles_uniq, is_uniq = extract_trait_breakpoint_styles(
+            [{"minUnits": 1, "style": 6}],
+            [1],
+            trait_id="DA_Sona19_UniqueTrait",
+        )
+        self.assertEqual(styles_uniq, {"1": 5})
+        self.assertTrue(is_uniq)
+
+        # Canonical sort: Prismatic(4) > Gold(3) > Silver(2) > Bronze(1) > Unique(5) > Inactive(0 by progress DESC)
+        items = [
+            CompTraitSummary(id="inact_low", name="Zeta", count=1, active_breakpoint=None, breakpoints=[3, 5], style=0, icon_url=""),
+            CompTraitSummary(id="inact_high", name="Beta", count=2, active_breakpoint=None, breakpoints=[3, 5], style=0, icon_url=""),
+            CompTraitSummary(id="uniq", name="Alpha", count=1, active_breakpoint=1, breakpoints=[1], style=5, icon_url=""),
+            CompTraitSummary(id="bronze", name="Delta", count=2, active_breakpoint=2, breakpoints=[2, 4, 6], style=1, icon_url=""),
+            CompTraitSummary(id="silver", name="Gamma", count=4, active_breakpoint=4, breakpoints=[2, 4, 6], style=2, icon_url=""),
+            CompTraitSummary(id="gold_low", name="Omega", count=2, active_breakpoint=2, breakpoints=[2], style=3, icon_url=""),
+            CompTraitSummary(id="gold_high", name="Kappa", count=6, active_breakpoint=6, breakpoints=[2, 4, 6], style=3, icon_url=""),
+            CompTraitSummary(id="prism", name="Sigma", count=10, active_breakpoint=10, breakpoints=[3, 5, 7, 10], style=4, icon_url=""),
+        ]
+        ordered = [t.id for t in sort_trait_summaries(items)]
+        self.assertEqual(
+            ordered,
+            ["prism", "gold_high", "gold_low", "silver", "bronze", "uniq", "inact_high", "inact_low"],
+        )
+
+    def test_comp_enrichment_idempotency_boards_damage_and_utility(self) -> None:
+        from app.merger import enrich_comp
+
+        catalog = asyncio.run(get_static_catalog())
+        raw_comp_dict = {
+            "id": "test-legacy-comp",
+            "name": "Cổ Phong Xayah",
+            "tier": "S",
+            "win_rate": 14.2,
+            "top4_rate": 58.1,
+            "avg_placement": 4.05,
+            "pick_rate": 1.8,
+            "champions": [
+                "DA_Xayah19",
+                "DA_Wukong19",
+                "DA_LeeSin19",
+                "DA_Janna19",
+                "DA_Annie19",
+                "DA_Vladimir19",
+                "DA_Lux19",
+                "DA_Amumu19",
+            ],
+            "core_items": {
+                "DA_Xayah19": ["DA_InfinityEdge", "DA_LastWhisper", "DA_SpearOfShojin"],
+                "DA_Wukong19": ["DA_SunfireCape", "DA_Evenshroud", "DA_WarmogsArmor"],
+                "DA_Janna19": ["DA_IonicSpark"],
+            },
+            "traits": [],
+            "augments_suggested": ["DA_JeweledLotus_I"],
+            "early_game": "Fast 8 chuẩn nhịp, giữ máu lên cấp 8 tại 4-2.",
+            "early_champions": ["DA_Kennen19", "DA_Lillia19", "DA_Yunara19", "DA_Zoe19"],
+            "level_up_plan": [],
+            "positioning": {"DA_Wukong19": 3, "DA_Xayah19": 27},
+            "source": "metatft",
+            "sources_contributing": ["metatft"],
+            "patch": "19.2",
+            "fetched_at": "2026-12-17T00:00:00Z",
+        }
+
+        legacy_comp = Comp.model_validate(raw_comp_dict)
+        enriched = enrich_comp(legacy_comp, catalog)
+        enriched_twice = enrich_comp(enriched, catalog)
+        self.assertEqual(enriched.model_dump(), enriched_twice.model_dump())
+
+        # Damage profile sums to 100 and reflects valid tag
+        dp = enriched.damage_profile
+        self.assertEqual(dp["physical"] + dp["magic"] + dp["true"], 100)
+        self.assertIn(dp["tag"], {"ad", "ap", "hybrid"})
+
+        # Playstyle & difficulty
+        self.assertIn(enriched.playstyle, {"Fast 8", "Fast 9", "Reroll Lv5", "Reroll Lv6", "Reroll Lv7", "Tempo"})
+        self.assertEqual(enriched.playstyle, "Fast 8")
+        self.assertIn(enriched.difficulty, {"Dễ", "Trung bình", "Khó"})
+
+        # Stage boards: valid 0..27, zero overlapping hexes, frontline rows 0-1 & backline rows 2-3
+        for board_name, board in (("early_board", enriched.early_board), ("mid_board", enriched.mid_board)):
+            self.assertGreaterEqual(len(board), 4, f"{board_name} too small")
+            self.assertEqual(len(set(board.values())), len(board), f"{board_name} has overlapping hexes")
+            for cid, cell in board.items():
+                self.assertTrue(0 <= cell <= 27, f"{board_name} invalid cell {cell}")
+                champ = catalog.champions[cid]
+                if "tank" in champ.role.lower() or champ.range <= 2:
+                    self.assertLessEqual(cell, 13, f"{board_name} frontline {cid} placed in backline cell {cell}")
+                else:
+                    self.assertGreaterEqual(cell, 14, f"{board_name} ranged {cid} placed in frontline cell {cell}")
+
+        # Item holders, carousel priority, when_to_play, augment_priority
+        self.assertGreaterEqual(len(enriched.item_holders), 2)
+        for holder in enriched.item_holders:
+            self.assertIn("early_champ", holder)
+            self.assertIn("target_carry", holder)
+            self.assertTrue(holder["items"])
+            self.assertTrue(holder["note"])
+        self.assertGreaterEqual(len(enriched.carousel_priority), 3)
+        self.assertTrue(all(cid in catalog.items for cid in enriched.carousel_priority))
+        self.assertGreaterEqual(len(enriched.when_to_play), 3)
+        self.assertLessEqual(len(enriched.when_to_play), 4)
+        self.assertEqual(len(enriched.augment_priority), 3)
+        self.assertEqual(set(enriched.augment_priority), {"Kinh Tế", "Trang Bị", "Chiến Đấu"})
+
+        # Utility coverage: detects items + unit abilities while avoiding Vladimir/Lux false positives
+        util = enriched.utility_coverage
+        self.assertTrue(util["shred"])
+        self.assertTrue(util["sunder"])
+        self.assertTrue(util["wounds"])
+        self.assertFalse(any("Vladimir" in s for s in util["shred_sources"] + util["sunder_sources"] + util["wounds_sources"]))
+        self.assertFalse(any("Lux" in s for s in util["sunder_sources"]))
+        self.assertTrue(any("Annie" in s for s in util["wounds_sources"]))
+        self.assertTrue(any("Xayah" in s for s in util["sunder_sources"]))
+
+        # Canonical sorted traits with styles populated
+        self.assertTrue(enriched.traits)
+        self.assertTrue(any(t.style > 0 for t in enriched.traits))
+        self.assertTrue(all(isinstance(t.breakpoint_styles, dict) for t in enriched.traits))
+
+    def test_api_endpoints_serve_wave2_enriched_payloads(self) -> None:
+        from app.static_data import TRAIT_STYLE_RANK
+
+        application = create_app()
+        with TestClient(application) as client:
+            champs = client.get("/api/champions").json()
+            self.assertEqual(len(champs), 94)
+            for c in champs:
+                self.assertIn(c["damage_type"], {"physical", "magic", "hybrid", "true"})
+                self.assertTrue(c["role_vi"])
+                self.assertEqual(c["stats"].get("ap"), 100)
+                if c["stats"].get("hp"):
+                    self.assertEqual(len(c["stats"]["hp_by_star"]), 3)
+                if c["stats"].get("damage") and c["stats"].get("attackSpeed"):
+                    self.assertIn("dps", c["stats"])
+                    self.assertEqual(len(c["stats"]["dps_by_star"]), 3)
+                self.assertIn("desc_rich", c["skill"])
+                self.assertIsInstance(c["skill"]["scalings"], list)
+
+            traits = client.get("/api/traits").json()
+            self.assertEqual(len(traits), 50)
+            for t in traits:
+                self.assertIsInstance(t["breakpoint_styles"], dict)
+                self.assertIsInstance(t["is_unique"], bool)
+                if t["breakpoints"]:
+                    self.assertTrue(t["breakpoint_styles"])
+
+            comps = client.get("/api/comps").json()
+            self.assertGreater(len(comps), 0)
+            for comp in comps[:15]:
+                dp = comp["damage_profile"]
+                self.assertEqual(dp["physical"] + dp["magic"] + dp["true"], 100)
+                self.assertIn(dp["tag"], {"ad", "ap", "hybrid"})
+                self.assertIn(comp["playstyle"], {"Fast 8", "Fast 9", "Reroll Lv5", "Reroll Lv6", "Reroll Lv7", "Tempo"})
+                self.assertIn(comp["difficulty"], {"Dễ", "Trung bình", "Khó"})
+                self.assertTrue(comp["early_board"])
+                self.assertTrue(comp["mid_board"])
+                self.assertEqual(len(set(comp["early_board"].values())), len(comp["early_board"]))
+                self.assertEqual(len(set(comp["mid_board"].values())), len(comp["mid_board"]))
+                self.assertGreaterEqual(len(comp["when_to_play"]), 3)
+                self.assertEqual(len(comp["augment_priority"]), 3)
+                self.assertIn("shred", comp["utility_coverage"])
+                # Verify canonical trait sort order on every comp
+                ranks = [
+                    (
+                        0 if (tr["active_breakpoint"] is not None or tr["style"] > 0) else 1,
+                        -(TRAIT_STYLE_RANK.get(tr["style"], 0) if (tr["active_breakpoint"] is not None or tr["style"] > 0) else 0),
+                        -tr["count"],
+                    )
+                    for tr in comp["traits"]
+                ]
+                self.assertEqual(ranks, sorted(ranks), f"Traits not canonically sorted on {comp['id']}")
+
+            # Verify /api/suggest and /api/emblem-advisor carry trait style & enriched comp fields
+            sug = client.post(
+                "/api/suggest",
+                json={"champions": comps[0]["champions"][:4], "items": [], "level": 8, "min_match_score": 0.0},
+            )
+            self.assertEqual(sug.status_code, 200)
+            sug_body = sug.json()
+            self.assertTrue(all("style" in tr and "breakpoint_styles" in tr for tr in sug_body["active_traits"]))
+            self.assertIn("damage_profile", sug_body["results"][0])
+            self.assertIn("early_board", sug_body["results"][0])
+
+            emblems = client.get("/api/emblems").json()
+            self.assertTrue(emblems)
+            emb_resp = client.post(
+                "/api/emblem-advisor",
+                json={"emblems": [emblems[0]["id"]], "target_level": 8, "focus_mode": "optimal", "max_results": 5},
+            )
+            self.assertEqual(emb_resp.status_code, 200)
+            emb_body = emb_resp.json()
+            self.assertTrue(emb_body["results"])
+            self.assertTrue(
+                all("style" in tr and "breakpoint_styles" in tr for tr in emb_body["results"][0]["traits"])
+            )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

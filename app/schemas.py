@@ -14,6 +14,10 @@ class ChampionSkill(BaseModel):
     desc: str
     mana_start: int | None = None
     mana_max: int | None = None
+    desc_rich: str = ""
+    passive: str = ""
+    active: str = ""
+    scalings: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class Champion(BaseModel):
@@ -29,6 +33,8 @@ class Champion(BaseModel):
     icon_url: str
     online_icon_url: str = ""
     role: str = "carry"
+    role_vi: str = ""
+    damage_type: Literal["physical", "magic", "hybrid", "true"] = "magic"
     range: int = 1
     skill: ChampionSkill
     is_unlockable: bool = False
@@ -44,6 +50,8 @@ class Trait(BaseModel):
     name_en: str
     name_vi: str
     breakpoints: list[int]
+    breakpoint_styles: dict[str, int] = Field(default_factory=dict)
+    is_unique: bool = False
     icon_url: str
     online_icon_url: str = ""
     description: str = ""
@@ -92,6 +100,8 @@ class CompTraitSummary(BaseModel):
     count: int
     active_breakpoint: int | None = None
     breakpoints: list[int] = Field(default_factory=list)
+    style: int = 0
+    breakpoint_styles: dict[str, int] = Field(default_factory=dict)
     icon_url: str
     online_icon_url: str = ""
 
@@ -129,6 +139,28 @@ class Comp(BaseModel):
     stats_formula: str = ""
     patch: str = ""
     fetched_at: str
+    damage_profile: dict[str, Any] = Field(
+        default_factory=lambda: {"physical": 50, "magic": 50, "true": 0, "tag": "hybrid"}
+    )
+    playstyle: str = ""
+    difficulty: str = ""
+    star_targets: list[str] = Field(default_factory=list)
+    early_board: dict[str, int] = Field(default_factory=dict)
+    mid_board: dict[str, int] = Field(default_factory=dict)
+    item_holders: list[dict[str, Any]] = Field(default_factory=list)
+    carousel_priority: list[str] = Field(default_factory=list)
+    when_to_play: list[str] = Field(default_factory=list)
+    augment_priority: list[str] = Field(default_factory=list)
+    utility_coverage: dict[str, Any] = Field(
+        default_factory=lambda: {
+            "shred": False,
+            "sunder": False,
+            "wounds": False,
+            "shred_sources": [],
+            "sunder_sources": [],
+            "wounds_sources": [],
+        }
+    )
 
 
 class SuggestRequest(BaseModel):

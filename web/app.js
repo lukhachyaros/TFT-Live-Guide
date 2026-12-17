@@ -7,6 +7,9 @@
   const MAX_AUGMENTS = 6;
   const AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
   const AUTO_SYNC_STORAGE_KEY = "tft_live_guide_auto_sync";
+  const HIDE_NAMES_STORAGE_KEY = "tft_live_guide_hide_names";
+  const PINNED_COMP_STORAGE_KEY = "tft_live_guide_pinned_comp";
+  const SHOW_COORDS_STORAGE_KEY = "tft_live_guide_show_coords";
 
   const TRUSTED_ICON_CDN_PREFIXES = [
     "https://ddragon.leagueoflegends.com/",
@@ -332,6 +335,43 @@
     }
   }
 
+  function readBoolPref(key, fallback = false) {
+    try {
+      const val = window.localStorage.getItem(key);
+      if (val === "1") return true;
+      if (val === "0") return false;
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveBoolPref(key, val) {
+    try {
+      window.localStorage.setItem(key, val ? "1" : "0");
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function readStrPref(key, fallback = "") {
+    try {
+      const val = window.localStorage.getItem(key);
+      return val !== null ? String(val) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveStrPref(key, val) {
+    try {
+      if (!val) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, String(val));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   const state = {
     champions: [],
     champById: new Map(),
@@ -349,6 +389,7 @@
     baseComps: [],
     suggestResponse: null,
     board: Array(BOARD_SIZE).fill(null),
+    builderBoardItems: new Map(),
     level: 7,
     ownedItems: new Set(),
     boardEmblems: [],
@@ -365,8 +406,29 @@
     routeCompId: null,
     tierFilter: "all",
     playstyleFilter: "all",
+    tierDamageFilter: "all",
     tierSort: "rating",
     tierSearch: "",
+    hideUnitNames: readBoolPref(HIDE_NAMES_STORAGE_KEY, false),
+    showHexCoords: readBoolPref(SHOW_COORDS_STORAGE_KEY, false),
+    pinnedCompId: readStrPref(PINNED_COMP_STORAGE_KEY, ""),
+    pinnedHudCollapsed: false,
+    champModal: {
+      open: false,
+      champId: null,
+      star: 2,
+      tab: "ability",
+      lastTrigger: null,
+    },
+    lockedTraitId: null,
+    hoveredTraitId: null,
+    compDetailStage: "final",
+    compDetailMirrored: false,
+    compDetailStreakMode: "win",
+    compDetailLockedTipKey: null,
+    compDetailHighlightedHexes: new Set(),
+    builderHighlightedHexes: new Set(),
+    builderLockedTipKey: null,
     expandedTierCompIds: new Set(),
     selectedEmblems: [],
     emblemTargetLevel: 8,
@@ -492,6 +554,9 @@
     tierListCount: document.getElementById("tierListCount"),
     tierFilterBtns: Array.from(document.querySelectorAll("#tierFilterChips .tier-chip-btn")),
     playstyleFilterBtns: Array.from(document.querySelectorAll("#playstyleFilterChips .chip-btn")),
+    tierDamageFilters: document.getElementById("tier-damage-filters"),
+    tierDamageFilterBtns: Array.from(document.querySelectorAll("#tier-damage-filters .ta-dmg-filter")),
+    tierToggleNames: document.getElementById("tier-toggle-names"),
     tierSearch: document.getElementById("tierSearch"),
     clearTierSearchBtn: document.getElementById("clearTierSearchBtn"),
     tierSortSelect: document.getElementById("tierSortSelect"),
@@ -538,6 +603,10 @@
     copyBoardTeamCodeBtn: document.getElementById("copyBoardTeamCodeBtn"),
     autoPositionBtn: document.getElementById("autoPositionBtn"),
     clearBoardBtn: document.getElementById("clearBoardBtn"),
+    builderMirrorBtn: document.getElementById("builder-mirror-btn"),
+    builderCoordsBtn: document.getElementById("builder-coords-btn"),
+    builderNamesBtn: document.getElementById("builder-names-btn"),
+    builderUtilityRail: document.getElementById("builder-utility-rail"),
     overLevelBanner: document.getElementById("overLevelBanner"),
     overLevelText: document.getElementById("overLevelText"),
     previewBanner: document.getElementById("previewBanner"),
@@ -562,7 +631,13 @@
     changesCatFilterBtns: Array.from(document.querySelectorAll("#changesCatFilters .chip-btn")),
     changesTypeFilterBtns: Array.from(document.querySelectorAll("#changesTypeFilters .chip-btn")),
     changesGrid: document.getElementById("changesGrid"),
+    pinnedCompHud: document.getElementById("pinned-comp-hud"),
     champTooltip: document.getElementById("champTooltip"),
+    traitTooltip: document.getElementById("trait-tooltip"),
+    champDetailModal: document.getElementById("champ-detail-modal"),
+    champModalTitle: document.getElementById("champ-modal-title"),
+    champModalClose: document.getElementById("champ-modal-close"),
+    champModalBody: document.getElementById("champ-modal-body"),
     playerSearchForm: document.getElementById("playerSearchForm"),
     playerRegion: document.getElementById("playerRegion"),
     riotIdInput: document.getElementById("riotIdInput"),
@@ -696,23 +771,1158 @@
     };
   }
 
-  function indexCatalog(champions, traits, items, augmentsRaw, comps) {
-    state.champions = Array.isArray(champions) ? champions : [];
-    state.champById.clear();
-    state.champLookup.clear();
+  // ==========================================================================
+  // Wave 2: Champion/Trait/Comp Normalization, Rich Spells, Utility & Hex UI
+  // ==========================================================================
+  const ROLE_VI_MAP = {
+    "Magic Caster": "Pháp Sư Phép",
+    "Attack Caster": "Pháp Sư Vật Lý",
+    "Magic Tank": "Đỡ Đòn Phép",
+    "Attack Tank": "Đỡ Đòn Vật Lý",
+    "Attack Fighter": "Đấu Sĩ Vật Lý",
+    "Magic Fighter": "Đấu Sĩ Phép",
+    "Attack Marksman": "Xạ Thủ Vật Lý",
+    "Magic Marksman": "Xạ Thủ Phép",
+    "Attack Assassin": "Sát Thủ Vật Lý",
+    "Magic Assassin": "Sát Thủ Phép",
+    "Attack Reaper": "Sát Thủ Vật Lý",
+    "Magic Reaper": "Sát Thủ Phép",
+    "Hybrid Specialist": "Đặc Thù Hỗn Hợp",
+    "Attack Specialist": "Đặc Thù Vật Lý",
+    "Magic Specialist": "Đặc Thù Phép",
+  };
 
-    for (const champ of state.champions) {
-      state.champById.set(champ.id, champ);
-      const keys = [champ.id, champ.name, champ.name_en, champ.name_vi];
-      for (const k of keys) {
-        if (!k) continue;
-        state.champLookup.set(String(k).toLowerCase(), champ);
-        state.champLookup.set(normalizeText(k), champ);
-        state.champLookup.set(compactKey(k), champ);
+  const TRAIT_STYLE_RANK = { 4: 5, 3: 4, 2: 3, 1: 2, 5: 1, 0: 0 };
+  const TRAIT_STYLE_META = {
+    4: { key: "prismatic", cls: "trait-hex--prismatic", label: "Kim Cương" },
+    3: { key: "gold", cls: "trait-hex--gold", label: "Vàng" },
+    2: { key: "silver", cls: "trait-hex--silver", label: "Bạc" },
+    1: { key: "bronze", cls: "trait-hex--bronze", label: "Đồng" },
+    5: { key: "unique", cls: "trait-hex--unique", label: "Độc Nhất" },
+    0: { key: "inactive", cls: "trait-hex--inactive", label: "Chưa kích hoạt" },
+  };
+
+  const BOARD_ROW_LETTERS = ["A", "B", "C", "D"];
+
+  const DEBUFF_GLOSSARY_VI = [
+    { key: "Cào Xé", pattern: /cào xé|\bshred\b/i, desc: "Giảm Kháng Phép mục tiêu (thường 30%)." },
+    { key: "Phân Tách", pattern: /phân tách|\bsunder\b/i, desc: "Giảm Giáp mục tiêu (thường 30%)." },
+    { key: "Vết Thương Sâu", pattern: /vết thương sâu|\bwound/i, desc: "Giảm hiệu quả hồi máu nhận vào đi 33%." },
+    { key: "Thiêu Đốt", pattern: /thiêu đốt|\bburn\b/i, desc: "Gây sát thương chuẩn theo % Máu tối đa mỗi giây." },
+    { key: "Tê Tái", pattern: /tê tái|\bchill\b/i, desc: "Giảm Tốc Độ Đánh của mục tiêu." },
+    { key: "Choáng", pattern: /\bchoáng\b|\bstun\b/i, desc: "Không thể di chuyển, tấn công hoặc tung chiêu." },
+    { key: "Hút Máu Toàn Phần", pattern: /hút máu toàn phần|omnivamp/i, desc: "Hồi máu theo % tổng sát thương gây ra." },
+  ];
+
+  const UTILITY_SHRED_ITEM_IDS = new Set(["DA_IonicSpark", "DA_VoidStaff", "DA_StatikkShiv"]);
+  const UTILITY_SUNDER_ITEM_IDS = new Set(["DA_LastWhisper", "DA_Evenshroud"]);
+  const UTILITY_WOUNDS_ITEM_IDS = new Set(["DA_SunfireCape", "DA_Morellonomicon", "DA_RedBuff"]);
+
+  const AD_ITEM_HINT_RE = /infinityedge|deathblade|lastwhisper|bloodthirster|runaans|giantslayer|titans|sterak|edgeofnight|quicksilver|guinsoo|redbuff|kraken|bfsword|recurvebow/i;
+  const AP_ITEM_HINT_RE = /jeweledgauntlet|rabadon|archangel|bluebuff|shojin|morello|voidstaff|ionicspark|nashor|adaptivehelm|crownguard|hextechgunblade|needlesslylargerod|tearofthegoddess/i;
+
+  function mapCDragonTraitStyle(rawStyle) {
+    const n = Number(rawStyle);
+    if (n === 1) return 1; // bronze
+    if (n === 2 || n === 3) return 2; // silver
+    if (n === 4) return 3; // gold
+    if (n === 5) return 4; // prismatic
+    if (n === 6) return 5; // unique
+    return 0;
+  }
+
+  function inferTraitBreakpointStyles(trait) {
+    const existing = trait?.breakpoint_styles;
+    if (existing && typeof existing === "object" && Object.keys(existing).length > 0) {
+      const normalized = {};
+      for (const [k, v] of Object.entries(existing)) {
+        const s = Number(v);
+        if (Number.isFinite(s) && s >= 0 && s <= 5) {
+          normalized[String(k)] = s;
+        }
+      }
+      if (Object.keys(normalized).length > 0) return normalized;
+    }
+    const bps = (trait?.breakpoints || []).map(Number).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+    const out = {};
+    if (!bps.length) return out;
+    if (bps.length === 1) {
+      out[String(bps[0])] = bps[0] === 1 ? 5 : 3;
+      return out;
+    }
+    if (bps.length === 2) {
+      out[String(bps[0])] = 1;
+      out[String(bps[1])] = bps[1] >= 8 ? 4 : 3;
+      return out;
+    }
+    if (bps.length === 3) {
+      out[String(bps[0])] = 1;
+      out[String(bps[1])] = bps[2] >= 8 ? 3 : 2;
+      out[String(bps[2])] = bps[2] >= 8 ? 4 : 3;
+      return out;
+    }
+    for (let i = 0; i < bps.length; i += 1) {
+      if (i === 0) out[String(bps[i])] = 1;
+      else if (i === bps.length - 1) out[String(bps[i])] = 4;
+      else if (i === bps.length - 2) out[String(bps[i])] = 3;
+      else out[String(bps[i])] = 2;
+    }
+    return out;
+  }
+
+  function enrichTraitClientFallback(trait) {
+    if (!trait || typeof trait !== "object") return trait;
+    const bps = Array.isArray(trait.breakpoints)
+      ? trait.breakpoints.map(Number).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b)
+      : [];
+    trait.breakpoints = bps;
+    const bpStyles = inferTraitBreakpointStyles(trait);
+    trait.breakpoint_styles = bpStyles;
+    if (typeof trait.is_unique !== "boolean") {
+      trait.is_unique = bps.length === 1 && bps[0] === 1 && bpStyles["1"] === 5;
+    }
+    return trait;
+  }
+
+  function resolveTraitStyle(tr) {
+    if (!tr) return 0;
+    const activeBp = tr.active_breakpoint;
+    if (activeBp == null || Number(activeBp) <= 0) return 0;
+    const explicit = Number(tr.style);
+    if (Number.isFinite(explicit) && explicit >= 1 && explicit <= 5) return explicit;
+    const meta = resolveTrait(tr.id);
+    const bpStyles =
+      (tr.breakpoint_styles && Object.keys(tr.breakpoint_styles).length ? tr.breakpoint_styles : null) ||
+      (meta?.breakpoint_styles && Object.keys(meta.breakpoint_styles).length ? meta.breakpoint_styles : null) ||
+      inferTraitBreakpointStyles(meta || tr);
+    const hit = Number(bpStyles[String(activeBp)]);
+    if (Number.isFinite(hit) && hit >= 1 && hit <= 5) return hit;
+    const bps = (tr.breakpoints && tr.breakpoints.length ? tr.breakpoints : meta?.breakpoints) || [];
+    if (bps.length === 1 && bps[0] === 1) return 5;
+    return 1;
+  }
+
+  function traitStyleMeta(styleCode) {
+    return TRAIT_STYLE_META[Number(styleCode)] || TRAIT_STYLE_META[0];
+  }
+
+  function normalizeAndSortTraitSummaries(traitsList) {
+    if (!Array.isArray(traitsList)) return [];
+    const out = traitsList
+      .filter((tr) => tr && (tr.id || tr.name))
+      .map((tr) => {
+        const meta = resolveTrait(tr.id || tr.name);
+        const bps = (
+          Array.isArray(tr.breakpoints) && tr.breakpoints.length
+            ? tr.breakpoints
+            : meta?.breakpoints || []
+        )
+          .map(Number)
+          .filter((n) => Number.isFinite(n) && n > 0)
+          .sort((a, b) => a - b);
+        const count = Number(tr.count) || 0;
+        let activeBp = tr.active_breakpoint != null ? Number(tr.active_breakpoint) : null;
+        if (activeBp == null && bps.length && count >= bps[0]) {
+          activeBp = activeBpClient(bps, count);
+        }
+        const bpStyles =
+          (tr.breakpoint_styles && Object.keys(tr.breakpoint_styles).length ? tr.breakpoint_styles : null) ||
+          (meta?.breakpoint_styles && Object.keys(meta.breakpoint_styles).length ? meta.breakpoint_styles : null) ||
+          inferTraitBreakpointStyles(meta || { breakpoints: bps });
+        const norm = {
+          ...tr,
+          id: meta?.id || tr.id,
+          name: meta ? traitDisplayName(meta) : tr.name || tr.id,
+          count,
+          active_breakpoint: activeBp,
+          breakpoints: bps,
+          breakpoint_styles: bpStyles,
+          icon_url: tr.icon_url || meta?.icon_url || "",
+          online_icon_url: tr.online_icon_url || meta?.online_icon_url || "",
+        };
+        norm.style = resolveTraitStyle(norm);
+        return norm;
+      });
+
+    out.sort((a, b) => {
+      const aActive = a.active_breakpoint != null || a.style > 0 ? 1 : 0;
+      const bActive = b.active_breakpoint != null || b.style > 0 ? 1 : 0;
+      if (bActive !== aActive) return bActive - aActive;
+      const rankA = TRAIT_STYLE_RANK[a.style] ?? 0;
+      const rankB = TRAIT_STYLE_RANK[b.style] ?? 0;
+      if (rankB !== rankA) return rankB - rankA;
+      if (b.count !== a.count) return b.count - a.count;
+      if (!aActive && !bActive) {
+        const minA = a.breakpoints?.[0] || 99;
+        const minB = b.breakpoints?.[0] || 99;
+        const progA = a.count / Math.max(1, minA);
+        const progB = b.count / Math.max(1, minB);
+        if (Math.abs(progB - progA) > 0.0001) return progB - progA;
+      }
+      return String(a.name || "").localeCompare(String(b.name || ""), "vi");
+    });
+    return out;
+  }
+
+  function getRoleVi(champ) {
+    if (!champ) return "Chủ Lực";
+    if (champ.role_vi) return champ.role_vi;
+    const raw = String(champ.role || "").trim();
+    if (ROLE_VI_MAP[raw]) return ROLE_VI_MAP[raw];
+    const low = raw.toLowerCase();
+    if (low.includes("tank")) return low.includes("attack") ? "Đỡ Đòn Vật Lý" : "Đỡ Đòn Phép";
+    if (low.includes("marksman")) return low.includes("magic") ? "Xạ Thủ Phép" : "Xạ Thủ Vật Lý";
+    if (low.includes("caster")) return low.includes("attack") ? "Pháp Sư Vật Lý" : "Pháp Sư Phép";
+    if (low.includes("fighter")) return low.includes("magic") ? "Đấu Sĩ Phép" : "Đấu Sĩ Vật Lý";
+    if (low.includes("assassin") || low.includes("reaper")) return low.includes("magic") ? "Sát Thủ Phép" : "Sát Thủ Vật Lý";
+    if (low.includes("specialist")) return low.includes("hybrid") ? "Đặc Thù Hỗn Hợp" : low.includes("attack") ? "Đặc Thù Vật Lý" : "Đặc Thù Phép";
+    return (Number(champ.range) || 1) <= 1 ? "Đấu Sĩ Cận Chiến" : "Chủ Lực Tầm Xa";
+  }
+
+  function getRoleManaHint(champ) {
+    const low = String(champ?.role || champ?.role_vi || "").toLowerCase();
+    if (low.includes("tank") || low.includes("đỡ đòn")) {
+      return "Đỡ Đòn: Hồi năng lượng khi chịu sát thương & ưu tiên hút mục tiêu đối thủ.";
+    }
+    if (low.includes("caster") || low.includes("pháp sư")) {
+      return "Pháp Sư: Tự hồi năng lượng mỗi giây để tung chiêu liên tục.";
+    }
+    if (low.includes("marksman") || low.includes("xạ thủ")) {
+      return "Xạ Thủ: Hồi +10 năng lượng mỗi đòn đánh thường, mạnh về tốc đánh & chí mạng.";
+    }
+    if (low.includes("fighter") || low.includes("đấu sĩ")) {
+      return "Đấu Sĩ: Có Hút Máu Toàn Phần tự nhiên & hồi năng lượng ổn định khi áp sát.";
+    }
+    if (low.includes("assassin") || low.includes("reaper") || low.includes("sát thủ")) {
+      return "Sát Thủ: Áp sát nhanh, ưu tiên dồn sát thương mục tiêu máu thấp.";
+    }
+    return "Đặc Thù: Cơ chế năng lượng & lối đánh riêng biệt theo bộ kỹ năng.";
+  }
+
+  function inferChampDamageType(champ) {
+    if (!champ) return "magic";
+    const explicit = String(champ.damage_type || "").toLowerCase().trim();
+    if (explicit === "physical" || explicit === "magic" || explicit === "hybrid" || explicit === "true") {
+      return explicit;
+    }
+    const roleLow = String(champ.role || "").toLowerCase();
+    const rich = String(champ.skill?.desc_rich || "");
+    const desc = String(champ.skill?.desc || "").toLowerCase();
+    const hasAd = /\[ad\]|sát thương vật lý|physical damage|stvl|smck/i.test(rich + " " + desc);
+    const hasAp = /\[ap\]|sát thương phép|magic damage|smpt/i.test(rich + " " + desc);
+    const hasTrue = /\[true\]|sát thương chuẩn|true damage/i.test(rich + " " + desc);
+
+    if (roleLow.includes("hybrid")) return "hybrid";
+    if (hasTrue && !hasAd && !hasAp) return "true";
+    if (hasAd && hasAp) return "hybrid";
+    if (roleLow.includes("attack")) return hasAp && !hasAd ? "hybrid" : "physical";
+    if (roleLow.includes("magic")) return hasAd && !hasAp ? "hybrid" : "magic";
+    if (hasAd) return "physical";
+    if (hasAp) return "magic";
+    return "magic";
+  }
+
+  function damageTypeMeta(rawType) {
+    const low = String(rawType || "magic").toLowerCase().trim();
+    if (low === "physical" || low === "ad") {
+      return { key: "ad", apiKey: "physical", label: "Vật Lý (AD)", shortLabel: "AD", pillCls: "dmg-pill--ad" };
+    }
+    if (low === "magic" || low === "ap") {
+      return { key: "ap", apiKey: "magic", label: "Phép (AP)", shortLabel: "AP", pillCls: "dmg-pill--ap" };
+    }
+    if (low === "true") {
+      return { key: "true", apiKey: "true", label: "Chuẩn", shortLabel: "Chuẩn", pillCls: "dmg-pill--true" };
+    }
+    return { key: "hybrid", apiKey: "hybrid", label: "Hỗn Hợp", shortLabel: "AD/AP", pillCls: "dmg-pill--hybrid" };
+  }
+
+  function extractPassiveActiveSplit(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return { passive: "", active: "" };
+    const passiveRe = /(?:^|[.\n·]\s*)(?:Nội\s*tại|Passive)\s*:\s*/i;
+    const activeRe = /(?:^|[.\n·]\s*)(?:Kích\s*hoạt|Active)\s*:\s*/i;
+    const pMatch = raw.match(passiveRe);
+    const aMatch = raw.match(activeRe);
+    if (!pMatch && !aMatch) return { passive: "", active: "" };
+    let passive = "";
+    let active = "";
+    if (pMatch && aMatch) {
+      const pStart = pMatch.index + pMatch[0].length;
+      const aStart = aMatch.index + aMatch[0].length;
+      if (pMatch.index < aMatch.index) {
+        passive = raw.slice(pStart, aMatch.index).replace(/[·\s]+$/, "").trim();
+        active = raw.slice(aStart).trim();
+      } else {
+        active = raw.slice(aStart, pMatch.index).replace(/[·\s]+$/, "").trim();
+        passive = raw.slice(pStart).trim();
+      }
+    } else if (pMatch) {
+      passive = raw.slice(pMatch.index + pMatch[0].length).trim();
+    } else if (aMatch) {
+      active = raw.slice(aMatch.index + aMatch[0].length).trim();
+    }
+    return { passive, active };
+  }
+
+  function extractRichSpellFromPlain(plainDesc, damageType = "magic") {
+    let text = String(plainDesc || "").trim();
+    if (!text) return "";
+    const defaultTok = damageType === "physical" ? "ad" : damageType === "true" ? "true" : "ap";
+
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(sát thương vật lý|STVL|SMCK|physical damage)/gi,
+      "[ad]$1 $2[/ad]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(sát thương phép|SMPT|magic damage)/gi,
+      "[ap]$1 $2[/ap]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(sát thương chuẩn|true damage)/gi,
+      "[true]$1 $2[/true]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(lá chắn|giáp ảo|shield)/gi,
+      "[shield]$1 $2[/shield]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(Máu tối đa|Máu|hồi máu|health|heal)/gi,
+      "[hp]$1 $2[/hp]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(Tốc Độ Đánh|tốc đánh|Attack Speed)/gi,
+      "[as]$1 $2[/as]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(Giáp|Armor)/gi,
+      "[armor]$1 $2[/armor]"
+    );
+    text = text.replace(
+      /(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){1,2}%?)\s*(Kháng Phép|Magic Resist)/gi,
+      "[mr]$1 $2[/mr]"
+    );
+    // Tag remaining standalone 3-star scaling triples (e.g. 220/330/500) using champion primary damage type
+    text = text.replace(
+      /(?<!\[[a-z]+\])(\b\d+(?:\.\d+)?\/\d+(?:\.\d+)?\/\d+(?:\.\d+)?%?)(?!\s*\[\/)/g,
+      `[${defaultTok}]$1[/${defaultTok}]`
+    );
+    text = text.replace(
+      /\b(Cào Xé|Phân Tách|Vết Thương Sâu|Thiêu Đốt|Tê Tái|Choáng|Hất Tung|Hút Máu Toàn Phần)\b/gi,
+      "[kw]$1[/kw]"
+    );
+    return text;
+  }
+
+  function parseScalingsFromDesc(descText, damageType = "magic") {
+    const text = String(descText || "");
+    if (!text) return [];
+    const results = [];
+    const seen = new Set();
+    const re = /(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)(%?)\s*([^.,·;\n]{0,36})/g;
+    let m;
+    while ((m = re.exec(text)) !== null && results.length < 5) {
+      const vals = [Number(m[1]), Number(m[2]), Number(m[3])];
+      if (vals.some((v) => !Number.isFinite(v))) continue;
+      const unit = m[4] || "";
+      const ctx = String(m[5] || "").trim();
+      const ctxLow = ctx.toLowerCase();
+      let type = damageType === "physical" ? "ad" : damageType === "true" ? "true" : "ap";
+      let label = "Sát thương";
+      if (/lá chắn|giáp ảo|shield/.test(ctxLow)) {
+        type = "shield";
+        label = "Lá chắn";
+      } else if (/hồi máu|máu|heal|hp/.test(ctxLow)) {
+        type = "hp";
+        label = "Hồi máu / Máu";
+      } else if (/vật lý|stvl|smck|physical/.test(ctxLow)) {
+        type = "ad";
+        label = "Sát thương Vật lý";
+      } else if (/phép|smpt|magic/.test(ctxLow)) {
+        type = "ap";
+        label = "Sát thương Phép";
+      } else if (/chuẩn|true/.test(ctxLow)) {
+        type = "true";
+        label = "Sát thương Chuẩn";
+      } else if (/tốc đánh|tốc độ đánh|attack speed/.test(ctxLow)) {
+        type = "as";
+        label = "Tốc độ đánh";
+      } else if (/giáp|armor/.test(ctxLow)) {
+        type = "armor";
+        label = "Giáp";
+      } else if (/kháng phép|mr/.test(ctxLow)) {
+        type = "mr";
+        label = "Kháng phép";
+      } else if (/giây|choáng|sec/.test(ctxLow)) {
+        type = "utility";
+        label = "Thời lượng";
+      }
+      const sig = `${label}:${vals.join("/")}${unit}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      results.push({ label, type, values: vals, unit });
+    }
+    return results;
+  }
+
+  function highlightStarTriplesSafe(escapedChunk, activeStar = 2) {
+    const idx = Math.min(2, Math.max(0, Number(activeStar) - 1));
+    return escapedChunk.replace(
+      /\b(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)(%?)/g,
+      (_, v1, v2, v3, unit) => {
+        const parts = [v1, v2, v3].map((v, i) =>
+          i === idx
+            ? `<strong class="spell-star-active">${v}${unit}</strong>`
+            : `<span class="spell-star-dim">${v}${unit}</span>`
+        );
+        return parts.join('<span class="spell-star-sep">/</span>');
+      }
+    );
+  }
+
+  function renderRichSpellHtml(rawRichOrPlain, activeStar = 2) {
+    const escaped = escapeHtml(String(rawRichOrPlain || "").trim());
+    if (!escaped) return "";
+    const allowedTags = ["ad", "ap", "true", "hp", "shield", "armor", "mr", "as", "kw"];
+    let html = escaped;
+    for (const tag of allowedTags) {
+      const re = new RegExp(`\\[${tag}\\]([\\s\\S]*?)\\[\\/${tag}\\]`, "g");
+      html = html.replace(re, (_, inner) => {
+        const innerStar = highlightStarTriplesSafe(inner, activeStar);
+        return `<span class="spell-tok--${tag}">${innerStar}</span>`;
+      });
+    }
+    // Highlight any remaining untagged v1/v2/v3 outside HTML tags
+    html = html.replace(/(<[^>]+>)|([^<]+)/g, (full, tagPart, textPart) => {
+      if (tagPart) return tagPart;
+      return highlightStarTriplesSafe(textPart, activeStar);
+    });
+    // Bold Nội tại: / Kích hoạt: prefixes nicely
+    html = html.replace(
+      /(^|[.\n·]\s*)(Nội\s*tại|Passive|Kích\s*hoạt|Active)(\s*:)/gi,
+      '$1<strong class="spell-section-label">$2$3</strong>'
+    );
+    return html;
+  }
+
+  function enrichChampionClientFallback(champ) {
+    if (!champ || typeof champ !== "object") return champ;
+    champ.role_vi = getRoleVi(champ);
+    champ.damage_type = inferChampDamageType(champ);
+
+    const st = champ.stats && typeof champ.stats === "object" ? { ...champ.stats } : {};
+    if (st.ap == null) st.ap = 100;
+    if (st.critChance == null) st.critChance = 0.25;
+    if (st.critMultiplier == null) st.critMultiplier = 1.4;
+    if (st.hp != null && (!Array.isArray(st.hp_by_star) || st.hp_by_star.length < 3)) {
+      const hp1 = Number(st.hp) || 0;
+      st.hp_by_star = [Math.round(hp1), Math.round(hp1 * 1.8), Math.round(hp1 * 3.24)];
+    }
+    if (st.damage != null && (!Array.isArray(st.ad_by_star) || st.ad_by_star.length < 3)) {
+      const ad1 = Number(st.damage) || 0;
+      st.ad_by_star = [Math.round(ad1), Math.round(ad1 * 1.5), Math.round(ad1 * 2.25)];
+    }
+    const asVal = Number(st.attackSpeed);
+    if (st.dps == null && st.damage != null && Number.isFinite(asVal) && asVal > 0) {
+      st.dps = Math.round(Number(st.damage) * asVal * 10) / 10;
+    }
+    if (
+      (!Array.isArray(st.dps_by_star) || st.dps_by_star.length < 3) &&
+      Array.isArray(st.ad_by_star) &&
+      st.ad_by_star.length >= 3 &&
+      Number.isFinite(asVal) &&
+      asVal > 0
+    ) {
+      st.dps_by_star = st.ad_by_star.map((ad) => Math.round(ad * asVal * 10) / 10);
+    }
+    champ.stats = st;
+
+    const sk = champ.skill && typeof champ.skill === "object" ? { ...champ.skill } : { name: champ.name, desc: "" };
+    if (!sk.desc_rich && sk.desc) {
+      sk.desc_rich = extractRichSpellFromPlain(sk.desc, champ.damage_type);
+    }
+    if (!sk.passive && !sk.active && (sk.desc_rich || sk.desc)) {
+      const split = extractPassiveActiveSplit(sk.desc_rich || sk.desc);
+      if (split.passive) sk.passive = split.passive;
+      if (split.active) sk.active = split.active;
+    }
+    if (!Array.isArray(sk.scalings) || !sk.scalings.length) {
+      sk.scalings = parseScalingsFromDesc(sk.desc || "", champ.damage_type);
+    }
+    champ.skill = sk;
+    return champ;
+  }
+
+  function hexIndexToCoord(idx) {
+    const n = Number(idx);
+    if (!Number.isInteger(n) || n < 0 || n >= BOARD_SIZE) return "";
+    const r = Math.floor(n / BOARD_COLS);
+    const c = (n % BOARD_COLS) + 1;
+    return `${BOARD_ROW_LETTERS[r]}${c}`;
+  }
+
+  function coordToHexIndex(coord) {
+    const m = String(coord || "").trim().toUpperCase().match(/^([A-D])([1-7])$/);
+    if (!m) return -1;
+    const r = BOARD_ROW_LETTERS.indexOf(m[1]);
+    const c = Number(m[2]) - 1;
+    return r * BOARD_COLS + c;
+  }
+
+  function parseHexCoordsFromText(text) {
+    const raw = String(text || "").toUpperCase();
+    if (!raw) return [];
+    const found = new Set();
+    // Range notation like A1-A7 or C2-C6
+    const rangeRe = /\b([A-D])([1-7])\s*[-–]\s*([A-D])([1-7])\b/g;
+    let m;
+    while ((m = rangeRe.exec(raw)) !== null) {
+      const r1 = BOARD_ROW_LETTERS.indexOf(m[1]);
+      const c1 = Number(m[2]) - 1;
+      const r2 = BOARD_ROW_LETTERS.indexOf(m[3]);
+      const c2 = Number(m[4]) - 1;
+      if (r1 === r2) {
+        for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c += 1) {
+          found.add(r1 * BOARD_COLS + c);
+        }
+      } else {
+        found.add(r1 * BOARD_COLS + c1);
+        found.add(r2 * BOARD_COLS + c2);
+      }
+    }
+    // Single coordinates like A2, A6, C2/C6, D7
+    const singleRe = /\b([A-D])([1-7])\b/g;
+    while ((m = singleRe.exec(raw)) !== null) {
+      const idx = coordToHexIndex(`${m[1]}${m[2]}`);
+      if (idx >= 0) found.add(idx);
+    }
+
+    // Fallback: concrete Vietnamese KB positional hints when no explicit A1..D7 coord is written
+    if (found.size === 0) {
+      const norm = normalizeText(text);
+      if (/hang 1 goc ngoai|o ngoai cung hang 1|tach tank 2 goc|2 goc hang dau/.test(norm)) {
+        found.add(0);
+        found.add(6);
+      } else if (/giua cum tuyen truoc|doi dien solo tank|chech truoc tank chinh/.test(norm)) {
+        found.add(2);
+        found.add(3);
+        found.add(4);
+      } else if (/hang 2\s*\/\s*hang 3|hang 2 hoac hang 3|hang 2 hoac 3/.test(norm)) {
+        found.add(8);
+        found.add(12);
+        found.add(15);
+        found.add(19);
+      } else if (/goc chan duong/.test(norm)) {
+        found.add(0);
+        found.add(6);
+        found.add(21);
+        found.add(27);
+      } else if (/cheo goc carry|goc cheo doi dien/.test(norm)) {
+        found.add(21);
+        found.add(27);
       }
     }
 
-    state.traits = Array.isArray(traits) ? traits : [];
+    return Array.from(found).sort((a, b) => a - b);
+  }
+
+  function mirrorHexIndex(idx) {
+    const n = Number(idx);
+    if (!Number.isInteger(n) || n < 0 || n >= BOARD_SIZE) return n;
+    const r = Math.floor(n / BOARD_COLS);
+    const c = n % BOARD_COLS;
+    return r * BOARD_COLS + (BOARD_COLS - 1 - c);
+  }
+
+  function mirrorSlotsArray(slots) {
+    const out = Array(BOARD_SIZE).fill(null);
+    for (let idx = 0; idx < BOARD_SIZE; idx += 1) {
+      if (slots[idx]) out[mirrorHexIndex(idx)] = slots[idx];
+    }
+    return out;
+  }
+
+  function computeUtilityCoverage(champIds = [], itemIds = []) {
+    const shredSources = new Set();
+    const sunderSources = new Set();
+    const woundsSources = new Set();
+
+    const uniqueChamps = Array.from(new Set((champIds || []).filter(Boolean)));
+    let totalGold = 0;
+    for (const cid of uniqueChamps) {
+      const ch = resolveChamp(cid);
+      if (!ch) continue;
+      totalGold += Number(ch.cost) || 1;
+      const desc = normalizeText(`${ch.skill?.desc || ""} ${ch.skill?.desc_rich || ""}`);
+      const cName = champDisplayName(ch);
+      if (/\bshred\b|cao xe|giam khang phep/.test(desc)) shredSources.add(cName);
+      if (/\bsunder\b|phan tach|giam giap/.test(desc)) sunderSources.add(cName);
+      if (/\bwound|vet thuong sau|giam hoi mau/.test(desc)) woundsSources.add(cName);
+    }
+
+    for (const iid of itemIds || []) {
+      if (!iid) continue;
+      const it = resolveItem(iid);
+      const id = it?.id || String(iid);
+      const label = it ? itemDisplayName(it) : String(iid);
+      const blob = normalizeText(`${id} ${it?.name_en || ""} ${it?.name_vi || ""} ${it?.desc_vi || it?.desc || ""}`);
+      if (UTILITY_SHRED_ITEM_IDS.has(id) || /ionicspark|voidstaff|statikk|no set|truong hu vo|dao dien|cao xe|\bshred\b/.test(blob)) {
+        shredSources.add(label);
+      }
+      if (UTILITY_SUNDER_ITEM_IDS.has(id) || /lastwhisper|evenshroud|cung xanh|giap vai nguyet than|phan tach|\bsunder\b/.test(blob)) {
+        sunderSources.add(label);
+      }
+      if (UTILITY_WOUNDS_ITEM_IDS.has(id) || /sunfire|morello|redbuff|ao choang lua|quy thu|bua do|vet thuong sau|\bwound/.test(blob)) {
+        woundsSources.add(label);
+      }
+    }
+
+    return {
+      shred: shredSources.size > 0,
+      sunder: sunderSources.size > 0,
+      wounds: woundsSources.size > 0,
+      shred_sources: Array.from(shredSources),
+      sunder_sources: Array.from(sunderSources),
+      wounds_sources: Array.from(woundsSources),
+      unit_count: uniqueChamps.length,
+      total_gold: totalGold,
+    };
+  }
+
+  function renderUtilityCoverageRailHtml(cov, { unitCount = null, totalGold = null } = {}) {
+    const c = cov || { shred: false, sunder: false, wounds: false, shred_sources: [], sunder_sources: [], wounds_sources: [] };
+    const uCount = unitCount != null ? unitCount : (c.unit_count ?? 0);
+    const gold = totalGold != null ? totalGold : (c.total_gold ?? 0);
+
+    const chip = (active, modCls, label, sources, missingHint) => {
+      const tip = active && sources?.length
+        ? `${label}: Đã có từ ${sources.join(", ")}`
+        : `${label}: Chưa có (${missingHint})`;
+      return `
+        <span class="util-chip ${modCls}${active ? " util-chip--active" : ""}" title="${escapeHtml(tip)}">
+          <span class="util-chip-dot" aria-hidden="true">${active ? "✓" : "○"}</span>
+          <span>${escapeHtml(label)}</span>
+        </span>
+      `;
+    };
+
+    return `
+      <div class="utility-coverage-chips">
+        ${chip(c.shred, "util-chip--shred", "Giảm KP", c.shred_sources, "Nỏ Sét / Trượng Hư Vô")}
+        ${chip(c.sunder, "util-chip--sunder", "Giảm Giáp", c.sunder_sources, "Cung Xanh / Giáp Vai")}
+        ${chip(c.wounds, "util-chip--wounds", "Giảm Hồi Máu", c.wounds_sources, "Áo Choàng Lửa / Quỷ Thư / Bùa Đỏ")}
+      </div>
+      <div class="utility-board-meta">
+        <span class="board-gold-pill" title="Tổng số tướng và tổng giá vàng cơ bản trên bàn cờ">
+          ${uCount} tướng · ${gold} vàng
+        </span>
+      </div>
+    `;
+  }
+
+  function buildStageHexMapClient(champIds, basePositioning = {}) {
+    const out = {};
+    const usedHex = new Set();
+    const uniqueIds = Array.from(new Set((champIds || []).map((cid) => resolveChamp(cid)?.id || cid).filter(Boolean)));
+    const remaining = [];
+
+    for (const cid of uniqueIds) {
+      const baseSlot = basePositioning && basePositioning[cid] !== undefined ? Number(basePositioning[cid]) : -1;
+      if (Number.isInteger(baseSlot) && baseSlot >= 0 && baseSlot < BOARD_SIZE && !usedHex.has(baseSlot)) {
+        out[cid] = baseSlot;
+        usedHex.add(baseSlot);
+      } else {
+        remaining.push(cid);
+      }
+    }
+
+    remaining.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));
+    for (const cid of remaining) {
+      const roleTier = classifyRole(resolveChamp(cid));
+      const order =
+        roleTier === 0
+          ? [3, 2, 4, 1, 5, 0, 6, 10, 9, 11, 8, 12, 7, 13]
+          : roleTier === 1
+          ? [10, 9, 11, 8, 12, 7, 13, 3, 2, 4, 1, 5, 0, 6]
+          : [21, 27, 22, 26, 23, 25, 24, 14, 20, 15, 19, 16, 18, 17];
+      const slot = order.find((idx) => !usedHex.has(idx));
+      if (slot !== undefined) {
+        out[cid] = slot;
+        usedHex.add(slot);
+      }
+    }
+    return out;
+  }
+
+  function enrichCompClientFallback(comp) {
+    if (!comp || typeof comp !== "object") return comp;
+    if (!state.champById.size) return comp;
+
+    // 1. Traits normalized & canonically sorted
+    if (Array.isArray(comp.traits) && comp.traits.length) {
+      comp.traits = normalizeAndSortTraitSummaries(comp.traits);
+    } else if (Array.isArray(comp.champions) && comp.champions.length) {
+      comp.traits = computeLocalTraits(comp.champions, false);
+    }
+
+    const coreMap = comp.core_items || {};
+    const champIds = (comp.champions || []).map((cid) => resolveChamp(cid)?.id || cid).filter(Boolean);
+    const allCompItems = Object.values(coreMap).flat().filter(Boolean);
+
+    // 2. Playstyle & difficulty
+    if (!comp.playstyle) {
+      const inferred = inferCompPlaystyle(comp);
+      comp.playstyle = inferred.label.replace("Reroll Lv ", "Reroll Lv");
+    }
+    const psNorm = normalizeText(comp.playstyle);
+    if (!comp.difficulty) {
+      const highCostCount = champIds.filter((cid) => (resolveChamp(cid)?.cost || 1) >= 5).length;
+      const unlockCount = champIds.filter((cid) => resolveChamp(cid)?.is_unlockable).length;
+      if (psNorm.includes("fast 9") || highCostCount >= 2 || unlockCount >= 2) {
+        comp.difficulty = "Khó";
+      } else if (psNorm.includes("reroll lv5") || psNorm.includes("reroll lv6") || (comp.traits?.[0]?.count || 0) >= 6) {
+        comp.difficulty = "Dễ";
+      } else {
+        comp.difficulty = "Trung bình";
+      }
+    }
+
+    // 3. Damage profile (physical + magic + true == 100)
+    if (!comp.damage_profile || typeof comp.damage_profile.physical !== "number") {
+      let adW = 0;
+      let apW = 0;
+      let trueW = 0;
+      for (const cid of champIds) {
+        const ch = resolveChamp(cid);
+        if (!ch) continue;
+        const cItems = coreMap[cid] || [];
+        const roleTier = classifyRole(ch);
+        const weight = cItems.length >= 2 ? 2.4 : roleTier === 0 ? 0.5 : 1.2;
+        const dt = inferChampDamageType(ch);
+        if (dt === "physical") adW += weight;
+        else if (dt === "magic") apW += weight;
+        else if (dt === "true") trueW += weight;
+        else {
+          adW += weight * 0.5;
+          apW += weight * 0.5;
+        }
+        for (const iid of cItems) {
+          const it = resolveItem(iid);
+          const ref = `${iid} ${it?.name_en || ""}`;
+          if (AD_ITEM_HINT_RE.test(ref)) adW += 0.9;
+          if (AP_ITEM_HINT_RE.test(ref)) apW += 0.9;
+        }
+      }
+      const total = adW + apW + trueW;
+      if (total > 0) {
+        const phys = Math.round((adW / total) * 100);
+        const tru = Math.round((trueW / total) * 100);
+        const mag = Math.max(0, 100 - phys - tru);
+        const tag = phys >= 60 ? "ad" : mag >= 60 ? "ap" : "hybrid";
+        comp.damage_profile = { physical: phys, magic: mag, true: tru, tag };
+      } else {
+        comp.damage_profile = { physical: 50, magic: 50, true: 0, tag: "hybrid" };
+      }
+    }
+
+    // 4. Star targets (explicit 3-star carries for reroll comps)
+    if (!Array.isArray(comp.star_targets)) {
+      if (psNorm.includes("reroll")) {
+        const targets = champIds
+          .filter((cid) => {
+            const ch = resolveChamp(cid);
+            const cost = ch?.cost || 1;
+            const itemCnt = (coreMap[cid] || []).length;
+            return cost <= 3 && itemCnt >= 1;
+          })
+          .sort((a, b) => (coreMap[b]?.length || 0) - (coreMap[a]?.length || 0))
+          .slice(0, 3);
+        comp.star_targets = targets;
+      } else {
+        comp.star_targets = [];
+      }
+    }
+
+    // 5. Stage boards: early_board (Lv4-5) & mid_board (Lv6-7)
+    const earlySource = Array.isArray(comp.early_champions) && comp.early_champions.length
+      ? comp.early_champions.map((cid) => resolveChamp(cid)?.id || cid).filter(Boolean)
+      : [];
+
+    if (!comp.early_board || !Object.keys(comp.early_board).length) {
+      const cheapFromFinal = champIds
+        .slice()
+        .sort((a, b) => (resolveChamp(a)?.cost || 1) - (resolveChamp(b)?.cost || 1));
+      const earlySet = [];
+      for (const cid of [...earlySource, ...cheapFromFinal]) {
+        if (!earlySet.includes(cid) && (resolveChamp(cid)?.cost || 1) <= 3) {
+          earlySet.push(cid);
+        }
+        if (earlySet.length >= 5) break;
+      }
+      if (earlySet.length < 4) {
+        for (const cid of cheapFromFinal) {
+          if (!earlySet.includes(cid)) earlySet.push(cid);
+          if (earlySet.length >= 4) break;
+        }
+      }
+      comp.early_board = buildStageHexMapClient(earlySet.slice(0, 5), {});
+    }
+
+    if (!comp.mid_board || !Object.keys(comp.mid_board).length) {
+      const midCandidates = [];
+      const coreSorted = champIds.slice().sort((a, b) => {
+        const ia = (coreMap[a] || []).length;
+        const ib = (coreMap[b] || []).length;
+        const ca = resolveChamp(a)?.cost || 1;
+        const cb = resolveChamp(b)?.cost || 1;
+        if ((ca <= 4 ? 0 : 1) !== (cb <= 4 ? 0 : 1)) return (ca <= 4 ? 0 : 1) - (cb <= 4 ? 0 : 1);
+        if (ib !== ia) return ib - ia;
+        return ca - cb;
+      });
+      for (const cid of [...earlySource.slice(0, 3), ...coreSorted]) {
+        if (!midCandidates.includes(cid)) midCandidates.push(cid);
+        if (midCandidates.length >= 7) break;
+      }
+      comp.mid_board = buildStageHexMapClient(midCandidates.slice(0, 7), comp.positioning || {});
+    }
+
+    // 6. Item holders transfer map (Early Holder -> Final Carry)
+    if (!Array.isArray(comp.item_holders) || !comp.item_holders.length) {
+      const holders = [];
+      const carries = Object.entries(coreMap)
+        .filter(([, items]) => Array.isArray(items) && items.length >= 2)
+        .sort((a, b) => b[1].length - a[1].length)
+        .slice(0, 2);
+
+      const earlyPool = Object.keys(comp.early_board || {}).filter((cid) => (resolveChamp(cid)?.cost || 1) <= 3);
+      for (const [carryRaw, items] of carries) {
+        const carry = resolveChamp(carryRaw);
+        const carryId = carry?.id || carryRaw;
+        const carryCost = carry?.cost || 4;
+        if (carryCost <= 2) {
+          holders.push({
+            early_champ: carryId,
+            target_carry: carryId,
+            items: items.slice(0, 3),
+            note: `Cầm thẳng đồ trên ${champDisplayName(carry)} từ đầu trận và slow-roll lên 3★.`,
+          });
+          continue;
+        }
+        const carryDmg = inferChampDamageType(carry);
+        const carryRole = classifyRole(carry);
+        let bestEarly = earlyPool.find((eid) => {
+          if (eid === carryId) return false;
+          const ec = resolveChamp(eid);
+          return ec && classifyRole(ec) === carryRole && inferChampDamageType(ec) === carryDmg;
+        });
+        if (!bestEarly) {
+          bestEarly = earlyPool.find((eid) => eid !== carryId && classifyRole(resolveChamp(eid)) === carryRole);
+        }
+        if (!bestEarly) {
+          bestEarly = earlyPool.find((eid) => eid !== carryId) || carryId;
+        }
+        holders.push({
+          early_champ: bestEarly,
+          target_carry: carryId,
+          items: items.slice(0, 3),
+          note:
+            bestEarly === carryId
+              ? `Ghép thẳng đồ chuẩn cho ${champDisplayName(carry)} ngay khi có mảnh.`
+              : `Cho ${champDisplayName(bestEarly)} cầm tạm đồ giữ máu vòng 2–3, sau đó chuyển sang ${champDisplayName(carry)} ở vòng 4-2.`,
+        });
+      }
+      comp.item_holders = holders;
+    }
+
+    // 7. Carousel component priority
+    if (!Array.isArray(comp.carousel_priority) || !comp.carousel_priority.length) {
+      const compCounts = new Map();
+      for (const iid of allCompItems) {
+        const it = resolveItem(iid);
+        if (!it) continue;
+        if (it.category === "component") {
+          compCounts.set(it.id, (compCounts.get(it.id) || 0) + 1);
+        } else if (Array.isArray(it.components)) {
+          for (const cid of it.components) {
+            const cObj = resolveItem(cid);
+            const key = cObj?.id || cid;
+            compCounts.set(key, (compCounts.get(key) || 0) + 1);
+          }
+        }
+      }
+      comp.carousel_priority = Array.from(compCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([id]) => id);
+    }
+
+    // 8. When to play triggers
+    if (!Array.isArray(comp.when_to_play) || !comp.when_to_play.length) {
+      const bullets = [];
+      const topTrait = (comp.traits || []).find((t) => t.active_breakpoint != null);
+      const topCarryId = Object.keys(coreMap)[0] || champIds[0];
+      const topCarry = resolveChamp(topCarryId);
+      if (topTrait) {
+        bullets.push(`Ra khung sớm ${topTrait.name} hoặc nhận được Ấn ${topTrait.name} ở vòng 2-1.`);
+      }
+      if (comp.carousel_priority.length >= 2) {
+        const c1 = itemDisplayName(comp.carousel_priority[0]);
+        const c2 = itemDisplayName(comp.carousel_priority[1]);
+        bullets.push(`Khởi đầu có mảnh ${c1} + ${c2} để ghép đồ sớm cho ${topCarry ? champDisplayName(topCarry) : "chủ lực"}.`);
+      }
+      if (psNorm.includes("reroll")) {
+        bullets.push(`Ít nhà tranh bài ${topCarry ? champDisplayName(topCarry) : ""} — giữ mốc 50 vàng để slow-roll lên 3★.`);
+      } else if (psNorm.includes("fast 9")) {
+        bullets.push("Đánh chuỗi thắng hoặc có lõi Kinh Tế mạnh để lên cấp 9 giữ máu cao.");
+      } else {
+        bullets.push("Giữ máu ổn định đến 4-2 và roll tìm khung chủ lực 4 vàng 2★.");
+      }
+      comp.when_to_play = bullets.slice(0, 4);
+    }
+
+    // 9. Augment priority 3-pillar formula
+    if (!Array.isArray(comp.augment_priority) || !comp.augment_priority.length) {
+      if (psNorm.includes("fast 9")) {
+        comp.augment_priority = ["Kinh Tế", "Trang Bị", "Chiến Đấu"];
+      } else if (psNorm.includes("reroll")) {
+        comp.augment_priority = ["Roll / Kinh Tế", "Chiến Đấu", "Trang Bị"];
+      } else {
+        comp.augment_priority = ["Trang Bị", "Chiến Đấu", "Kinh Tế"];
+      }
+    }
+
+    // 10. Utility coverage
+    if (!comp.utility_coverage || typeof comp.utility_coverage.shred !== "boolean") {
+      comp.utility_coverage = computeUtilityCoverage(champIds, allCompItems);
+    }
+
+    return comp;
+  }
+
+  function getChampTopBisItems(champId, limit = 4) {
+    const champ = resolveChamp(champId);
+    const cid = champ?.id || champId;
+    const bisList = [];
+    const seen = new Set();
+    let avoidItems = [];
+    let kbNote = "";
+
+    const kbBis = resolveKbChampionBis(state.knowledgeBase, cid);
+    if (kbBis) {
+      for (const entry of kbBis.items || []) {
+        const it = resolveItem(entry.item_id || entry.id || entry.name);
+        const id = it?.id || entry.item_id || entry.id;
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          bisList.push(it || { id, name: entry.name || id, icon_url: entry.icon_url, online_icon_url: entry.online_icon_url });
+        }
+      }
+      avoidItems = (kbBis.avoid_items || []).map((entry) => {
+        const it = resolveItem(entry.item_id || entry.id || entry.name);
+        return it || { id: entry.item_id || entry.id, name: entry.name || entry.item_id, icon_url: entry.icon_url, online_icon_url: entry.online_icon_url };
+      });
+      kbNote = kbBis.note || "";
+    }
+
+    if (bisList.length < limit) {
+      const counts = new Map();
+      for (const comp of state.baseComps || []) {
+        const items = comp.core_items?.[cid] || [];
+        for (const iid of items) {
+          const it = resolveItem(iid);
+          const id = it?.id || iid;
+          if (!seen.has(id)) counts.set(id, (counts.get(id) || 0) + 1);
+        }
+      }
+      const sortedExtra = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      for (const [id] of sortedExtra) {
+        if (bisList.length >= limit) break;
+        const it = resolveItem(id);
+        if (it) {
+          seen.add(id);
+          bisList.push(it);
+        }
+      }
+    }
+
+    let unlockRule = null;
+    if (champ?.is_unlockable && Array.isArray(state.knowledgeBase?.unlock_rules)) {
+      unlockRule =
+        state.knowledgeBase.unlock_rules.find(
+          (u) => u.champion_id === cid || normalizeText(u.title || "").includes(normalizeText(champDisplayName(champ)))
+        ) || null;
+    }
+
+    return { items: bisList.slice(0, limit), avoidItems, kbNote, unlockRule };
+  }
+
+  // Shared UI fragment builders (Damage Pills, Split Bar, Range Hexes, Mana Bar, Hex Traits)
+  function renderDamagePillHtml(dmgType, { short = false } = {}) {
+    const m = damageTypeMeta(dmgType);
+    return `<span class="dmg-pill ${m.pillCls}" title="Loại sát thương: ${escapeHtml(m.label)}">${escapeHtml(short ? m.shortLabel : m.label)}</span>`;
+  }
+
+  function renderDamageSplitBarHtml(dmgProfile, { showLegend = true } = {}) {
+    const dp = dmgProfile || { physical: 50, magic: 50, true: 0, tag: "hybrid" };
+    const ad = Math.max(0, Math.min(100, Math.round(Number(dp.physical) || 0)));
+    const tru = Math.max(0, Math.min(100 - ad, Math.round(Number(dp.true) || 0)));
+    const ap = Math.max(0, 100 - ad - tru);
+    const legendParts = [];
+    if (ad > 0) legendParts.push(`<span class="is-ad">${ad}% AD</span>`);
+    if (ap > 0) legendParts.push(`<span class="is-ap">${ap}% AP</span>`);
+    if (tru > 0) legendParts.push(`<span class="is-true">${tru}% Chuẩn</span>`);
+
+    return `
+      <div class="dmg-split-wrap" title="Tỷ lệ sát thương: ${ad}% Vật Lý · ${ap}% Phép${tru ? ` · ${tru}% Chuẩn` : ""}">
+        <div class="dmg-split-bar" role="img" aria-label="Phân bổ sát thương ${ad}% Vật Lý, ${ap}% Phép${tru ? `, ${tru}% Chuẩn` : ""}">
+          ${ad > 0 ? `<span class="dmg-split-seg--ad" style="width:${ad}%"></span>` : ""}
+          ${ap > 0 ? `<span class="dmg-split-seg--ap" style="width:${ap}%"></span>` : ""}
+          ${tru > 0 ? `<span class="dmg-split-seg--true" style="width:${tru}%"></span>` : ""}
+        </div>
+        ${showLegend ? `<div class="dmg-split-legend">${legendParts.join(" ")}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function renderRangeHexPipsHtml(rangeVal) {
+    const r = Math.max(1, Math.min(5, Math.round(Number(rangeVal) || 1)));
+    const pips = [];
+    for (let i = 1; i <= 5; i += 1) {
+      pips.push(`<span class="range-pip${i <= r ? " range-pip--filled" : ""}" aria-hidden="true"></span>`);
+    }
+    return `
+      <span class="range-hex-pips" title="Tầm đánh: ${r} ô" aria-label="Tầm đánh ${r} ô">
+        ${pips.join("")}
+        <span class="range-hex-num">${r}</span>
+      </span>
+    `;
+  }
+
+  function renderManaBarHtml(manaStart, manaMax) {
+    if (manaMax == null || Number(manaMax) <= 0) {
+      return `
+        <span class="mana-bar-wrap mana-bar-wrap--passive">
+          <span class="mana-bar-text">Nội tại</span>
+        </span>
+      `;
+    }
+    const start = Math.max(0, Number(manaStart) || 0);
+    const max = Math.max(1, Number(manaMax));
+    const pct = Math.min(100, Math.round((start / max) * 100));
+    return `
+      <span class="mana-bar-wrap" title="Năng lượng khởi đầu / tối đa: ${start}/${max}">
+        <span class="mana-bar-track" aria-hidden="true">
+          <span class="mana-bar-fill" style="width:${pct}%"></span>
+        </span>
+        <span class="mana-bar-text">${start}/${max}</span>
+      </span>
+    `;
+  }
+
+  function renderTraitHexBadgeHtml(tr, size = 24) {
+    const styleCode = resolveTraitStyle(tr);
+    const sMeta = traitStyleMeta(styleCode);
+    const meta = resolveTrait(tr.id);
+    const icons = getEntityIcons(
+      {
+        id: tr.id || meta?.id,
+        icon_url: tr.icon_url || meta?.icon_url,
+        online_icon_url: tr.online_icon_url || meta?.online_icon_url,
+      },
+      "traits",
+      tr.id
+    );
+    const sizeCls = size <= 22 ? " trait-hex--sm" : size >= 32 ? " trait-hex--lg" : "";
+    return `
+      <span class="trait-hex ${sMeta.cls}${sizeCls}" aria-hidden="true">
+        <img
+          src="${escapeHtml(icons.src)}"
+          alt="${escapeHtml(tr.name || "")}"
+          width="16"
+          height="16"
+          loading="lazy"
+          draggable="false"
+          ${onlineAttrs(icons)}
+        >
+      </span>
+    `;
+  }
+
+  function renderTraitBpLadderHtml(tr) {
+    const bps = Array.isArray(tr.breakpoints) ? tr.breakpoints : [];
+    if (!bps.length) return '<span class="panel-meta">—</span>';
+    const isActive = tr.active_breakpoint != null;
+    if (!isActive) {
+      return `
+        <span class="trait-bp-ladder">
+          <span class="trait-bp-step">${tr.count}/${bps[0]}</span>
+          ${bps
+            .slice(1)
+            .map((bp) => `<span class="trait-bp-step">${bp}</span>`)
+            .join("")}
+        </span>
+      `;
+    }
+    return `
+      <span class="trait-bp-ladder">
+        ${bps
+          .map((bp) => {
+            const isCurr = bp === tr.active_breakpoint;
+            return `<span class="trait-bp-step${isCurr ? " trait-bp-step--active" : ""}">${bp}</span>`;
+          })
+          .join("")}
+      </span>
+    `;
+  }
+
+  function renderTraitChipHexHtml(tr, { compact = false } = {}) {
+    const styleCode = resolveTraitStyle(tr);
+    const sMeta = traitStyleMeta(styleCode);
+    const isLocked = state.lockedTraitId && state.lockedTraitId === tr.id;
+    const hexSize = compact ? 20 : 22;
+    return `
+      <button
+        type="button"
+        class="trait-chip-hex${isLocked ? " trait-row--locked" : ""}"
+        data-trait-id="${escapeHtml(tr.id)}"
+        data-trait-count="${escapeHtml(tr.count)}"
+        data-trait-bp="${escapeHtml(tr.active_breakpoint ?? "")}"
+        aria-pressed="${isLocked ? "true" : "false"}"
+        aria-label="${escapeHtml(tr.name)} (${tr.count} tướng · ${sMeta.label}) — di chuột hoặc nhấn để lọc tướng cùng tộc hệ"
+      >
+        ${renderTraitHexBadgeHtml(tr, hexSize)}
+        <span class="trait-chip-count">${escapeHtml(tr.count)}</span>
+        <span class="trait-chip-name">${escapeHtml(tr.name)}</span>
+      </button>
+    `;
+  }
+
+  function renderTraitRowHtml(tr) {
+    const styleCode = resolveTraitStyle(tr);
+    const sMeta = traitStyleMeta(styleCode);
+    const isActive = tr.active_breakpoint != null || styleCode > 0;
+    const isLocked = state.lockedTraitId && state.lockedTraitId === tr.id;
+    return `
+      <button
+        type="button"
+        class="trait-row${isActive ? " is-active" : ""}${isLocked ? " trait-row--locked" : ""}"
+        data-trait-id="${escapeHtml(tr.id)}"
+        data-trait-count="${escapeHtml(tr.count)}"
+        data-trait-bp="${escapeHtml(tr.active_breakpoint ?? "")}"
+        aria-pressed="${isLocked ? "true" : "false"}"
+        aria-label="Tộc hệ ${escapeHtml(tr.name)}: ${tr.count} tướng (${sMeta.label}). Nhấn để khóa lọc tướng cùng tộc hệ."
+      >
+        ${renderTraitHexBadgeHtml(tr, 28)}
+        <span class="trait-count-pill">${escapeHtml(tr.count)}</span>
+        <div class="trait-info">
+          <span class="trait-name">${escapeHtml(tr.name)}</span>
+          <div class="trait-bps">${renderTraitBpLadderHtml(tr)}</div>
+        </div>
+      </button>
+    `;
+  }
+
+  function indexCatalog(champions, traits, items, augmentsRaw, comps) {
+    state.traits = Array.isArray(traits) ? traits.map((t) => enrichTraitClientFallback(t)) : [];
     state.traitById.clear();
     state.traitLookup.clear();
 
@@ -724,6 +1934,21 @@
         state.traitLookup.set(String(k).toLowerCase(), trait);
         state.traitLookup.set(normalizeText(k), trait);
         state.traitLookup.set(compactKey(k), trait);
+      }
+    }
+
+    state.champions = Array.isArray(champions) ? champions.map((c) => enrichChampionClientFallback(c)) : [];
+    state.champById.clear();
+    state.champLookup.clear();
+
+    for (const champ of state.champions) {
+      state.champById.set(champ.id, champ);
+      const keys = [champ.id, champ.name, champ.name_en, champ.name_vi];
+      for (const k of keys) {
+        if (!k) continue;
+        state.champLookup.set(String(k).toLowerCase(), champ);
+        state.champLookup.set(normalizeText(k), champ);
+        state.champLookup.set(compactKey(k), champ);
       }
     }
 
@@ -805,6 +2030,7 @@
             addAugmentObj(normalizeAugmentEntry(label));
           }
         }
+        enrichCompClientFallback(comp);
       }
     }
 
@@ -998,28 +2224,23 @@
       const t = resolveTrait(tid);
       const breakpoints = (t?.breakpoints || []).slice().sort((a, b) => a - b);
       const reached = breakpoints.filter((bp) => count >= bp);
-      list.push({
+      const activeBp = reached.length ? reached[reached.length - 1] : null;
+      const bpStyles = t?.breakpoint_styles || inferTraitBreakpointStyles(t);
+      const entry = {
         id: t ? t.id : tid,
         name: t ? traitDisplayName(t) : tid,
         count,
-        active_breakpoint: reached.length ? reached[reached.length - 1] : null,
+        active_breakpoint: activeBp,
         breakpoints,
+        breakpoint_styles: bpStyles,
         icon_url: t?.icon_url || "",
         online_icon_url: t?.online_icon_url || "",
-      });
+      };
+      entry.style = resolveTraitStyle(entry);
+      list.push(entry);
     }
 
-    list.sort((a, b) => {
-      const aActive = a.active_breakpoint ? 1 : 0;
-      const bActive = b.active_breakpoint ? 1 : 0;
-      if (bActive !== aActive) return bActive - aActive;
-      if ((b.active_breakpoint || 0) !== (a.active_breakpoint || 0)) {
-        return (b.active_breakpoint || 0) - (a.active_breakpoint || 0);
-      }
-      if (b.count !== a.count) return b.count - a.count;
-      return a.name.localeCompare(b.name, "vi");
-    });
-    return list;
+    return normalizeAndSortTraitSummaries(list);
   }
 
   function buildCompPreviewPositions(comp) {
@@ -1329,8 +2550,9 @@
           })
           .concat(champ.trait_names || [])
           .join(" ");
+        const dmgMeta = damageTypeMeta(inferChampDamageType(champ));
         const haystack = normalizeText(
-          `${champ.name} ${champ.name_vi} ${champ.name_en} ${champ.id} ${traitText}`
+          `${champ.name} ${champ.name_vi} ${champ.name_en} ${champ.id} ${champ.role || ""} ${getRoleVi(champ)} ${dmgMeta.label} ${dmgMeta.shortLabel} ${traitText}`
         );
         if (!haystack.includes(qNorm)) return false;
       }
@@ -1388,7 +2610,9 @@
         const onBoard = boardSet.has(champ.id);
         const icons = getEntityIcons(champ, "champions", champ.id);
         const traitsLabel = (champ.traits || []).map((tid) => traitDisplayName(tid)).join(", ");
-        const ariaLabel = `${displayName}, ${champ.cost} vàng, ${traitsLabel}${champ.is_unlockable ? ", Tướng mở khóa" : ""}${onBoard ? ", Đã có trên bàn cờ (nhấn để gỡ)" : " (nhấn hoặc kéo để thêm lên bàn cờ)"}`;
+        const dmgType = inferChampDamageType(champ);
+        const dmgMeta = damageTypeMeta(dmgType);
+        const ariaLabel = `${displayName}, ${champ.cost} vàng, ${getRoleVi(champ)}, ${dmgMeta.label}, ${traitsLabel}${champ.is_unlockable ? ", Tướng mở khóa" : ""}${onBoard ? ", Đã có trên bàn cờ (nhấn để gỡ)" : " (nhấn hoặc kéo để thêm lên bàn cờ; nhấp đúp xem chi tiết)"}`;
 
         return `
           <button
@@ -1409,14 +2633,25 @@
                 ${onlineAttrs(icons)}
               >
               <span class="champ-cost-badge">${escapeHtml(champ.cost)}</span>
-              ${champ.is_unlockable ? '<span class="champ-unlock-badge" title="Tướng mở khóa">Mở</span>' : ""}
+              <span class="champ-dmg-dot champ-dmg-dot--${dmgMeta.key}" title="${escapeHtml(dmgMeta.label)}">${escapeHtml(dmgMeta.shortLabel)}</span>
+              ${champ.is_unlockable ? '<span class="champ-unlock-badge unit-unlock-badge" title="Tướng mở khóa">🔓</span>' : ""}
               ${onBoard ? '<span class="champ-board-badge" aria-hidden="true">✓</span>' : ""}
+              <span
+                class="champ-card-info-btn"
+                data-open-champ-modal="${escapeHtml(champ.id)}"
+                title="Xem chi tiết 1★/2★/3★ &amp; Trang bị chuẩn"
+                aria-hidden="true"
+              >i</span>
             </div>
             <span class="champ-name">${escapeHtml(displayName)}</span>
           </button>
         `;
       })
       .join("");
+
+    if (state.lockedTraitId) {
+      applyTraitUnitHighlight(dom.panels.panelCatalog, state.lockedTraitId);
+    }
   }
 
   function renderOwnedPickers() {
@@ -1522,11 +2757,13 @@
           })
           .join("")
       : '<span class="panel-meta">Không có lõi nâng cấp phù hợp.</span>';
+
+    renderBuilderUtilityRail();
   }
 
   function renderActiveTraits() {
     const boardIds = getUniqueBoardChampIds();
-    const traitsList =
+    const rawTraits =
       state.suggestResponse &&
       state.suggestResponse.board_count === getBoardChampIds().length &&
       Array.isArray(state.suggestResponse.active_traits) &&
@@ -1534,7 +2771,8 @@
         ? state.suggestResponse.active_traits
         : computeLocalTraits(boardIds, true);
 
-    const activeCount = traitsList.filter((t) => t.active_breakpoint != null).length;
+    const traitsList = normalizeAndSortTraitSummaries(rawTraits);
+    const activeCount = traitsList.filter((t) => t.active_breakpoint != null || t.style > 0).length;
     dom.traitsSummaryCount.textContent = `${activeCount}/${traitsList.length} kích hoạt`;
 
     if (!traitsList.length) {
@@ -1546,56 +2784,124 @@
       return;
     }
 
-    dom.activeTraitsList.innerHTML = traitsList
-      .map((tr) => {
-        const meta = resolveTrait(tr.id);
-        const icons = getEntityIcons(
-          {
-            id: tr.id || meta?.id,
-            icon_url: tr.icon_url || meta?.icon_url,
-            online_icon_url: tr.online_icon_url || meta?.online_icon_url,
-          },
-          "traits",
-          tr.id
-        );
-        const bps = (tr.breakpoints && tr.breakpoints.length ? tr.breakpoints : meta?.breakpoints) || [];
-        const isActive = tr.active_breakpoint != null;
-        const nextBp = bps.find((bp) => bp > tr.count);
+    dom.activeTraitsList.innerHTML = traitsList.map((tr) => renderTraitRowHtml(tr)).join("");
+  }
 
-        const bpsHtml = bps
-          .map((bp) => {
-            let cls = "bp-step";
-            if (bp === tr.active_breakpoint) cls += " is-current";
-            else if (tr.count >= bp) cls += " is-reached";
-            else if (bp === nextBp) cls += " is-next";
-            return `<span class="${cls}">${bp}</span>`;
-          })
-          .join("");
+  function renderBuilderUtilityRail() {
+    if (!dom.builderUtilityRail) return;
+    const boardIds = getUniqueBoardChampIds();
+    const boardItems = [];
+    for (const cid of boardIds) {
+      const assigned = state.builderBoardItems.get(cid);
+      if (Array.isArray(assigned)) boardItems.push(...assigned);
+    }
+    const effectiveItems = [...new Set([...getEffectiveOwnedItemList(), ...boardItems])];
+    const cov = computeUtilityCoverage(boardIds, effectiveItems);
+    dom.builderUtilityRail.innerHTML = renderUtilityCoverageRailHtml(cov, {
+      unitCount: getBoardChampIds().length,
+      totalGold: cov.total_gold,
+    });
+  }
 
-        const rawDesc = meta?.description_vi || meta?.description || meta?.description_en || tr.name;
-        const cleanDesc = String(rawDesc).replace(/\{[^}]+\}/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  function mirrorBuilderBoard() {
+    const hasAny = state.board.some(Boolean);
+    if (!hasAny) {
+      showSyncToast("Đặt ít nhất 1 tướng lên bàn cờ để đảo cánh!");
+      return;
+    }
+    state.board = mirrorSlotsArray(state.board);
+    if (state.selectedHex !== null) {
+      state.selectedHex = mirrorHexIndex(state.selectedHex);
+    }
+    onBoardChanged();
+    showSyncToast("Đã đảo cánh bàn cờ 4×7 (trái ↔ phải)!");
+  }
 
-        return `
-          <div class="trait-row${isActive ? " is-active" : ""}" title="${escapeHtml(cleanDesc)}">
-            <img
-              class="trait-icon"
-              src="${escapeHtml(icons.src)}"
-              alt="${escapeHtml(tr.name)}"
-              width="20"
-              height="20"
-              loading="lazy"
-              draggable="false"
-              ${onlineAttrs(icons)}
-            >
-            <span class="trait-count-pill">${tr.count}</span>
-            <div class="trait-info">
-              <span class="trait-name">${escapeHtml(tr.name)}</span>
-              <div class="trait-bps">${bpsHtml || '<span class="panel-meta">Không có mốc</span>'}</div>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
+  function openCompInBuilder(comp, { stage = "final", mirrored = false } = {}) {
+    if (!comp) return;
+    enrichCompClientFallback(comp);
+    state.board.fill(null);
+    state.builderBoardItems.clear();
+    state.selectedHex = null;
+    state.previewCompId = null;
+
+    let stageMap = {};
+    if (stage === "early" && comp.early_board && Object.keys(comp.early_board).length) {
+      stageMap = comp.early_board;
+    } else if (stage === "mid" && comp.mid_board && Object.keys(comp.mid_board).length) {
+      stageMap = comp.mid_board;
+    } else {
+      const slots = buildCompPreviewPositions(comp);
+      slots.forEach((cid, idx) => {
+        if (cid) stageMap[cid] = idx;
+      });
+    }
+
+    const placed = new Set();
+    for (const [cidRaw, idxRaw] of Object.entries(stageMap)) {
+      const ch = resolveChamp(cidRaw);
+      const cid = ch ? ch.id : cidRaw;
+      const rawIdx = Number(idxRaw);
+      if (!state.champById.has(cid) || !Number.isInteger(rawIdx) || rawIdx < 0 || rawIdx >= BOARD_SIZE) continue;
+      const idx = mirrored ? mirrorHexIndex(rawIdx) : rawIdx;
+      if (!state.board[idx]) {
+        state.board[idx] = cid;
+        placed.add(cid);
+      }
+    }
+
+    const coreMap = comp.core_items || {};
+    for (const cid of placed) {
+      let cItems = coreMap[cid] || [];
+      if (!cItems.length && stage !== "final" && Array.isArray(comp.item_holders)) {
+        const holder = comp.item_holders.find((h) => h.early_champ === cid);
+        if (holder && Array.isArray(holder.items)) cItems = holder.items;
+      }
+      if (cItems.length) {
+        state.builderBoardItems.set(cid, cItems.slice(0, 3));
+        for (const iid of cItems.slice(0, 3)) {
+          const it = resolveItem(iid);
+          if (it) state.ownedItems.add(it.id);
+        }
+      }
+    }
+
+    const targetLevel = Math.min(10, Math.max(4, placed.size));
+    state.level = targetLevel;
+    if (dom.levelSelect) dom.levelSelect.value = String(targetLevel);
+
+    renderOwnedPickers();
+    onBoardChanged();
+    navigateTo("/builder");
+    const stageLabel = stage === "early" ? "Đầu game" : stage === "mid" ? "Giữa game" : "Cuối game";
+    showSyncToast(`Đã mở "${comp.name}" (${stageLabel}) trong Bàn Cờ 4×7!`);
+    if (window.innerWidth < 768) {
+      switchMobileTab("panelBoard");
+    }
+  }
+
+  function syncBoardPreferenceButtons() {
+    if (dom.tierToggleNames) {
+      const showingNames = !state.hideUnitNames;
+      dom.tierToggleNames.setAttribute("aria-pressed", showingNames ? "true" : "false");
+      dom.tierToggleNames.classList.toggle("is-active", showingNames);
+    }
+    if (dom.tierListContainer) {
+      dom.tierListContainer.classList.toggle("hide-unit-names", state.hideUnitNames);
+    }
+    if (dom.builderNamesBtn) {
+      const showingNames = !state.hideUnitNames;
+      dom.builderNamesBtn.setAttribute("aria-pressed", showingNames ? "true" : "false");
+      dom.builderNamesBtn.classList.toggle("is-active", showingNames);
+    }
+    if (dom.builderCoordsBtn) {
+      dom.builderCoordsBtn.setAttribute("aria-pressed", state.showHexCoords ? "true" : "false");
+      dom.builderCoordsBtn.classList.toggle("is-active", state.showHexCoords);
+    }
+    if (dom.hexBoard) {
+      dom.hexBoard.classList.toggle("board-show-coords", state.showHexCoords);
+      dom.hexBoard.classList.toggle("hide-unit-names", state.hideUnitNames);
+    }
   }
 
   function renderHexBoard() {
@@ -1639,6 +2945,7 @@
       dom.previewBanner.hidden = true;
     }
 
+    syncBoardPreferenceButtons();
     const rowsHtml = [];
 
     for (let r = 0; r < BOARD_ROWS; r++) {
@@ -1648,11 +2955,13 @@
 
       for (let c = 0; c < BOARD_COLS; c++) {
         const idx = r * BOARD_COLS + c;
+        const coord = hexIndexToCoord(idx);
         const champId = state.board[idx];
         const champ = champId ? resolveChamp(champId) : null;
         const ghostId = ghostSlots ? ghostSlots[idx] : null;
         const ghostChamp = ghostId ? resolveChamp(ghostId) : null;
         const isSelected = state.selectedHex === idx;
+        const isHighlighted = state.builderHighlightedHexes.has(idx);
 
         const cellClasses = ["hex-cell", rowRoleClass];
         if (champ) {
@@ -1661,18 +2970,29 @@
         if (isSelected) {
           cellClasses.push("is-selected");
         }
+        if (isHighlighted) {
+          cellClasses.push("hex-cell--highlight");
+        }
 
         let innerContent = "";
+        let overlayHtml = "";
         if (champ) {
           const name = champDisplayName(champ);
           const icons = getEntityIcons(champ, "champions", champ.id);
+          const assignedItems =
+            state.builderBoardItems.get(champ.id) ||
+            (previewComp?.core_items?.[champ.id] || []);
+          const roleTier = classifyRole(champ);
+          const isTank = roleTier === 0;
+          const isCarry = assignedItems.length >= 2 || roleTier === 2;
+
           innerContent = `
             <button
               type="button"
               class="hex-unit-btn"
               data-hex-index="${idx}"
               data-champ-id="${escapeHtml(champ.id)}"
-              aria-label="Ô hàng ${r + 1} cột ${c + 1}: ${escapeHtml(name)} (${champ.cost} vàng). Nhấn để chọn đổi vị trí hoặc Delete để gỡ."
+              aria-label="Ô ${coord}: ${escapeHtml(name)} (${champ.cost} vàng). Nhấn để chọn đổi vị trí, nhấp đúp xem chi tiết hoặc Delete để gỡ."
               aria-pressed="${isSelected ? "true" : "false"}"
             >
               <img
@@ -1687,6 +3007,29 @@
               <span class="hex-unit-name">${escapeHtml(name)}</span>
             </button>
           `;
+
+          if (champ.is_unlockable) {
+            overlayHtml += '<span class="hex-unit-role unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
+          } else if (assignedItems.length >= 2) {
+            overlayHtml += isTank
+              ? '<span class="hex-unit-role unit-role-badge--tank" title="Tank chính">🛡</span>'
+              : '<span class="hex-unit-role unit-role-badge--carry" title="Chủ lực">⚔</span>';
+          } else if (isCarry && champ.cost >= 4) {
+            overlayHtml += '<span class="hex-unit-role unit-role-badge--carry" title="Chủ lực">⚔</span>';
+          }
+
+          if (assignedItems.length) {
+            const itemsDock = assignedItems
+              .slice(0, 3)
+              .map((iid) => {
+                const it = resolveItem(iid);
+                const iName = it ? itemDisplayName(it) : iid;
+                const iIcons = getEntityIcons(it, "items", iid);
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+              })
+              .join("");
+            overlayHtml += `<div class="hex-unit-items">${itemsDock}</div>`;
+          }
         } else {
           const roleHint = r <= 1 ? "Hàng trước" : "Hàng sau";
           innerContent = `
@@ -1694,7 +3037,7 @@
               type="button"
               class="hex-slot-btn"
               data-hex-index="${idx}"
-              aria-label="Ô trống hàng ${r + 1} cột ${c + 1} (${roleHint})${state.selectedHex !== null ? " — nhấn để đặt tướng đang chọn vào đây" : ""}"
+              aria-label="Ô trống ${coord} (${roleHint})${state.selectedHex !== null ? " — nhấn để đặt tướng đang chọn vào đây" : ""}"
             >
               <span aria-hidden="true">${state.selectedHex !== null ? "+" : ""}</span>
             </button>
@@ -1727,13 +3070,15 @@
           : "";
 
         cellsHtml.push(`
-          <div class="${cellClasses.join(" ")}" data-hex-index="${idx}" role="gridcell">
+          <div class="${cellClasses.join(" ")}" data-hex-index="${idx}" data-coord="${coord}"${champ ? ` data-champ-id="${escapeHtml(champ.id)}"` : ""} role="gridcell">
             <div class="hex-outer">
               <div class="hex-inner">
                 ${innerContent}
                 ${ghostHtml}
               </div>
             </div>
+            <span class="hex-coord-label" aria-hidden="true">${coord}</span>
+            ${overlayHtml}
             ${removeBtnHtml}
           </div>
         `);
@@ -1746,7 +3091,11 @@
       const btn = dom.hexBoard.querySelector(`.hex-cell[data-hex-index="${focusedHexIdx}"] button`);
       if (btn) btn.focus();
     }
+    renderBuilderUtilityRail();
     renderPositioningTips();
+    if (state.lockedTraitId) {
+      applyTraitUnitHighlight(dom.panels.panelBoard, state.lockedTraitId);
+    }
   }
 
   // ============================================================================
@@ -3072,16 +4421,19 @@
     const kbHtml = mergedKb
       .slice(0, 7)
       .map((item) => {
-        const cls = `kb-tip-item kb-tip-${escapeHtml(item.severity)}`;
+        const hexes = parseHexCoordsFromText(`${item.hex_hint || ""} ${item.tip || ""}`);
+        const hasHexes = hexes.length > 0;
+        const isLocked = hasHexes && state.builderLockedTipKey === item.id;
+        const cls = `kb-tip-item kb-tip-${escapeHtml(item.severity)}${hasHexes ? " kb-pos-tip-card" : ""}${isLocked ? " is-active" : ""}`;
         const iconsHtml = renderKbIconsStrip(item.icons, 20, 4, item);
         const hexPill = item.hex_hint
-          ? `<span class="kb-hex-badge" title="Vị trí ô khuyến nghị">${escapeHtml(item.hex_hint)}</span>`
+          ? `<span class="kb-hex-badge" title="Di chuột hoặc nhấn để làm sáng ô ${escapeHtml(item.hex_hint)} trên bàn cờ">${escapeHtml(item.hex_hint)}</span>`
           : "";
         const badgePill = item.badge
           ? `<span class="kb-tip-badge kb-badge-${escapeHtml(item.severity)}">${escapeHtml(item.badge)}</span>`
           : "";
         return `
-          <li class="${cls}">
+          <li class="${cls}"${hasHexes ? ` data-hexes="${hexes.join(",")}" data-tip-key="${escapeHtml(item.id)}" tabindex="0"` : ""}>
             <div class="kb-tip-head">
               ${hexPill}
               ${badgePill}
@@ -3137,52 +4489,34 @@
     const fallbackPatch = getCurrentPatchLabel();
 
     dom.compsList.innerHTML = comps
-      .map((comp) => {
+      .map((rawComp) => {
+        const comp = enrichCompClientFallback(rawComp);
         const isPreview = state.previewCompId === comp.id;
+        const isPinned = state.pinnedCompId === comp.id;
         const matchScore = comp.match_score ?? 0;
         const matchLevel = comp.match_level || "none";
         const ownedSet = new Set(comp.owned_champions || []);
         const playstyle = inferCompPlaystyle(comp);
         const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
+        const sortedTraits = normalizeAndSortTraitSummaries(comp.traits || []);
+        const starSet = new Set(comp.star_targets || []);
 
-        const traitsHtml = (comp.traits || [])
+        const traitsHtml = sortedTraits
+          .filter((tr) => tr.active_breakpoint != null || tr.style > 0)
           .slice(0, 5)
-          .map((tr) => {
-            const meta = resolveTrait(tr.id);
-            const icons = getEntityIcons(
-              {
-                id: tr.id || meta?.id,
-                icon_url: tr.icon_url || meta?.icon_url,
-                online_icon_url: tr.online_icon_url || meta?.online_icon_url,
-              },
-              "traits",
-              tr.id
-            );
-            return `
-              <span class="comp-trait-pill${tr.active_breakpoint ? " is-active" : ""}">
-                <img
-                  src="${escapeHtml(icons.src)}"
-                  alt="${escapeHtml(tr.name)}"
-                  width="16"
-                  height="16"
-                  loading="lazy"
-                  draggable="false"
-                  ${onlineAttrs(icons)}
-                >
-                <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
-              </span>
-            `;
-          })
+          .map((tr) => renderTraitChipHexHtml(tr, { compact: true }))
           .join("");
 
         const rosterHtml = (comp.champions || [])
           .map((cid) => {
             const champ = resolveChamp(cid);
+            const resolvedId = champ?.id || cid;
             const name = champ ? champDisplayName(champ) : cid;
             const cost = champ?.cost || 1;
             const cIcons = getEntityIcons(champ, "champions", cid);
-            const isOwned = ownedSet.has(cid) || boardSet.has(cid);
+            const isOwned = ownedSet.has(cid) || ownedSet.has(resolvedId) || boardSet.has(resolvedId);
             const coreItems = (comp.core_items && (comp.core_items[cid] || (champ && comp.core_items[champ.id]))) || [];
+            const isThreeStar = starSet.has(cid) || starSet.has(resolvedId);
 
             const itemsHtml = coreItems
               .slice(0, 3)
@@ -3207,7 +4541,7 @@
               .join("");
 
             return `
-              <div class="roster-unit${isOwned ? "" : " is-missing"}">
+              <div class="roster-unit${isOwned ? "" : " is-missing"}" data-champ-id="${escapeHtml(resolvedId)}" tabindex="0" role="button" aria-label="${escapeHtml(name)} (${cost} vàng)${isOwned ? " · Đã có" : " · Còn thiếu"} — nhấn để xem chi tiết">
                 <div class="roster-avatar ${costClass(cost)}" title="${escapeHtml(name)} (${cost} vàng)${isOwned ? " · Đã có" : " · Còn thiếu"}">
                   <img
                     src="${escapeHtml(cIcons.src)}"
@@ -3218,6 +4552,7 @@
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
+                  ${isThreeStar ? '<span class="unit-stars-badge" aria-label="Ưu tiên 3 sao">★★★</span>' : ""}
                   ${isOwned ? '<span class="roster-owned-dot" aria-hidden="true">✓</span>' : ""}
                 </div>
                 ${itemsHtml ? `<div class="roster-core-items">${itemsHtml}</div>` : ""}
@@ -3269,10 +4604,20 @@
 
             <div class="comp-footer">
               <div class="ta-tags-row">
-                <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(playstyle.label)}</span>
+                <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(comp.playstyle || playstyle.label)}</span>
+                ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid", { short: true })}
                 <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
               </div>
               <div class="comp-actions">
+                <button
+                  type="button"
+                  class="btn btn-sm${isPinned ? " is-active" : ""}"
+                  data-pin-comp="${escapeHtml(comp.id)}"
+                  aria-pressed="${isPinned ? "true" : "false"}"
+                  aria-label="${isPinned ? "Bỏ ghim đội hình" : "Ghim đội hình để theo dõi"} ${escapeHtml(comp.name)}"
+                >
+                  ${isPinned ? "Đã ghim" : "Ghim"}
+                </button>
                 <button
                   type="button"
                   class="btn btn-sm btn-team-code"
@@ -3280,7 +4625,7 @@
                   aria-label="Sao chép mã Team Planner đội hình ${escapeHtml(comp.name)} để dán thẳng vào game TFT"
                   title="Sao chép mã Team Planner (dán thẳng vào game TFT)"
                 >
-                  Mã Team
+                  Chép mã
                 </button>
                 <button
                   type="button"
@@ -3307,30 +4652,62 @@
       .join("");
   }
 
-  // Rich Champion Tooltip
-  function showChampionTooltip(champId, anchorEl) {
-    const champ = resolveChamp(champId);
-    if (!champ || !anchorEl || dragSession?.active) return;
+  function positionFloatingCard(el, anchorEl, margin = 10) {
+    if (!el || !anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const ttRect = el.getBoundingClientRect();
+    let left = rect.right + margin;
+    if (left + ttRect.width > window.innerWidth - margin) {
+      left = Math.max(margin, rect.left - ttRect.width - margin);
+    }
+    let top = rect.top;
+    if (top + ttRect.height > window.innerHeight - margin) {
+      top = Math.max(margin, window.innerHeight - ttRect.height - margin);
+    }
+    if (top < margin) top = margin;
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }
 
+  // Upgraded MetaTFT x Tactics.tools Hybrid Floating Champion Tooltip (+ Set 19 KB footer)
+  function showChampionTooltip(champId, anchorEl) {
+    const rawChamp = resolveChamp(champId);
+    if (!rawChamp || !anchorEl || dragSession?.active || state.champModal.open) return;
+    hideTraitTooltip();
+
+    const champ = enrichChampionClientFallback(rawChamp);
     const name = champDisplayName(champ);
     const enLabel = champ.name_en && champ.name_en !== name ? ` (${champ.name_en})` : "";
+    const roleVi = getRoleVi(champ);
+    const dmgType = inferChampDamageType(champ);
     const traitsText = (champ.traits || []).map((tid) => traitDisplayName(tid)).join(" · ");
     const skill = champ.skill || {};
-    const manaText =
-      skill.mana_max != null
-        ? `Mana: ${skill.mana_start ?? 0}/${skill.mana_max}`
-        : "Nội tại";
     const icons = getEntityIcons(champ, "champions", champ.id);
-    const st = champ.stats || null;
-    const statsParts = [];
-    if (st) {
-      if (st.hp != null) statsParts.push(`Máu ${Math.round(st.hp)}`);
-      if (st.damage != null) statsParts.push(`STVL ${Math.round(st.damage)}`);
-      if (st.attackSpeed != null) statsParts.push(`TĐĐ ${Number(st.attackSpeed).toFixed(2)}`);
-      if (st.armor != null || st.magicResist != null) {
-        statsParts.push(`Giáp/KC ${Math.round(st.armor || 0)}/${Math.round(st.magicResist || 0)}`);
-      }
-    }
+    const st = champ.stats || {};
+    const bisInfo = getChampTopBisItems(champ.id, 4);
+
+    const hp1 = st.hp_by_star?.[0] ?? (st.hp != null ? Math.round(st.hp) : "—");
+    const ad1 = st.ad_by_star?.[0] ?? (st.damage != null ? Math.round(st.damage) : "—");
+    const apVal = st.ap ?? 100;
+    const dps1 = st.dps_by_star?.[0] ?? st.dps ?? "—";
+    const asVal = st.attackSpeed != null ? Number(st.attackSpeed).toFixed(2) : "—";
+    const arVal = st.armor != null ? Math.round(st.armor) : "—";
+    const mrVal = st.magicResist != null ? Math.round(st.magicResist) : "—";
+
+    const bisHtml = bisInfo.items.length
+      ? `
+        <div class="tooltip-bis-row" aria-label="Trang bị chuẩn đề xuất">
+          <span class="tooltip-bis-label">Đồ chuẩn:</span>
+          ${bisInfo.items
+            .map((it) => {
+              const iName = itemDisplayName(it);
+              const iIcons = getEntityIcons(it, "items", it.id);
+              return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
 
     const kbProf = getChampionKbProfile(champ.id);
     const kbFooterHtml = kbProf
@@ -3354,6 +4731,9 @@
         })()
       : "";
 
+    const spellSource = skill.desc_rich || skill.desc || "Chưa có mô tả kỹ năng.";
+    const spellHtml = renderRichSpellHtml(spellSource, 2);
+
     dom.champTooltip.innerHTML = `
       <div class="tt-head">
         <div class="tt-head-left">
@@ -3361,50 +4741,668 @@
             class="tt-champ-icon ${costClass(champ.cost)}"
             src="${escapeHtml(icons.src)}"
             alt="${escapeHtml(name)}"
-            width="30"
-            height="30"
+            width="36"
+            height="36"
             loading="lazy"
             draggable="false"
             ${onlineAttrs(icons)}
           >
-          <span class="tt-name">${escapeHtml(name)}${escapeHtml(enLabel)}</span>
+          <div class="tt-title-stack">
+            <span class="tt-name">${escapeHtml(name)}${escapeHtml(enLabel)}</span>
+            <div class="tt-role-row">
+              <span class="champ-role-pill">${escapeHtml(roleVi)}</span>
+              ${renderDamagePillHtml(dmgType, { short: true })}
+            </div>
+          </div>
         </div>
         <span class="tt-cost ${costClass(champ.cost)}">${escapeHtml(champ.cost)} vàng</span>
       </div>
-      <div class="tt-sub">
-        ${escapeHtml(traitsText || "—")} · Tầm đánh ${escapeHtml(champ.range ?? 1)}${champ.is_unlockable ? " · Tướng mở khóa" : ""}
+
+      <div class="tt-sub tt-meta-strip">
+        <span>${escapeHtml(traitsText || "—")}${champ.is_unlockable ? " · 🔓 Mở khóa" : ""}</span>
+        ${renderRangeHexPipsHtml(champ.range ?? st.range ?? 1)}
       </div>
-      ${statsParts.length ? `<div class="tt-sub">${escapeHtml(statsParts.join(" · "))}</div>` : ""}
+
       <div class="tt-skill">
-        <div class="tt-skill-head">
+        <div class="spell-header">
           <span class="tt-skill-name">${escapeHtml(skill.name || "Kỹ năng")}</span>
-          <span class="tt-mana">${escapeHtml(manaText)}</span>
+          ${renderManaBarHtml(skill.mana_start, skill.mana_max)}
         </div>
-        <p class="tt-skill-desc">${escapeHtml(skill.desc || "Chưa có mô tả kỹ năng.")}</p>
+        <p class="tt-skill-desc">${spellHtml}</p>
       </div>
+
+      <div class="tooltip-stats-mini">
+        <span>Máu: <strong>${escapeHtml(hp1)}</strong></span>
+        <span>STVL: <strong>${escapeHtml(ad1)}</strong></span>
+        <span>SMPT: <strong>${escapeHtml(apVal)}</strong></span>
+        <span>DPS: <strong>${escapeHtml(dps1)}</strong></span>
+        <span>TĐĐ: <strong>${escapeHtml(asVal)}</strong></span>
+        <span>Giáp/KP: <strong>${escapeHtml(arVal)}/${escapeHtml(mrVal)}</strong></span>
+      </div>
+
+      ${bisHtml}
       ${kbFooterHtml}
+      <div class="tooltip-hint">Nhấp để xem chi tiết 1★/2★/3★</div>
     `;
     dom.champTooltip.hidden = false;
-
-    const rect = anchorEl.getBoundingClientRect();
-    const ttRect = dom.champTooltip.getBoundingClientRect();
-    const margin = 10;
-
-    let left = rect.right + margin;
-    if (left + ttRect.width > window.innerWidth - margin) {
-      left = Math.max(margin, rect.left - ttRect.width - margin);
-    }
-    let top = rect.top;
-    if (top + ttRect.height > window.innerHeight - margin) {
-      top = Math.max(margin, window.innerHeight - ttRect.height - margin);
-    }
-
-    dom.champTooltip.style.left = `${left}px`;
-    dom.champTooltip.style.top = `${top}px`;
+    positionFloatingCard(dom.champTooltip, anchorEl, 10);
   }
 
   function hideChampionTooltip() {
-    dom.champTooltip.hidden = true;
+    if (dom.champTooltip) dom.champTooltip.hidden = true;
+  }
+
+  // Rich Trait Tooltip & Interactive Trait Unit Highlighting (Pillar 4)
+  let traitTooltipHideTimer = null;
+
+  function showTraitTooltip(traitId, count, activeBp, anchorEl) {
+    const targetEl = dom.traitTooltip || dom.champTooltip;
+    const trait = resolveTrait(traitId);
+    if (!trait || !targetEl || !anchorEl || dragSession?.active || state.champModal.open) return;
+    clearTimeout(traitTooltipHideTimer);
+    hideChampionTooltip();
+
+    const bps = (trait.breakpoints || []).slice().sort((a, b) => a - b);
+    const cnt = Number(count) || 0;
+    const bpNum = activeBp !== "" && activeBp != null ? Number(activeBp) : activeBpClient(bps, cnt);
+    const summary = {
+      id: trait.id,
+      name: traitDisplayName(trait),
+      count: cnt,
+      active_breakpoint: bpNum,
+      breakpoints: bps,
+      breakpoint_styles: trait.breakpoint_styles || inferTraitBreakpointStyles(trait),
+      icon_url: trait.icon_url,
+      online_icon_url: trait.online_icon_url,
+    };
+    summary.style = resolveTraitStyle(summary);
+    const sMeta = traitStyleMeta(summary.style);
+
+    const rawDesc = trait.description_vi || trait.description || trait.description_en || "";
+    const cleanDesc = String(rawDesc).replace(/\{[^}]+\}/g, "").replace(/\n{3,}/g, "\n\n").trim();
+
+    const traitUnits = state.champions
+      .filter((c) => (c.traits || []).includes(trait.id))
+      .slice()
+      .sort((a, b) => (a.cost - b.cost) || champDisplayName(a).localeCompare(champDisplayName(b), "vi"));
+
+    const unitsHtml = traitUnits
+      .map((ch) => {
+        const cName = champDisplayName(ch);
+        const cIcons = getEntityIcons(ch, "champions", ch.id);
+        return `
+          <button
+            type="button"
+            class="trait-tooltip-unit ${costClass(ch.cost)}"
+            data-open-champ-modal="${escapeHtml(ch.id)}"
+            title="${escapeHtml(cName)} (${ch.cost} vàng)"
+            aria-label="Mở chi tiết ${escapeHtml(cName)} (${ch.cost} vàng)"
+          >
+            <img
+              src="${escapeHtml(cIcons.src)}"
+              alt="${escapeHtml(cName)}"
+              width="32"
+              height="32"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(cIcons)}
+            >
+            <span class="trait-tt-unit-name">${escapeHtml(cName)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    targetEl.innerHTML = `
+      <div class="trait-tooltip-head">
+        ${renderTraitHexBadgeHtml(summary, 28)}
+        <div class="trait-tt-titles">
+          <strong class="trait-tooltip-title">${escapeHtml(summary.name)}</strong>
+          <div class="trait-tt-sub">
+            <span class="trait-tt-tier">${escapeHtml(sMeta.label)}</span>
+            ${cnt > 0 ? `<span>· ${cnt} tướng</span>` : ""}
+          </div>
+        </div>
+      </div>
+      <div class="trait-tt-bps">${renderTraitBpLadderHtml(summary)}</div>
+      ${cleanDesc ? `<p class="trait-tooltip-desc">${escapeHtml(cleanDesc)}</p>` : ""}
+      ${
+        unitsHtml
+          ? `<div class="trait-tooltip-units" aria-label="Danh sách tướng thuộc tộc hệ ${escapeHtml(summary.name)}">${unitsHtml}</div>`
+          : ""
+      }
+      <div class="tooltip-hint">Nhấn tộc/hệ để khóa làm sáng tướng tương ứng</div>
+    `;
+    targetEl.hidden = false;
+    positionFloatingCard(targetEl, anchorEl, 10);
+  }
+
+  function hideTraitTooltip(immediate = true) {
+    const targetEl = dom.traitTooltip;
+    if (!targetEl) return;
+    if (immediate) {
+      clearTimeout(traitTooltipHideTimer);
+      targetEl.hidden = true;
+      return;
+    }
+    clearTimeout(traitTooltipHideTimer);
+    traitTooltipHideTimer = setTimeout(() => {
+      targetEl.hidden = true;
+    }, 120);
+  }
+
+  function applyTraitUnitHighlight(scopeRoot, traitId) {
+    const root = scopeRoot || document;
+    const unitEls = root.querySelectorAll(
+      ".hex-cell.is-occupied[data-champ-id], .champ-card[data-champ-id], .ta-unit-tile[data-champ-id], .roster-unit[data-champ-id], .emblem-unit-tile[data-champ-id]"
+    );
+    if (!traitId) {
+      for (const el of unitEls) {
+        el.classList.remove("unit-trait-match", "unit-trait-dim");
+      }
+      return;
+    }
+    for (const el of unitEls) {
+      const cid = el.dataset.champId;
+      const ch = resolveChamp(cid);
+      const hasTrait = Boolean(ch && (ch.traits || []).includes(traitId));
+      el.classList.toggle("unit-trait-match", hasTrait);
+      el.classList.toggle("unit-trait-dim", !hasTrait);
+    }
+  }
+
+  function getTraitHighlightScope(triggerEl) {
+    if (!triggerEl) return document;
+    return (
+      triggerEl.closest(".ta-comp-row") ||
+      triggerEl.closest(".comp-card") ||
+      triggerEl.closest(".emblem-rec-card") ||
+      triggerEl.closest("#panelCompDetail") ||
+      dom.mainWorkspace ||
+      document
+    );
+  }
+
+  function toggleTraitLock(traitId, triggerEl) {
+    const scope = getTraitHighlightScope(triggerEl);
+    if (state.lockedTraitId === traitId) {
+      state.lockedTraitId = null;
+      applyTraitUnitHighlight(scope, null);
+      if (state.activeRoute === "builder") {
+        applyTraitUnitHighlight(dom.panels.panelCatalog, null);
+        applyTraitUnitHighlight(dom.panels.panelBoard, null);
+      }
+    } else {
+      state.lockedTraitId = traitId;
+      applyTraitUnitHighlight(scope, traitId);
+      if (state.activeRoute === "builder") {
+        applyTraitUnitHighlight(dom.panels.panelCatalog, traitId);
+        applyTraitUnitHighlight(dom.panels.panelBoard, traitId);
+      }
+    }
+    const allTraitBtns = document.querySelectorAll("[data-trait-id]");
+    for (const btn of allTraitBtns) {
+      const locked = Boolean(state.lockedTraitId && btn.dataset.traitId === state.lockedTraitId);
+      btn.classList.toggle("trait-row--locked", locked);
+      if (btn.hasAttribute("aria-pressed")) {
+        btn.setAttribute("aria-pressed", locked ? "true" : "false");
+      }
+    }
+  }
+
+  // Champion Detail Inspector Modal (#champ-detail-modal — 1★/2★/3★ + Kỹ năng / Chỉ số)
+  function openChampionModal(champId, triggerEl = null) {
+    if (!dom.champDetailModal || !dom.champModalBody) return;
+    const rawChamp = resolveChamp(champId);
+    if (!rawChamp) return;
+
+    hideChampionTooltip();
+    hideTraitTooltip(true);
+
+    state.champModal.open = true;
+    state.champModal.champId = rawChamp.id;
+    state.champModal.star = 2;
+    state.champModal.tab = "ability";
+    state.champModal.lastTrigger = triggerEl || document.activeElement;
+
+    renderChampionModal();
+    dom.champDetailModal.hidden = false;
+    document.body.classList.add("is-modal-open");
+    if (dom.champModalClose) {
+      dom.champModalClose.focus();
+    }
+  }
+
+  function closeChampionModal() {
+    if (!dom.champDetailModal || !state.champModal.open) return;
+    state.champModal.open = false;
+    dom.champDetailModal.hidden = true;
+    document.body.classList.remove("is-modal-open");
+    const backEl = state.champModal.lastTrigger;
+    state.champModal.lastTrigger = null;
+    if (backEl && typeof backEl.focus === "function" && document.contains(backEl)) {
+      backEl.focus();
+    }
+  }
+
+  function renderChampionModal() {
+    if (!dom.champModalBody || !state.champModal.champId) return;
+    const rawChamp = resolveChamp(state.champModal.champId);
+    if (!rawChamp) return;
+
+    const champ = enrichChampionClientFallback(rawChamp);
+    const name = champDisplayName(champ);
+    const enLabel = champ.name_en && champ.name_en !== name ? champ.name_en : "";
+    const roleVi = getRoleVi(champ);
+    const manaHint = getRoleManaHint(champ);
+    const dmgType = inferChampDamageType(champ);
+    const icons = getEntityIcons(champ, "champions", champ.id);
+    const st = champ.stats || {};
+    const sk = champ.skill || {};
+    const star = state.champModal.star || 2;
+    const starIdx = Math.min(2, Math.max(0, star - 1));
+    const activeTab = state.champModal.tab || "ability";
+
+    if (dom.champModalTitle) {
+      dom.champModalTitle.textContent = `${name} — ${champ.cost} vàng · ${roleVi}`;
+    }
+
+    const traitBadgesHtml = (champ.traits || [])
+      .map((tid) => {
+        const tr = resolveTrait(tid);
+        if (!tr) return "";
+        const sum = {
+          id: tr.id,
+          name: traitDisplayName(tr),
+          count: tr.breakpoints?.[0] || 1,
+          active_breakpoint: tr.breakpoints?.[0] || 1,
+          breakpoints: tr.breakpoints || [],
+          breakpoint_styles: tr.breakpoint_styles || inferTraitBreakpointStyles(tr),
+          icon_url: tr.icon_url,
+          online_icon_url: tr.online_icon_url,
+        };
+        sum.style = resolveTraitStyle(sum);
+        return `
+          <span class="champ-modal-trait-pill">
+            ${renderTraitHexBadgeHtml(sum, 20)}
+            <span>${escapeHtml(sum.name)}</span>
+          </span>
+        `;
+      })
+      .join("");
+
+    const starBtnsHtml = [1, 2, 3]
+      .map((s) => {
+        const stars = "★".repeat(s);
+        const active = star === s;
+        return `
+          <button
+            type="button"
+            class="star-btn${active ? " is-active" : ""}"
+            data-modal-star="${s}"
+            aria-pressed="${active ? "true" : "false"}"
+            aria-label="Xem chỉ số và kỹ năng ở mức ${s} sao"
+          >
+            ${stars}
+          </button>
+        `;
+      })
+      .join("");
+
+    let tabBodyHtml = "";
+    if (activeTab === "ability") {
+      const monogram = escapeHtml((sk.name || name || "Q").trim().slice(0, 2).toUpperCase());
+      const passiveHtml = sk.passive
+        ? `<p class="champ-spell-para"><strong class="spell-section-label">Nội tại:</strong> ${renderRichSpellHtml(sk.passive, star)}</p>`
+        : "";
+      const activeHtml = sk.active
+        ? `<p class="champ-spell-para"><strong class="spell-section-label">Kích hoạt:</strong> ${renderRichSpellHtml(sk.active, star)}</p>`
+        : "";
+      const combinedSpellHtml =
+        passiveHtml || activeHtml
+          ? `${passiveHtml}${activeHtml}`
+          : `<p class="champ-spell-para">${renderRichSpellHtml(sk.desc_rich || sk.desc || "Chưa có mô tả kỹ năng.", star)}</p>`;
+
+      const scalings = Array.isArray(sk.scalings) ? sk.scalings : [];
+      const scalingsHtml = scalings.length
+        ? `
+          <div class="spell-scaling-list" aria-label="Bảng hệ số kỹ năng theo 1 sao, 2 sao và 3 sao">
+            ${scalings
+              .map((sc) => {
+                const vals = Array.isArray(sc.values) ? sc.values : [];
+                const unit = sc.unit || "";
+                const curVal = vals[starIdx] !== undefined ? vals[starIdx] : vals[0];
+                const tokCls = ["ad", "ap", "true", "hp", "shield", "armor", "mr", "as"].includes(sc.type)
+                  ? `spell-tok--${sc.type}`
+                  : "spell-tok--kw";
+                const bracketHtml = vals
+                  .slice(0, 3)
+                  .map((v, i) =>
+                    i === starIdx
+                      ? `<strong class="spell-star-active">${escapeHtml(v)}${escapeHtml(unit)}</strong>`
+                      : `<span class="spell-star-dim">${escapeHtml(v)}${escapeHtml(unit)}</span>`
+                  )
+                  .join(" / ");
+                return `
+                  <div class="spell-scaling-row">
+                    <span class="spell-scaling-label">
+                      ${escapeHtml(sc.label || "Hiệu ứng")}:
+                      <strong class="${tokCls}">${escapeHtml(curVal ?? "—")}${escapeHtml(unit)}</strong>
+                    </span>
+                    <span class="spell-scaling-bracket">[${bracketHtml}]</span>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : "";
+
+      const spellRawBlob = `${sk.desc || ""} ${sk.desc_rich || ""} ${sk.passive || ""} ${sk.active || ""}`;
+      const matchedDebuffs = DEBUFF_GLOSSARY_VI.filter((d) => d.pattern.test(spellRawBlob));
+      const glossaryHtml = matchedDebuffs.length
+        ? `
+          <div class="champ-debuff-glossary" aria-label="Giải thích hiệu ứng kỹ năng">
+            ${matchedDebuffs
+              .map(
+                (d) => `
+                  <span class="champ-debuff-chip" title="${escapeHtml(d.desc)}">
+                    <strong>${escapeHtml(d.key)}:</strong> ${escapeHtml(d.desc)}
+                  </span>
+                `
+              )
+              .join("")}
+          </div>
+        `
+        : "";
+
+      const bisInfo = getChampTopBisItems(champ.id, 4);
+      const bisCardsHtml = bisInfo.items.length
+        ? `
+          <section class="champ-modal-section" aria-label="Trang bị chuẩn đề xuất cho ${escapeHtml(name)}">
+            <h4 class="champ-modal-sec-title">Trang Bị Chuẩn (BIS) &amp; Công Thức Ghép</h4>
+            <div class="champ-modal-bis-grid">
+              ${bisInfo.items
+                .map((it) => {
+                  const iName = itemDisplayName(it);
+                  const iIcons = getEntityIcons(it, "items", it.id);
+                  const compsHtml = (it.components || [])
+                    .slice(0, 2)
+                    .map((cid) => {
+                      const compIt = resolveItem(cid);
+                      const compName = compIt ? itemDisplayName(compIt) : cid;
+                      const compIcons = getEntityIcons(compIt, "items", cid);
+                      return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" title="Mảnh: ${escapeHtml(compName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(compIcons)}>`;
+                    })
+                    .join('<span class="bis-plus" aria-hidden="true">+</span>');
+                  return `
+                    <div class="champ-modal-bis-item">
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="26" height="26" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <div class="champ-modal-bis-meta">
+                        <span class="champ-modal-bis-name">${escapeHtml(iName)}</span>
+                        ${compsHtml ? `<span class="champ-modal-bis-recipe">${compsHtml}</span>` : ""}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+            ${
+              bisInfo.avoidItems.length
+                ? `<div class="champ-modal-avoid"><strong>Tránh ghép:</strong> ${bisInfo.avoidItems
+                    .map((it) => escapeHtml(itemDisplayName(it)))
+                    .join(", ")}</div>`
+                : ""
+            }
+            ${bisInfo.kbNote ? `<p class="champ-modal-kb-note">${escapeHtml(bisInfo.kbNote)}</p>` : ""}
+          </section>
+        `
+        : "";
+
+      const unlockHtml = champ.is_unlockable
+        ? `
+          <div class="champ-unlock-box">
+            <strong>🔓 Điều Kiện Mở Khóa:</strong> ${escapeHtml(
+              bisInfo.unlockRule?.tip || bisInfo.unlockRule?.title || "Tướng mở khóa đặc biệt Set 19 — hoàn thành nhiệm vụ trong trận để xuất hiện trong cửa hàng."
+            )}
+          </div>
+        `
+        : "";
+
+      tabBodyHtml = `
+        <section class="champ-modal-section" aria-label="Chi tiết kỹ năng ${escapeHtml(sk.name || name)}">
+          <div class="spell-header">
+            <div class="spell-header-left">
+              <span class="spell-monogram" aria-hidden="true">${monogram}</span>
+              <h4 class="spell-title">${escapeHtml(sk.name || "Kỹ năng")}</h4>
+            </div>
+            ${renderManaBarHtml(sk.mana_start, sk.mana_max)}
+          </div>
+          <div class="spell-body">${combinedSpellHtml}</div>
+          ${scalingsHtml}
+          ${glossaryHtml}
+        </section>
+        ${bisCardsHtml}
+        ${unlockHtml}
+      `;
+    } else {
+      const hpArr = Array.isArray(st.hp_by_star) ? st.hp_by_star : [st.hp ?? "—", "—", "—"];
+      const adArr = Array.isArray(st.ad_by_star) ? st.ad_by_star : [st.damage ?? "—", "—", "—"];
+      const dpsArr = Array.isArray(st.dps_by_star) ? st.dps_by_star : [st.dps ?? "—", "—", "—"];
+      const critPct = Math.round((Number(st.critChance) || 0.25) * 100);
+      const critMult = Math.round((Number(st.critMultiplier) || 1.4) * 100);
+      const manaStr = sk.mana_max != null ? `${sk.mana_start ?? 0} / ${sk.mana_max}` : "Nội tại";
+
+      const tripleSub = (arr) =>
+        arr
+          .slice(0, 3)
+          .map((v, i) => (i === starIdx ? `<strong>${escapeHtml(v)}</strong>` : escapeHtml(v)))
+          .join("/");
+
+      tabBodyHtml = `
+        <section class="champ-modal-section" aria-label="Bảng chỉ số chiến đấu ${star} sao của ${escapeHtml(name)}">
+          <div class="spell-upgrade-block">
+            ${renderDamagePillHtml(dmgType)}
+            <span>${escapeHtml(manaHint)}</span>
+          </div>
+          <div class="stat-grid-2col">
+            <div class="stat-cell" title="1★/2★/3★: ${escapeHtml(hpArr.join(" / "))}">
+              <span class="stat-label">Máu (HP)</span>
+              <span class="stat-value"><strong class="spell-tok--hp">${escapeHtml(hpArr[starIdx] ?? "—")}</strong> <small class="panel-meta">(${tripleSub(hpArr)})</small></span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">SMPT (AP)</span>
+              <span class="stat-value spell-tok--ap">${escapeHtml(st.ap ?? 100)}</span>
+            </div>
+            <div class="stat-cell" title="1★/2★/3★: ${escapeHtml(adArr.join(" / "))}">
+              <span class="stat-label">STVL (AD)</span>
+              <span class="stat-value"><strong class="spell-tok--ad">${escapeHtml(adArr[starIdx] ?? "—")}</strong> <small class="panel-meta">(${tripleSub(adArr)})</small></span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Tốc đánh (AS)</span>
+              <span class="stat-value spell-tok--as">${st.attackSpeed != null ? Number(st.attackSpeed).toFixed(2) : "—"}</span>
+            </div>
+            <div class="stat-cell" title="1★/2★/3★ DPS: ${escapeHtml(dpsArr.join(" / "))}">
+              <span class="stat-label">DPS cơ bản</span>
+              <span class="stat-value"><strong class="spell-tok--ad">${escapeHtml(dpsArr[starIdx] ?? "—")}</strong> <small class="panel-meta">(${tripleSub(dpsArr)})</small></span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Kháng phép (MR)</span>
+              <span class="stat-value spell-tok--mr">${st.magicResist != null ? Math.round(st.magicResist) : "—"}</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Giáp (Armor)</span>
+              <span class="stat-value spell-tok--armor">${st.armor != null ? Math.round(st.armor) : "—"}</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Năng lượng</span>
+              <span class="stat-value spell-tok--ap">${escapeHtml(manaStr)}</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Chí mạng</span>
+              <span class="stat-value">${critPct}% / ${critMult}%</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Tầm đánh</span>
+              <span class="stat-value">${renderRangeHexPipsHtml(champ.range ?? st.range ?? 1)}</span>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    dom.champModalBody.innerHTML = `
+      <div class="champ-modal-banner ${costClass(champ.cost)}">
+        <div class="champ-modal-banner-left">
+          <img
+            class="champ-modal-portrait ${costClass(champ.cost)}"
+            src="${escapeHtml(icons.src)}"
+            alt="${escapeHtml(name)}"
+            width="64"
+            height="64"
+            loading="lazy"
+            draggable="false"
+            ${onlineAttrs(icons)}
+          >
+          <div class="champ-modal-identity">
+            <h3 class="champ-modal-name">${escapeHtml(name)}${enLabel ? ` <span class="panel-meta">(${escapeHtml(enLabel)})</span>` : ""}</h3>
+            <div class="champ-modal-meta-row">
+              <span class="tt-cost ${costClass(champ.cost)}">${escapeHtml(champ.cost)} vàng</span>
+              <span class="champ-role-pill" title="${escapeHtml(manaHint)}">${escapeHtml(roleVi)}</span>
+              ${renderDamagePillHtml(dmgType)}
+              ${champ.is_unlockable ? '<span class="champ-role-pill">🔓 Tướng mở khóa</span>' : ""}
+            </div>
+            <div class="champ-modal-meta-row">${traitBadgesHtml}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="champ-modal-content">
+        <div class="champ-tabs">
+          <div class="champ-tabs-group" role="tablist" aria-label="Chuyển tab Kỹ năng và Chỉ số">
+            <button
+              type="button"
+              class="champ-tab-btn${activeTab === "ability" ? " is-active" : ""}"
+              role="tab"
+              data-modal-tab="ability"
+              aria-selected="${activeTab === "ability" ? "true" : "false"}"
+            >
+              Kỹ năng
+            </button>
+            <button
+              type="button"
+              class="champ-tab-btn${activeTab === "stats" ? " is-active" : ""}"
+              role="tab"
+              data-modal-tab="stats"
+              aria-selected="${activeTab === "stats" ? "true" : "false"}"
+            >
+              Chỉ số
+            </button>
+          </div>
+
+          <div class="star-switcher" role="group" aria-label="Chọn cấp sao tướng">
+            ${starBtnsHtml}
+          </div>
+        </div>
+
+        ${tabBodyHtml}
+      </div>
+    `;
+  }
+
+  // Pin-to-Play Sticky HUD (#pinned-comp-hud)
+  function pinComp(compId) {
+    if (!compId) return;
+    if (state.pinnedCompId === compId) {
+      unpinComp();
+      return;
+    }
+    const comp = findCompById(compId);
+    if (!comp) return;
+    state.pinnedCompId = comp.id;
+    state.pinnedHudCollapsed = false;
+    saveStrPref(PINNED_COMP_STORAGE_KEY, comp.id);
+    renderPinnedCompHud();
+    if (state.activeRoute === "tier-list") renderTierList();
+    if (state.activeRoute === "builder") renderCompsList();
+    if (state.activeRoute === "comp-detail" && state.routeCompId) renderCompDetailPage(state.routeCompId);
+    showSyncToast(`Đã ghim đội hình "${comp.name}" để theo dõi khi đánh!`);
+  }
+
+  function unpinComp() {
+    state.pinnedCompId = "";
+    saveStrPref(PINNED_COMP_STORAGE_KEY, "");
+    renderPinnedCompHud();
+    if (state.activeRoute === "tier-list") renderTierList();
+    if (state.activeRoute === "builder") renderCompsList();
+    if (state.activeRoute === "comp-detail" && state.routeCompId) renderCompDetailPage(state.routeCompId);
+  }
+
+  function renderPinnedCompHud() {
+    if (!dom.pinnedCompHud) return;
+    if (!state.pinnedCompId) {
+      dom.pinnedCompHud.hidden = true;
+      dom.pinnedCompHud.innerHTML = "";
+      return;
+    }
+    const rawComp = findCompById(state.pinnedCompId);
+    if (!rawComp) {
+      dom.pinnedCompHud.hidden = true;
+      return;
+    }
+    const comp = enrichCompClientFallback(rawComp);
+    const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
+    const tpCode = buildTeamPlannerCode(comp.champions || [], comp.team_planner_code);
+    const carries = Object.entries(comp.core_items || {})
+      .sort((a, b) => (b[1]?.length || 0) - (a[1]?.length || 0))
+      .slice(0, 3);
+
+    const carriesHtml = carries
+      .map(([cid, items]) => {
+        const ch = resolveChamp(cid);
+        const cName = ch ? champDisplayName(ch) : cid;
+        const cIcons = getEntityIcons(ch, "champions", cid);
+        const itemImgs = (items || [])
+          .slice(0, 3)
+          .map((iid) => {
+            const it = resolveItem(iid);
+            const iName = it ? itemDisplayName(it) : iid;
+            const iIcons = getEntityIcons(it, "items", iid);
+            return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+          })
+          .join("");
+        return `
+          <div class="pinned-hud-carry" data-open-champ-modal="${escapeHtml(ch?.id || cid)}" title="Xem chi tiết ${escapeHtml(cName)}">
+            <img class="pinned-hud-avatar ${costClass(ch?.cost || 1)}" src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>
+            <div class="pinned-hud-items">${itemImgs}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    dom.pinnedCompHud.classList.toggle("pinned-hud--collapsed", state.pinnedHudCollapsed);
+    dom.pinnedCompHud.hidden = false;
+    dom.pinnedCompHud.innerHTML = `
+      <div class="pinned-hud-head">
+        <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(normalizeCompTier(comp.tier))}</span>
+        <a href="${escapeHtml(routeHref(compRoute))}" data-route="${escapeHtml(compRoute)}" class="pinned-hud-title">${escapeHtml(comp.name)}</a>
+        <span class="pinned-hud-ps">${escapeHtml(comp.playstyle || "")}</span>
+        ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid", { short: true })}
+      </div>
+      <div class="pinned-hud-carries">${carriesHtml}</div>
+      <div class="pinned-hud-actions">
+        ${
+          tpCode
+            ? `<button type="button" class="btn btn-sm btn-team-code" data-copy-team-code-raw="${escapeHtml(tpCode)}" data-copy-team-label="${escapeHtml(comp.name)}" aria-label="Sao chép mã Team Planner ${escapeHtml(comp.name)}">Chép mã</button>`
+            : ""
+        }
+        <a href="${escapeHtml(routeHref(compRoute))}" data-route="${escapeHtml(compRoute)}" class="btn btn-sm btn-primary" aria-label="Mở hướng dẫn chi tiết ${escapeHtml(comp.name)}">Mở bài</a>
+        <button type="button" class="btn btn-sm" data-pinned-toggle-collapse aria-label="${state.pinnedHudCollapsed ? "Mở rộng thanh ghim" : "Thu gọn thanh ghim"}">
+          ${state.pinnedHudCollapsed ? "▲" : "▼"}
+        </button>
+        <button type="button" class="btn btn-sm btn-danger-outline" data-unpin-comp aria-label="Bỏ ghim đội hình ${escapeHtml(comp.name)}">✕</button>
+      </div>
+    `;
   }
 
   // ==========================================================================
@@ -3566,6 +5564,7 @@
 
   function renderTierList() {
     if (!dom.tierListContainer) return;
+    syncBoardPreferenceButtons();
 
     if (state.isLoadingInitial) {
       dom.tierListContainer.innerHTML = Array.from({ length: 4 })
@@ -3575,7 +5574,7 @@
       return;
     }
 
-    const allComps = state.baseComps || [];
+    const allComps = (state.baseComps || []).map((c) => enrichCompClientFallback(c));
     const tierCounts = { all: allComps.length, S: 0, A: 0, B: 0, C: 0 };
     for (const c of allComps) {
       const t = normalizeCompTier(c.tier);
@@ -3595,6 +5594,11 @@
       btn.setAttribute("aria-pressed", state.playstyleFilter === ps ? "true" : "false");
     }
 
+    for (const btn of dom.tierDamageFilterBtns) {
+      const dmg = btn.dataset.dmg || "all";
+      btn.setAttribute("aria-pressed", state.tierDamageFilter === dmg ? "true" : "false");
+    }
+
     const qNorm = normalizeText(state.tierSearch);
     const filtered = allComps.filter((comp) => {
       const t = normalizeCompTier(comp.tier);
@@ -3611,6 +5615,11 @@
         return false;
       }
 
+      if (state.tierDamageFilter !== "all") {
+        const dpTag = String(comp.damage_profile?.tag || "hybrid").toLowerCase();
+        if (dpTag !== state.tierDamageFilter) return false;
+      }
+
       if (qNorm) {
         const champText = (comp.champions || [])
           .map((cid) => {
@@ -3619,7 +5628,10 @@
           })
           .join(" ");
         const traitText = (comp.traits || []).map((tr) => `${tr.name} ${tr.id}`).join(" ");
-        const hay = normalizeText(`${comp.name} ${comp.id} ${ps.label} ${champText} ${traitText}`);
+        const dmgLabel = damageTypeMeta(comp.damage_profile?.tag || "hybrid").label;
+        const hay = normalizeText(
+          `${comp.name} ${comp.id} ${comp.playstyle || ps.label} ${comp.difficulty || ""} ${dmgLabel} ${champText} ${traitText}`
+        );
         if (!hay.includes(qNorm)) return false;
       }
       return true;
@@ -3643,6 +5655,7 @@
         resetBtn.addEventListener("click", () => {
           state.tierFilter = "all";
           state.playstyleFilter = "all";
+          state.tierDamageFilter = "all";
           state.tierSearch = "";
           if (dom.tierSearch) dom.tierSearch.value = "";
           if (dom.clearTierSearchBtn) dom.clearTierSearchBtn.hidden = true;
@@ -3662,6 +5675,76 @@
     const fallbackPatch = getCurrentPatchLabel();
     const groupsHtml = [];
 
+    const renderTierUnitTile = (cid, comp, starSet, coreMap) => {
+      const champ = resolveChamp(cid);
+      const resolvedId = champ?.id || cid;
+      const cName = champ ? champDisplayName(champ) : cid;
+      const cost = champ?.cost || 1;
+      const cIcons = getEntityIcons(champ, "champions", cid);
+      const cItems = coreMap[cid] || (champ && coreMap[champ.id]) || [];
+      const roleTier = classifyRole(champ);
+      const isTank = roleTier === 0;
+      const isCarry = cItems.length >= 2 && !isTank;
+      const isMainTank = cItems.length >= 2 && isTank;
+      const showThreeStar = starSet.has(cid) || starSet.has(resolvedId);
+
+      const itemImgs = cItems
+        .slice(0, 3)
+        .map((iid) => {
+          const it = resolveItem(iid);
+          const iName = it ? itemDisplayName(it) : iid;
+          const iIcons = getEntityIcons(it, "items", iid);
+          return `
+            <img
+              src="${escapeHtml(iIcons.src)}"
+              alt="${escapeHtml(iName)}"
+              title="${escapeHtml(iName)}"
+              width="17"
+              height="17"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(iIcons)}
+            >
+          `;
+        })
+        .join("");
+
+      let roleBadgeHtml = "";
+      if (champ?.is_unlockable) {
+        roleBadgeHtml = '<span class="unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
+      } else if (isCarry) {
+        roleBadgeHtml = '<span class="unit-role-badge--carry" title="Chủ lực chính">⚔</span>';
+      } else if (isMainTank) {
+        roleBadgeHtml = '<span class="unit-role-badge--tank" title="Chống chịu chính">🛡</span>';
+      }
+
+      return `
+        <div
+          class="ta-unit-tile${isCarry || isMainTank ? " is-carry" : ""}"
+          data-champ-id="${escapeHtml(resolvedId)}"
+          tabindex="0"
+          role="button"
+          aria-label="${escapeHtml(cName)} (${cost} vàng)${showThreeStar ? ", Ưu tiên 3 sao" : ""} — nhấn xem chi tiết"
+        >
+          <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${cost} vàng)">
+            <img
+              src="${escapeHtml(cIcons.src)}"
+              alt="${escapeHtml(cName)}"
+              width="48"
+              height="48"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(cIcons)}
+            >
+            ${showThreeStar ? '<span class="unit-stars-badge ta-carry-stars" aria-label="3 sao">★★★</span>' : ""}
+            ${roleBadgeHtml}
+          </div>
+          ${itemImgs ? `<div class="ta-unit-items">${itemImgs}</div>` : ""}
+          <span class="ta-unit-name">${escapeHtml(cName)}</span>
+        </div>
+      `;
+    };
+
     for (const tierKey of TIER_GROUP_ORDER) {
       const tierComps = sortCompsInTier(grouped.get(tierKey) || [], state.tierSort);
       if (!tierComps.length) continue;
@@ -3672,103 +5755,57 @@
           const ps = inferCompPlaystyle(comp);
           const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
           const isExpanded = state.expandedTierCompIds.has(comp.id);
+          const isPinned = state.pinnedCompId === comp.id;
           const coreMap = comp.core_items || {};
+          const starSet = new Set(comp.star_targets || []);
+          const sortedTraits = normalizeAndSortTraitSummaries(comp.traits || []);
 
-          // Order units: carries with most core items first, then higher cost
+          // Order units: carries/main tanks with most core items first, then star targets, then cost DESC
           const orderedChamps = (comp.champions || []).slice().sort((a, b) => {
             const ca = resolveChamp(a);
             const cb = resolveChamp(b);
             const itemsA = (coreMap[a] || (ca && coreMap[ca.id]) || []).length;
             const itemsB = (coreMap[b] || (cb && coreMap[cb.id]) || []).length;
             if (itemsB !== itemsA) return itemsB - itemsA;
+            const starA = starSet.has(a) || (ca && starSet.has(ca.id)) ? 1 : 0;
+            const starB = starSet.has(b) || (cb && starSet.has(cb.id)) ? 1 : 0;
+            if (starB !== starA) return starB - starA;
             return (cb?.cost || 1) - (ca?.cost || 1);
           });
 
-          const unitsHtml = orderedChamps
-            .map((cid) => {
-              const champ = resolveChamp(cid);
-              const cName = champ ? champDisplayName(champ) : cid;
-              const cost = champ?.cost || 1;
-              const cIcons = getEntityIcons(champ, "champions", cid);
-              const cItems = coreMap[cid] || (champ && coreMap[champ.id]) || [];
-              const isCarry = cItems.length >= 2;
-              const showThreeStar = ps.key === "reroll" && cost <= 3 && cItems.length >= 2;
+          // Split into Core vs Flex units cleanly (Core = carries + star targets + main synergy core; Flex = cap/flex slots)
+          let coreUnits = orderedChamps;
+          let flexUnits = [];
+          if (orderedChamps.length >= 6) {
+            const coreCount = Math.min(orderedChamps.length - 2, Math.max(5, Object.keys(coreMap).length + 2));
+            if (coreCount < orderedChamps.length) {
+              coreUnits = orderedChamps.slice(0, coreCount);
+              flexUnits = orderedChamps.slice(coreCount);
+            }
+          }
 
-              const itemImgs = cItems
-                .slice(0, 3)
-                .map((iid) => {
-                  const it = resolveItem(iid);
-                  const iName = it ? itemDisplayName(it) : iid;
-                  const iIcons = getEntityIcons(it, "items", iid);
-                  return `
-                    <img
-                      src="${escapeHtml(iIcons.src)}"
-                      alt="${escapeHtml(iName)}"
-                      title="${escapeHtml(iName)}"
-                      width="17"
-                      height="17"
-                      loading="lazy"
-                      draggable="false"
-                      ${onlineAttrs(iIcons)}
-                    >
-                  `;
-                })
-                .join("");
+          const coreUnitsHtml = coreUnits.map((cid) => renderTierUnitTile(cid, comp, starSet, coreMap)).join("");
+          const flexUnitsHtml = flexUnits.map((cid) => renderTierUnitTile(cid, comp, starSet, coreMap)).join("");
 
-              return `
-                <div class="ta-unit-tile${isCarry ? " is-carry" : ""}" data-champ-id="${escapeHtml(champ?.id || cid)}">
-                  <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${cost} vàng)">
-                    <img
-                      src="${escapeHtml(cIcons.src)}"
-                      alt="${escapeHtml(cName)}"
-                      width="48"
-                      height="48"
-                      loading="lazy"
-                      draggable="false"
-                      ${onlineAttrs(cIcons)}
-                    >
-                    ${showThreeStar ? '<span class="ta-carry-stars" aria-label="3 sao">★★★</span>' : ""}
-                  </div>
-                  ${itemImgs ? `<div class="ta-unit-items">${itemImgs}</div>` : ""}
-                  <span class="ta-unit-name">${escapeHtml(cName)}</span>
-                </div>
-              `;
-            })
-            .join("");
+          const rosterContentHtml = flexUnits.length
+            ? `
+              <div class="ta-roster-group">${coreUnitsHtml}</div>
+              <div class="ta-roster-divider" aria-hidden="true"><span>Flex</span></div>
+              <div class="ta-roster-group">${flexUnitsHtml}</div>
+            `
+            : `<div class="ta-roster-group">${coreUnitsHtml}</div>`;
 
-          const traitsMiniHtml = (comp.traits || [])
-            .filter((tr) => tr.active_breakpoint != null || (tr.count || 0) >= 2)
-            .slice(0, 3)
-            .map((tr) => {
-              const tMeta = resolveTrait(tr.id);
-              const tIcons = getEntityIcons(
-                {
-                  id: tr.id || tMeta?.id,
-                  icon_url: tr.icon_url || tMeta?.icon_url,
-                  online_icon_url: tr.online_icon_url || tMeta?.online_icon_url,
-                },
-                "traits",
-                tr.id
-              );
-              return `
-                <span class="ta-trait-chip">
-                  <img
-                    src="${escapeHtml(tIcons.src)}"
-                    alt="${escapeHtml(tr.name)}"
-                    width="14"
-                    height="14"
-                    loading="lazy"
-                    draggable="false"
-                    ${onlineAttrs(tIcons)}
-                  >
-                  <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
-                </span>
-              `;
-            })
+          const traitsMiniHtml = sortedTraits
+            .filter((tr) => tr.active_breakpoint != null || tr.style > 0)
+            .slice(0, 4)
+            .map((tr) => renderTraitChipHexHtml(tr, { compact: true }))
             .join("");
 
           const avgVal = Number(comp.avg_placement);
           const avgCls = Number.isFinite(avgVal) && avgVal <= 4.25 ? "ta-stat-v is-good" : "ta-stat-v";
+          const diffLabel = comp.difficulty || "Trung bình";
+          const diffCls =
+            diffLabel === "Dễ" ? "diff-easy" : diffLabel === "Khó" ? "diff-hard" : "diff-med";
 
           const expandHtml = isExpanded
             ? (() => {
@@ -3781,7 +5818,7 @@
                     const tagTxt = b ? b.text : c.avoidItems.length ? `Tránh ${c.avoidItems[0].name}` : "";
                     const tagCls = b ? (b.kind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(b.kind)}`) : "kb-tip-badge kb-badge-danger";
                     return `
-                      <span class="ta-kb-pill" data-champ-id="${escapeHtml(c.champion_id)}" title="${escapeHtml(c.champion_name)}: ${escapeHtml(c.oneLiner)}">
+                      <span class="ta-kb-pill" data-champ-id="${escapeHtml(c.champion_id)}" data-open-champ-modal="${escapeHtml(c.champion_id)}" title="${escapeHtml(c.champion_name)}: ${escapeHtml(c.oneLiner)}">
                         ${renderKbIconImg({ id: c.champion_id, name: c.champion_name, cost: c.cost, icon_url: c.icon_url, online_icon_url: c.online_icon_url }, "champions", 20)}
                         <strong>${escapeHtml(c.champion_name)}</strong>
                         ${tagTxt ? `<span class="${tagCls}">${escapeHtml(tagTxt)}</span>` : ""}
@@ -3789,11 +5826,19 @@
                     `;
                   })
                   .join("");
+                const whenBulletsHtml =
+                  Array.isArray(comp.when_to_play) && comp.when_to_play.length
+                    ? `<ul class="ta-expand-bullets">${comp.when_to_play
+                        .slice(0, 3)
+                        .map((b) => `<li>${escapeHtml(b)}</li>`)
+                        .join("")}</ul>`
+                    : "";
                 return `
                   <div class="ta-expand-body">
                     <div class="ta-expand-box">
-                      <h4 class="ta-expand-title">Cách đánh &amp; Đầu trận</h4>
+                      <h4 class="ta-expand-title">Điều kiện vào bài &amp; Đầu trận</h4>
                       <p class="ta-expand-text">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
+                      ${whenBulletsHtml}
                       ${champPills ? `<div class="ta-kb-pills-row">${champPills}</div>` : ""}
                     </div>
                     <div class="ta-expand-box">
@@ -3820,14 +5865,17 @@
                     </a>
                   </div>
                   <div class="ta-tags-row">
-                    <span class="ta-playstyle-pill ${escapeHtml(ps.badgeCls)}">${escapeHtml(ps.label)}</span>
+                    <span class="ta-playstyle-pill ${escapeHtml(ps.badgeCls)}">${escapeHtml(comp.playstyle || ps.label)}</span>
+                    <span class="ta-difficulty-pill ${diffCls}">${escapeHtml(diffLabel)}</span>
+                    ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid", { short: true })}
                     <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
                   </div>
+                  ${renderDamageSplitBarHtml(comp.damage_profile, { showLegend: true })}
                   ${traitsMiniHtml ? `<div class="ta-traits-mini">${traitsMiniHtml}</div>` : ""}
                 </div>
 
                 <div class="ta-roster-strip" aria-label="Đội hình tướng và trang bị chuẩn của ${escapeHtml(comp.name)}">
-                  ${unitsHtml}
+                  ${rosterContentHtml}
                 </div>
 
                 <div class="ta-row-right">
@@ -3857,7 +5905,17 @@
                       aria-label="Sao chép mã Team Planner đội hình ${escapeHtml(comp.name)} để dán thẳng vào game TFT"
                       title="Sao chép mã Team Planner (dán thẳng vào game ĐTCL)"
                     >
-                      Mã Team
+                      Chép mã
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-pin-comp${isPinned ? " is-active" : ""}"
+                      data-pin-comp="${escapeHtml(comp.id)}"
+                      aria-pressed="${isPinned ? "true" : "false"}"
+                      aria-label="${isPinned ? "Bỏ ghim đội hình" : "Ghim đội hình để theo dõi"} ${escapeHtml(comp.name)}"
+                      title="Ghim đội hình lên thanh theo dõi nhanh khi đang chơi"
+                    >
+                      ${isPinned ? "Đã ghim" : "Ghim"}
                     </button>
                     <button
                       type="button"
@@ -3913,8 +5971,82 @@
     dom.tierListContainer.innerHTML = groupsHtml.join("");
   }
 
-  function renderStaticHexBoardHtml(comp, kbData = null) {
-    const slots = buildCompPreviewPositions(comp);
+  function getCompStageBoardData(comp, stage = "final", mirrored = false) {
+    enrichCompClientFallback(comp);
+    let slots = Array(BOARD_SIZE).fill(null);
+
+    if (stage === "early" && comp.early_board && Object.keys(comp.early_board).length) {
+      for (const [cidRaw, idxRaw] of Object.entries(comp.early_board)) {
+        const ch = resolveChamp(cidRaw);
+        const cid = ch ? ch.id : cidRaw;
+        const idx = Number(idxRaw);
+        if (Number.isInteger(idx) && idx >= 0 && idx < BOARD_SIZE && !slots[idx]) {
+          slots[idx] = cid;
+        }
+      }
+    } else if (stage === "mid" && comp.mid_board && Object.keys(comp.mid_board).length) {
+      for (const [cidRaw, idxRaw] of Object.entries(comp.mid_board)) {
+        const ch = resolveChamp(cidRaw);
+        const cid = ch ? ch.id : cidRaw;
+        const idx = Number(idxRaw);
+        if (Number.isInteger(idx) && idx >= 0 && idx < BOARD_SIZE && !slots[idx]) {
+          slots[idx] = cid;
+        }
+      }
+    } else {
+      slots = buildCompPreviewPositions(comp);
+    }
+
+    if (mirrored) {
+      slots = mirrorSlotsArray(slots);
+    }
+
+    const champIds = Array.from(new Set(slots.filter(Boolean)));
+    const coreMap = comp.core_items || {};
+    const itemMap = new Map();
+    const stageItems = [];
+
+    for (const cid of champIds) {
+      let cItems = coreMap[cid] || [];
+      if (!cItems.length && stage !== "final" && Array.isArray(comp.item_holders)) {
+        const holder = comp.item_holders.find((h) => (resolveChamp(h.early_champ)?.id || h.early_champ) === cid);
+        if (holder && Array.isArray(holder.items)) {
+          cItems = holder.items;
+        }
+      }
+      if (cItems.length) {
+        const sliced = cItems.slice(0, 3);
+        itemMap.set(cid, sliced);
+        stageItems.push(...sliced);
+      }
+    }
+
+    const traits =
+      stage === "final" && Array.isArray(comp.traits) && comp.traits.length
+        ? normalizeAndSortTraitSummaries(comp.traits)
+        : computeLocalTraits(champIds, false);
+
+    const utility = computeUtilityCoverage(champIds, stageItems);
+    const tpCode =
+      stage === "final"
+        ? buildTeamPlannerCode(comp.champions || champIds, comp.team_planner_code)
+        : buildTeamPlannerCode(champIds);
+
+    return { slots, champIds, itemMap, traits, utility, tpCode };
+  }
+
+  function renderStaticHexBoardHtml(comp, opts = {}) {
+    const normalizedOpts = opts && opts.hexBadgeByChamp ? { kbData: opts } : (opts || {});
+    const kbData = normalizedOpts.kbData || null;
+    const stage = normalizedOpts.stage || "final";
+    const mirrored = Boolean(normalizedOpts.mirrored);
+    const showCoords = normalizedOpts.showCoords !== undefined ? Boolean(normalizedOpts.showCoords) : state.showHexCoords;
+    const hideNames = normalizedOpts.hideNames !== undefined ? Boolean(normalizedOpts.hideNames) : state.hideUnitNames;
+    const highlightedHexes = normalizedOpts.highlightedHexes instanceof Set ? normalizedOpts.highlightedHexes : null;
+    const stageData = normalizedOpts.stageData || getCompStageBoardData(comp, stage, mirrored);
+    const { slots, itemMap } = stageData;
+    const starSet = new Set(comp.star_targets || []);
+
     const rowsHtml = [];
     for (let r = 0; r < BOARD_ROWS; r += 1) {
       const rowRoleClass = r <= 1 ? "hex-cell--front" : "hex-cell--back";
@@ -3922,21 +6054,39 @@
       const cellsHtml = [];
       for (let c = 0; c < BOARD_COLS; c += 1) {
         const idx = r * BOARD_COLS + c;
+        const coord = hexIndexToCoord(idx);
         const cid = slots[idx];
         const champ = cid ? resolveChamp(cid) : null;
         const cellClasses = ["hex-cell", rowRoleClass];
+        if (highlightedHexes && highlightedHexes.has(idx)) {
+          cellClasses.push("hex-cell--highlight");
+        }
         let inner = "";
+        let overlayHtml = "";
         if (champ) {
           cellClasses.push("is-occupied", costClass(champ.cost));
           const name = champDisplayName(champ);
           const icons = getEntityIcons(champ, "champions", champ.id);
           const hexInfo = kbData?.hexBadgeByChamp?.get(champ.id) || null;
           const titleText = hexInfo
-            ? `${name} (${champ.cost} vàng) · Xếp ô: ${hexInfo.full}`
-            : `${name} (${champ.cost} vàng)`;
+            ? `${name} (${champ.cost} vàng) · Ô ${coord} · Xếp ô: ${hexInfo.full}`
+            : `${name} (${champ.cost} vàng) · Ô ${coord}`;
+          const cItems = itemMap.get(champ.id) || [];
+          const showThreeStar = stage !== "early" && (starSet.has(champ.id) || starSet.has(cid));
+          const roleTier = classifyRole(champ);
+          const isTank = roleTier === 0;
+          const isCarry = cItems.length >= 2 && !isTank;
+          const isMainTank = cItems.length >= 2 && isTank;
+
           inner = `
-            <div class="static-hex-unit" data-champ-id="${escapeHtml(champ.id)}" title="${escapeHtml(titleText)}">
-              ${hexInfo ? `<span class="hex-kb-tag">${escapeHtml(hexInfo.short)}</span>` : ""}
+            <div
+              class="static-hex-unit"
+              data-champ-id="${escapeHtml(champ.id)}"
+              tabindex="0"
+              role="button"
+              title="${escapeHtml(titleText)}"
+              aria-label="${escapeHtml(name)} (${champ.cost} vàng) tại ô ${coord} — nhấn xem chi tiết"
+            >
               <img
                 src="${escapeHtml(icons.src)}"
                 alt="${escapeHtml(name)}"
@@ -3949,18 +6099,108 @@
               <span class="hex-unit-name">${escapeHtml(name)}</span>
             </div>
           `;
+
+          if (showThreeStar) {
+            overlayHtml += '<span class="hex-unit-stars" aria-label="Ưu tiên 3 sao">★★★</span>';
+          }
+          if (champ.is_unlockable) {
+            overlayHtml += '<span class="hex-unit-role unit-unlock-badge" title="Tướng mở khóa">🔓</span>';
+          } else if (isCarry) {
+            overlayHtml += '<span class="hex-unit-role unit-role-badge--carry" title="Chủ lực">⚔</span>';
+          } else if (isMainTank) {
+            overlayHtml += '<span class="hex-unit-role unit-role-badge--tank" title="Chống chịu chính">🛡</span>';
+          }
+          if (cItems.length) {
+            const itemsImgs = cItems
+              .slice(0, 3)
+              .map((iid) => {
+                const it = resolveItem(iid);
+                const iName = it ? itemDisplayName(it) : iid;
+                const iIcons = getEntityIcons(it, "items", iid);
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+              })
+              .join("");
+            overlayHtml += `<div class="hex-unit-items">${itemsImgs}</div>`;
+          }
         }
         cellsHtml.push(`
-          <div class="${cellClasses.join(" ")}">
+          <div class="${cellClasses.join(" ")}" data-hex-index="${idx}" data-coord="${coord}"${champ ? ` data-champ-id="${escapeHtml(champ.id)}"` : ""}>
             <div class="hex-outer">
               <div class="hex-inner">${inner}</div>
             </div>
+            <span class="hex-coord-label" aria-hidden="true">${coord}</span>
+            ${overlayHtml}
           </div>
         `);
       }
       rowsHtml.push(`<div class="${rowCls}">${cellsHtml.join("")}</div>`);
     }
-    return `<div class="comp-detail-hex-wrap"><div class="hex-board" aria-label="Sơ đồ xếp vị trí 4x7 đề xuất cho ${escapeHtml(comp.name)}">${rowsHtml.join("")}</div></div>`;
+
+    const boardCls = [
+      "hex-board",
+      "comp-hex-board",
+      showCoords ? "board-show-coords" : "",
+      hideNames ? "hide-unit-names" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    return `<div class="comp-detail-hex-wrap"><div class="${boardCls}" aria-label="Sơ đồ xếp vị trí 4x7 đề xuất cho ${escapeHtml(comp.name)}">${rowsHtml.join("")}</div></div>`;
+  }
+
+  function buildCompTempoSteps(comp, streakMode = "win") {
+    const psNorm = normalizeText(comp.playstyle || "");
+    const isReroll = streakMode === "reroll" || psNorm.includes("reroll");
+    const isFast9 = psNorm.includes("fast 9");
+
+    if (streakMode === "reroll") {
+      const targetLvl = psNorm.includes("lv5") ? 5 : psNorm.includes("lv7") ? 7 : 6;
+      return [
+        { level: "Lv4", stage: "2-1", gold: "Không mua XP", note: "Giữ chuỗi thua/tích lợi tức sớm, nhặt tướng khung reroll.", isRoll: false },
+        { level: "Lv5", stage: "3-1", gold: "50g+", note: targetLvl === 5 ? "Slow-roll >50g tìm chủ lực 1 vàng lên 3★." : "Tích đủ 50 vàng lợi tức, không xả sớm.", isRoll: targetLvl === 5 },
+        { level: "Lv6", stage: "3-2", gold: "50g+", note: targetLvl === 6 ? "Slow-roll giữ >50g tìm chủ lực 2 vàng lên 3★!" : "Ổn định khung 2★ và tiếp tục giữ kinh tế.", isRoll: targetLvl === 6 },
+        { level: "Lv7", stage: "4-1", gold: "30g–50g", note: targetLvl === 7 ? "Slow-roll chủ lực 3 vàng 3★, xả dứt điểm khi còn 2-3 con." : "Lên cấp kẹp thêm mốc tộc/hệ sau khi hoàn thành 3★.", isRoll: targetLvl === 7 },
+        { level: "Lv8", stage: "5-1", gold: "20g+", note: "Hoàn thiện khung cuối trận & kẹp tướng 5 vàng tăng trần sức mạnh.", isRoll: false },
+      ];
+    }
+
+    if (streakMode === "lose") {
+      return [
+        { level: "Lv4", stage: "2-3", gold: "10g–20g", note: "Đánh chuỗi thua 5 trận đầu, ưu tiên chọn mảnh đồ chuẩn ở vòng đi chợ 2-4.", isRoll: false },
+        { level: "Lv5", stage: "2-7", gold: "30g+", note: "Giữ chuỗi thua sạch đến Người Đá, tích lợi tức tối đa.", isRoll: false },
+        { level: "Lv6", stage: "3-2", gold: "50g", note: "Lên cấp 6 nhẹ nhàng, có thể roll 1-2 lượt giữ máu nếu lobby đánh mạnh.", isRoll: false },
+        { level: "Lv7", stage: "3-5 / 4-1", gold: "40g+", note: "Lên cấp 7 bằng lượng vàng chuỗi thua vượt trội lobby.", isRoll: false },
+        { level: "Lv8", stage: "4-1 / 4-2", gold: "Roll 30g+", note: "Roll sớm ở 4-1/4-2 tìm khung chủ lực 4 vàng 2★ để lật kèo!", isRoll: true },
+        { level: "Lv9", stage: "5-5", gold: "20g+", note: "Tích lại kinh tế sau khi ổn định để lên 9 hoàn thiện bài.", isRoll: false },
+      ];
+    }
+
+    if (Array.isArray(comp.level_up_plan) && comp.level_up_plan.length >= 3) {
+      return comp.level_up_plan.map((step) => {
+        const blob = normalizeText(`${step.level || ""} ${step.gold_plan || ""} ${step.notes || ""}`);
+        const isRoll =
+          blob.includes("roll") ||
+          blob.includes("on dinh") ||
+          (isFast9 && String(step.level || "").includes("9")) ||
+          (!isFast9 && !isReroll && String(step.level || "").includes("8"));
+        return {
+          level: String(step.level || "").startsWith("Lv") ? step.level : `Lv${step.level}`,
+          stage: step.stage || "—",
+          gold: step.gold_plan || "50g+",
+          note: step.notes || "Giữ nhịp độ lobby.",
+          isRoll,
+        };
+      });
+    }
+
+    return [
+      { level: "Lv4", stage: "2-1", gold: "4g–10g", note: "Lên cấp sớm ghép đồ giữ chuỗi thắng & máu cao.", isRoll: false },
+      { level: "Lv5", stage: "2-5", gold: "10g+", note: "Kẹp thêm kích hệ phụ duy trì chuỗi thắng vòng 2.", isRoll: false },
+      { level: "Lv6", stage: "3-2", gold: "30g+", note: "Lên 6 bổ sung chống chịu tuyến đầu, giữ lợi tức 30–50g.", isRoll: false },
+      { level: "Lv7", stage: "3-5 / 4-1", gold: "50g+", note: "Tích tiền chuẩn bị xả ở vòng 4-2.", isRoll: false },
+      { level: "Lv8", stage: "4-2", gold: "Roll 30g+", note: "Roll ổn định khung bài & chủ lực 4 vàng 2★!", isRoll: !isFast9 },
+      { level: "Lv9", stage: "5-2", gold: "20g+", note: "Lên cấp 9 kẹp tướng 5 vàng chạm trần sức mạnh.", isRoll: isFast9 },
+    ];
   }
 
   function renderCompDetailPage(compId) {
@@ -3971,8 +6211,8 @@
       return;
     }
 
-    const comp = findCompById(compId);
-    if (!comp) {
+    const rawComp = findCompById(compId);
+    if (!rawComp) {
       if (dom.compBreadcrumbName) dom.compBreadcrumbName.textContent = "Không tìm thấy bài đấu";
       dom.compDetailContent.innerHTML = `
         <div class="empty-state">
@@ -3985,7 +6225,18 @@
       return;
     }
 
+    const comp = enrichCompClientFallback(rawComp);
+    const isNewComp = state.routeCompId !== comp.id;
     state.routeCompId = comp.id;
+    if (isNewComp) {
+      state.compDetailStage = "final";
+      state.compDetailMirrored = false;
+      state.compDetailLockedTipKey = null;
+      state.compDetailHighlightedHexes.clear();
+      const psLow = normalizeText(comp.playstyle || "");
+      state.compDetailStreakMode = psLow.includes("reroll") ? "reroll" : "win";
+    }
+
     updateDocumentTitle();
     if (dom.compBreadcrumbName) {
       dom.compBreadcrumbName.textContent = comp.name;
@@ -3995,34 +6246,125 @@
     const compPatch = comp.patch || getCurrentPatchLabel();
     const tierKey = normalizeCompTier(comp.tier);
     const kbData = analyzeCompWithKb(comp);
+    const isPinned = state.pinnedCompId === comp.id;
+    const diffLabel = comp.difficulty || "Trung bình";
+    const diffCls = diffLabel === "Dễ" ? "diff-easy" : diffLabel === "Khó" ? "diff-hard" : "diff-med";
 
-    const traitsHtml = (comp.traits || [])
-      .map((tr) => {
-        const meta = resolveTrait(tr.id);
-        const tIcons = getEntityIcons(
-          {
-            id: tr.id || meta?.id,
-            icon_url: tr.icon_url || meta?.icon_url,
-            online_icon_url: tr.online_icon_url || meta?.online_icon_url,
-          },
-          "traits",
-          tr.id
-        );
-        return `
-          <span class="comp-trait-pill${tr.active_breakpoint ? " is-active" : ""}">
-            <img
-              src="${escapeHtml(tIcons.src)}"
-              alt="${escapeHtml(tr.name)}"
-              width="16"
-              height="16"
-              loading="lazy"
-              draggable="false"
-              ${onlineAttrs(tIcons)}
-            >
-            <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
-          </span>
-        `;
-      })
+    // Active stage board + dynamically recomputed sorted hex traits + live utility coverage!
+    const activeStage = state.compDetailStage || "final";
+    const isMirrored = Boolean(state.compDetailMirrored);
+    const stageData = getCompStageBoardData(comp, activeStage, isMirrored);
+    const stageTraitsHtml = stageData.traits.map((tr) => renderTraitChipHexHtml(tr, { compact: false })).join("");
+
+    // Prep Module 1: When to Play
+    const whenToPlayHtml = (comp.when_to_play || [])
+      .map((line) => `<li class="prep-when-item">${escapeHtml(line)}</li>`)
+      .join("");
+
+    // Prep Module 2: Item Holders Transfer (Early -> Late Carry)
+    const itemHoldersHtml = (comp.item_holders || []).length
+      ? (comp.item_holders || [])
+          .map((h) => {
+            const earlyCh = resolveChamp(h.early_champ);
+            const carryCh = resolveChamp(h.target_carry);
+            const earlyId = earlyCh?.id || h.early_champ;
+            const carryId = carryCh?.id || h.target_carry;
+            const earlyName = earlyCh ? champDisplayName(earlyCh) : earlyId;
+            const carryName = carryCh ? champDisplayName(carryCh) : carryId;
+            const earlyIcons = getEntityIcons(earlyCh, "champions", earlyId);
+            const carryIcons = getEntityIcons(carryCh, "champions", carryId);
+
+            const itemsHtml = (h.items || [])
+              .slice(0, 3)
+              .map((iid) => {
+                const it = resolveItem(iid);
+                const iName = it ? itemDisplayName(it) : iid;
+                const iIcons = getEntityIcons(it, "items", iid);
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+              })
+              .join("");
+
+            return `
+              <div class="transfer-row">
+                <button type="button" class="transfer-unit ${costClass(earlyCh?.cost || 1)}" data-champ-id="${escapeHtml(earlyId)}" data-open-champ-modal="${escapeHtml(earlyId)}" aria-label="Tướng cầm đồ đầu trận: ${escapeHtml(earlyName)}">
+                  <img src="${escapeHtml(earlyIcons.src)}" alt="${escapeHtml(earlyName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(earlyIcons)}>
+                  <span>${escapeHtml(earlyName)}</span>
+                </button>
+                <span class="transfer-arrow" aria-hidden="true">→</span>
+                <button type="button" class="transfer-unit ${costClass(carryCh?.cost || 4)}" data-champ-id="${escapeHtml(carryId)}" data-open-champ-modal="${escapeHtml(carryId)}" aria-label="Chủ lực cuối trận: ${escapeHtml(carryName)}">
+                  <img src="${escapeHtml(carryIcons.src)}" alt="${escapeHtml(carryName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(carryIcons)}>
+                  <span>${escapeHtml(carryName)}</span>
+                </button>
+                <div class="transfer-items">${itemsHtml}</div>
+                ${h.note ? `<p class="transfer-note">${escapeHtml(h.note)}</p>` : ""}
+              </div>
+            `;
+          })
+          .join("")
+      : '<span class="panel-meta">Linh hoạt ghép đồ giữ máu theo tướng 2★ ra sớm.</span>';
+
+    // Prep Module 3: Carousel Component Priority Chain
+    const carouselCounts = new Map();
+    for (const items of Object.values(comp.core_items || {})) {
+      for (const iid of items || []) {
+        const it = resolveItem(iid);
+        if (!it) continue;
+        if (it.category === "component") {
+          carouselCounts.set(it.id, (carouselCounts.get(it.id) || 0) + 1);
+        } else if (Array.isArray(it.components)) {
+          for (const cid of it.components) {
+            const cObj = resolveItem(cid);
+            const k = cObj?.id || cid;
+            carouselCounts.set(k, (carouselCounts.get(k) || 0) + 1);
+          }
+        }
+      }
+    }
+    const carouselHtml = (comp.carousel_priority || []).length
+      ? (comp.carousel_priority || [])
+          .slice(0, 5)
+          .map((cid, idx) => {
+            const it = resolveItem(cid);
+            const iName = it ? itemDisplayName(it) : cid;
+            const iIcons = getEntityIcons(it, "items", cid);
+            const qty = carouselCounts.get(it?.id || cid) || 0;
+            const arrow = idx > 0 ? '<span class="carousel-arrow" aria-hidden="true">›</span>' : "";
+            return `
+              ${arrow}
+              <span class="carousel-item-chip" title="Ưu tiên #${idx + 1}: ${escapeHtml(iName)}">
+                <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                <span>${escapeHtml(iName)}</span>
+                ${qty > 1 ? `<span class="carousel-qty">×${qty}</span>` : ""}
+              </span>
+            `;
+          })
+          .join("")
+      : '<span class="panel-meta">Ưu tiên mảnh trang bị cho chủ lực chính.</span>';
+
+    // Prep Module 4: Leveling & Roll Tempo Timeline + Streak Tabs
+    const streakMode = state.compDetailStreakMode || "win";
+    const tempoSteps = buildCompTempoSteps(comp, streakMode);
+    const tempoStepsHtml = tempoSteps
+      .map(
+        (step) => `
+          <div class="tempo-step${step.isRoll ? " tempo-step--roll" : ""}">
+            <div class="tempo-step-head">
+              <strong>${escapeHtml(step.level)}</strong>
+              <span>${escapeHtml(step.stage)}</span>
+            </div>
+            <div class="tempo-step-gold">${escapeHtml(step.gold)}</div>
+            <p class="tempo-step-note">${escapeHtml(step.note)}</p>
+          </div>
+        `
+      )
+      .join("");
+
+    // Prep Module 5: Augment Priority 3-Pillar Formula
+    const augFormulaHtml = (comp.augment_priority || ["Trang Bị", "Chiến Đấu", "Kinh Tế"])
+      .map(
+        (pillar, idx) =>
+          `${idx > 0 ? '<span class="aug-pillar-arrow" aria-hidden="true">›</span>' : ""}<span class="aug-pillar">${escapeHtml(pillar)}</span>`
+      )
       .join("");
 
     const coreEntries = Object.entries(comp.core_items || {});
@@ -4102,7 +6444,7 @@
 
             return `
               <div class="core-item-champ" data-champ-id="${escapeHtml(canonId)}">
-                <div class="core-item-champ-head">
+                <button type="button" class="core-item-champ-head" data-champ-id="${escapeHtml(canonId)}" data-open-champ-modal="${escapeHtml(canonId)}" aria-label="Xem chi tiết tướng ${escapeHtml(cName)}">
                   <img
                     class="${costClass(champ?.cost || 1)}"
                     src="${escapeHtml(cIcons.src)}"
@@ -4115,7 +6457,7 @@
                   >
                   <strong>${escapeHtml(cName)}</strong>
                   ${headTagHtml}
-                </div>
+                </button>
                 <div class="core-item-list">${itemsListHtml || '<span class="panel-meta">Linh hoạt</span>'}</div>
                 ${inlineAvoidHtml}
               </div>
@@ -4123,44 +6465,6 @@
           })
           .join("")
       : '<span class="panel-meta">Không có ràng buộc trang bị cố định.</span>';
-
-    const earlyUnitsHtml = (comp.early_champions || [])
-      .map((cid) => {
-        const champ = resolveChamp(cid);
-        const cName = champ ? champDisplayName(champ) : cid;
-        const cIcons = getEntityIcons(champ, "champions", cid);
-        return `
-          <span class="early-unit-pill" data-champ-id="${escapeHtml(champ?.id || cid)}">
-            <img
-              src="${escapeHtml(cIcons.src)}"
-              alt="${escapeHtml(cName)}"
-              width="24"
-              height="24"
-              loading="lazy"
-              draggable="false"
-              ${onlineAttrs(cIcons)}
-            >
-            <span>${escapeHtml(cName)}</span>
-          </span>
-        `;
-      })
-      .join("");
-
-    const levelRowsHtml = (comp.level_up_plan || []).length
-      ? comp.level_up_plan
-          .map(
-            (step) => `
-            <tr>
-              <td><strong>${escapeHtml(step.level)}</strong></td>
-              <td>${escapeHtml(step.stage || "—")}</td>
-              <td>${escapeHtml(step.gold_plan || "—")}</td>
-              <td>${escapeHtml(step.notes || "—")}</td>
-            </tr>
-          `
-          )
-          .join("")
-      : '<tr><td colspan="4">Lên cấp theo nhịp chuẩn của lobby.</td></tr>';
-
     const relatedComps = sortCompsInTier(
       (state.baseComps || []).filter((other) => other.id !== comp.id && normalizeCompTier(other.tier) === tierKey),
       "rating"
@@ -4187,6 +6491,15 @@
       `
       : "";
 
+    const finalTpCode = buildTeamPlannerCode(comp.champions || [], comp.team_planner_code);
+    if (dom.compCopyTeamCodeBtn) {
+      dom.compCopyTeamCodeBtn.disabled = !finalTpCode;
+      dom.compCopyTeamCodeBtn.dataset.copyTeamCodeRaw = finalTpCode;
+      dom.compCopyTeamCodeBtn.dataset.copyTeamLabel = comp.name;
+    }
+
+    const showingNames = !state.hideUnitNames;
+
     dom.compDetailContent.innerHTML = `
       <div class="comp-detail-hero">
         <div class="comp-detail-hero-left">
@@ -4194,10 +6507,21 @@
           <div>
             <h2 class="comp-detail-title">${escapeHtml(comp.name)}</h2>
             <div class="comp-detail-meta">
-              <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(playstyle.label)}</span>
+              <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(comp.playstyle || playstyle.label)}</span>
+              <span class="ta-difficulty-pill ${diffCls}">${escapeHtml(diffLabel)}</span>
+              ${renderDamagePillHtml(comp.damage_profile?.tag || "hybrid")}
               <span class="patch-pill">Patch ${escapeHtml(compPatch)}</span>
-              ${traitsHtml}
+              <button
+                type="button"
+                class="btn btn-sm btn-pin-comp${isPinned ? " is-active" : ""}"
+                data-pin-comp="${escapeHtml(comp.id)}"
+                aria-pressed="${isPinned ? "true" : "false"}"
+                aria-label="${isPinned ? "Bỏ ghim bài đấu" : "Ghim bài đấu này lên thanh theo dõi nhanh"}"
+              >
+                ${isPinned ? "Đã ghim" : "Ghim bài"}
+              </button>
             </div>
+            ${renderDamageSplitBarHtml(comp.damage_profile, { showLegend: true })}
           </div>
         </div>
         <div class="comp-detail-stats-bar">
@@ -4207,74 +6531,168 @@
             <div class="stat-cell"><span class="stat-label">Win Rate</span><span class="stat-value is-winrate">${formatPercent(comp.win_rate, 1)}</span></div>
             <div class="stat-cell"><span class="stat-label">Tỷ lệ chọn</span><span class="stat-value">${formatPercent(comp.pick_rate, 2)}</span></div>
           </div>
-          ${(() => {
-            const tpCode = buildTeamPlannerCode(comp.champions || [], comp.team_planner_code);
-            if (dom.compCopyTeamCodeBtn) {
-              dom.compCopyTeamCodeBtn.disabled = !tpCode;
-              dom.compCopyTeamCodeBtn.dataset.copyTeamCodeRaw = tpCode;
-              dom.compCopyTeamCodeBtn.dataset.copyTeamLabel = comp.name;
-            }
-            if (!tpCode) return "";
-            return `
-              <div class="team-code-banner" role="region" aria-label="Mã đội hình dán trực tiếp vào Team Planner trong game TFT">
-                <div class="team-code-banner-left">
-                  <span class="team-code-label">Mã Team Planner (dán thẳng vào game TFT):</span>
-                  <code class="team-code-value">${escapeHtml(tpCode)}</code>
+          ${
+            finalTpCode
+              ? `
+                <div class="team-code-banner" role="region" aria-label="Mã đội hình dán trực tiếp vào Team Planner trong game TFT">
+                  <div class="team-code-banner-left">
+                    <span class="team-code-label">Mã Team Planner (dán thẳng vào game TFT):</span>
+                    <code class="team-code-value">${escapeHtml(finalTpCode)}</code>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-team-code"
+                    data-copy-team-code-raw="${escapeHtml(finalTpCode)}"
+                    data-copy-team-label="${escapeHtml(comp.name)}"
+                    aria-label="Sao chép mã Team Planner ${escapeHtml(comp.name)}"
+                  >
+                    Chép mã
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-sm btn-team-code"
-                  data-copy-team-code-raw="${escapeHtml(tpCode)}"
-                  data-copy-team-label="${escapeHtml(comp.name)}"
-                  aria-label="Sao chép mã Team Planner ${escapeHtml(comp.name)}"
-                >
-                  Copy Mã
-                </button>
-              </div>
-            `;
-          })()}
+              `
+              : ""
+          }
         </div>
       </div>
 
       <div class="comp-detail-grid">
         <div class="comp-detail-col">
-          <section class="comp-detail-card" aria-label="Sơ đồ xếp vị trí đội hình 4x7">
-            <h3 class="modal-section-title">Sơ đồ xếp vị trí (Positioning 4×7)</h3>
-            ${renderStaticHexBoardHtml(comp, kbData)}
+          <section class="comp-detail-card" id="compDetailBoardCard" aria-label="Sơ đồ xếp vị trí đội hình 4x7 theo giai đoạn">
+            <div class="board-prep-toolbar">
+              <div class="board-prep-stages" role="tablist" aria-label="Chọn giai đoạn bàn cờ Đầu, Giữa hoặc Cuối game">
+                <button
+                  type="button"
+                  class="stage-tab-btn${activeStage === "early" ? " is-active" : ""}"
+                  role="tab"
+                  data-stage="early"
+                  aria-selected="${activeStage === "early" ? "true" : "false"}"
+                >
+                  Đầu game (Lv4-5)
+                </button>
+                <button
+                  type="button"
+                  class="stage-tab-btn${activeStage === "mid" ? " is-active" : ""}"
+                  role="tab"
+                  data-stage="mid"
+                  aria-selected="${activeStage === "mid" ? "true" : "false"}"
+                >
+                  Giữa game (Lv6-7)
+                </button>
+                <button
+                  type="button"
+                  class="stage-tab-btn${activeStage === "final" ? " is-active" : ""}"
+                  role="tab"
+                  data-stage="final"
+                  aria-selected="${activeStage === "final" ? "true" : "false"}"
+                >
+                  Cuối game (Lv8-9)
+                </button>
+              </div>
+              <div class="board-prep-actions">
+                <button
+                  type="button"
+                  class="board-util-btn btn-mirror-board${isMirrored ? " is-active" : ""}"
+                  data-comp-mirror-board
+                  aria-pressed="${isMirrored ? "true" : "false"}"
+                  aria-label="Đảo cánh ngang trái phải sơ đồ xếp bài"
+                >
+                  ⇄ Đảo cánh
+                </button>
+                <button
+                  type="button"
+                  class="board-util-btn btn-toggle-coords${state.showHexCoords ? " is-active" : ""}"
+                  data-comp-toggle-coords
+                  aria-pressed="${state.showHexCoords ? "true" : "false"}"
+                  aria-label="Hiện hoặc ẩn nhãn tọa độ A1 đến D7 trên bàn cờ"
+                >
+                  Tọa độ A1-D7
+                </button>
+                <button
+                  type="button"
+                  class="board-util-btn btn-toggle-names${showingNames ? " is-active" : ""}"
+                  data-comp-toggle-names
+                  aria-pressed="${showingNames ? "true" : "false"}"
+                  aria-label="Hiện hoặc ẩn tên tướng trên ô lục giác"
+                >
+                  Hiện tên
+                </button>
+                <button
+                  type="button"
+                  class="board-util-btn btn-open-builder"
+                  data-comp-open-builder
+                  aria-label="Mở chính xác bàn cờ giai đoạn này trong Builder"
+                >
+                  Mở Builder
+                </button>
+                <button
+                  type="button"
+                  class="board-util-btn btn-copy-code"
+                  data-copy-team-code-raw="${escapeHtml(stageData.tpCode)}"
+                  data-copy-team-label="${escapeHtml(comp.name)}"
+                  aria-label="Chép mã Team Planner của giai đoạn đang xem"
+                >
+                  Chép mã
+                </button>
+              </div>
+            </div>
+
+            <div class="comp-stage-traits-bar" aria-label="Tộc hệ kích hoạt của bàn cờ giai đoạn đang xem">
+              ${stageTraitsHtml || '<span class="panel-meta">Chưa có tộc/hệ kích hoạt.</span>'}
+            </div>
+
+            ${renderStaticHexBoardHtml(comp, {
+              stage: activeStage,
+              mirrored: isMirrored,
+              showCoords: state.showHexCoords,
+              hideNames: state.hideUnitNames,
+              highlightedHexes: state.compDetailHighlightedHexes,
+              stageData,
+              kbData,
+            })}
+
+            <div class="utility-coverage-rail" role="region" aria-label="Độ phủ hiệu ứng Giảm KP, Giảm Giáp, Giảm Hồi Máu và tổng giá vàng">
+              ${renderUtilityCoverageRailHtml(stageData.utility)}
+            </div>
           </section>
 
-          <section class="comp-detail-card" aria-label="Lộ trình lên cấp theo vòng đấu">
-            <h3 class="modal-section-title">Lộ trình lên cấp (Level-up Plan)</h3>
-            <div class="plan-table-wrap">
-              <table class="plan-table">
-                <thead>
-                  <tr>
-                    <th>Cấp</th>
-                    <th>Vòng</th>
-                    <th>Kinh tế / Roll</th>
-                    <th>Ghi chú</th>
-                  </tr>
-                </thead>
-                <tbody>${levelRowsHtml}</tbody>
-              </table>
+          <section class="comp-detail-card" aria-label="Lộ trình lên cấp và Roll theo nhịp độ">
+            <div class="prep-section-head">
+              <h3 class="modal-section-title">Lộ trình Lên cấp &amp; Roll</h3>
+              <div class="tempo-streak-tabs" role="tablist" aria-label="Chọn kịch bản chuỗi thắng, chuỗi thua hoặc Reroll">
+                <button type="button" class="chip-btn" data-streak-mode="win" role="tab" aria-selected="${streakMode === "win" ? "true" : "false"}" aria-pressed="${streakMode === "win" ? "true" : "false"}">Chuỗi Thắng</button>
+                <button type="button" class="chip-btn" data-streak-mode="lose" role="tab" aria-selected="${streakMode === "lose" ? "true" : "false"}" aria-pressed="${streakMode === "lose" ? "true" : "false"}">Chuỗi Thua</button>
+                <button type="button" class="chip-btn" data-streak-mode="reroll" role="tab" aria-selected="${streakMode === "reroll" ? "true" : "false"}" aria-pressed="${streakMode === "reroll" ? "true" : "false"}">Reroll</button>
+              </div>
             </div>
+            <div class="prep-tempo-timeline">${tempoStepsHtml}</div>
           </section>
         </div>
 
         <div class="comp-detail-col">
-          <section class="comp-detail-card" aria-label="Trang bị chuẩn theo tướng">
+          <section class="comp-detail-card" aria-label="Điều kiện vào bài và cách giữ máu đầu trận">
+            <h3 class="modal-section-title">Điều kiện vào bài (When to Play)</h3>
+            <ul class="prep-when-to-play">${whenToPlayHtml}</ul>
+            ${comp.early_game ? `<p class="prep-early-summary">${escapeHtml(comp.early_game)}</p>` : ""}
+          </section>
+
+          <section class="comp-detail-card" aria-label="Chuyển đồ từ tướng đầu trận sang chủ lực cuối trận">
+            <h3 class="modal-section-title">Chuyển đồ Đầu → Cuối game</h3>
+            <div class="prep-item-transfer">${itemHoldersHtml}</div>
+          </section>
+
+          <section class="comp-detail-card" aria-label="Ưu tiên nhặt mảnh trang bị vòng đi chợ">
+            <h3 class="modal-section-title">Ưu tiên Vòng Đi Chợ (Carousel)</h3>
+            <div class="prep-carousel-prio">${carouselHtml}</div>
+          </section>
+
+          <section class="comp-detail-card" aria-label="Trang bị chuẩn và công thức ghép theo tướng">
             <h3 class="modal-section-title">Trang bị cốt lõi (Core Items)</h3>
             <div class="core-items-grid">${coreItemsHtml}</div>
           </section>
 
-          <section class="comp-detail-card" aria-label="Hướng dẫn đầu trận">
-            <h3 class="modal-section-title">Đầu trận &amp; Giữ máu (Early Game)</h3>
-            <p style="margin: 0; font-size: 13px; line-height: 1.5;">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
-            ${earlyUnitsHtml ? `<div class="early-units-row">${earlyUnitsHtml}</div>` : ""}
-          </section>
-
-          <section class="comp-detail-card" aria-label="Lõi nâng cấp đề xuất">
-            <h3 class="modal-section-title">Lõi nâng cấp gợi ý</h3>
+          <section class="comp-detail-card" aria-label="Công thức ưu tiên và lõi nâng cấp đề xuất">
+            <h3 class="modal-section-title">Công thức Lõi Nâng Cấp</h3>
+            <div class="prep-aug-formula" aria-label="Thứ tự ưu tiên nhóm lõi nâng cấp">${augFormulaHtml}</div>
             <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 16)}</div>
           </section>
         </div>
@@ -4284,6 +6702,10 @@
 
       ${relatedHtml}
     `;
+
+    if (state.lockedTraitId) {
+      applyTraitUnitHighlight(dom.panels.panelCompDetail, state.lockedTraitId);
+    }
   }
 
   function renderCompKbSectionHtml(comp, precomputedKbData = null) {
@@ -4304,7 +6726,7 @@
       ? `
         <div class="kb-champ-notes-grid">
           ${kbData.championCards
-            .map((c) => {
+            .map((c, idx) => {
               const cardCls =
                 c.tankStatus === "trap"
                   ? "is-trap"
@@ -4353,7 +6775,13 @@
                 `
                 : "";
 
-              const bulletsHtml = c.bullets.length
+              const bulletText = (c.bullets || []).map((bl) => `${bl.label || ""} ${bl.text || ""}`).join(" ");
+              const hexes = parseHexCoordsFromText(`${c.hexHint || ""} ${bulletText}`);
+              const tipKey = `champ-note-${c.champion_id || idx}`;
+              const hasHexes = hexes.length > 0;
+              const isLocked = hasHexes && state.compDetailLockedTipKey === tipKey;
+
+              const bulletsInnerHtml = c.bullets.length
                 ? `
                   <ul class="kb-champ-bullets">
                     ${c.bullets
@@ -4366,9 +6794,35 @@
                 `
                 : "";
 
+              const bulletsHtml = bulletsInnerHtml
+                ? hasHexes
+                  ? `
+                    <div
+                      class="kb-pos-tip-card${isLocked ? " is-active" : ""}"
+                      data-hexes="${hexes.join(",")}"
+                      data-tip-key="${escapeHtml(tipKey)}"
+                      tabindex="0"
+                      role="button"
+                      aria-pressed="${isLocked ? "true" : "false"}"
+                      aria-label="Mẹo xếp bài ${escapeHtml(c.champion_name)} — nhấn để làm sáng ô trên bàn cờ"
+                    >
+                      ${bulletsInnerHtml}
+                    </div>
+                  `
+                  : bulletsInnerHtml
+                : "";
+
               return `
                 <article class="kb-champ-note-card ${cardCls}" data-champ-id="${escapeHtml(c.champion_id)}">
-                  <div class="kb-champ-note-head">
+                  <div
+                    class="kb-champ-note-head"
+                    data-champ-id="${escapeHtml(c.champion_id)}"
+                    data-open-champ-modal="${escapeHtml(c.champion_id)}"
+                    tabindex="0"
+                    role="button"
+                    aria-label="Xem chi tiết tướng ${escapeHtml(c.champion_name)}"
+                    style="cursor:pointer;"
+                  >
                     ${champImg}
                     <div class="kb-champ-note-title">
                       <div class="kb-champ-name-row">
@@ -4393,15 +6847,22 @@
       ? `
         <div class="kb-trait-notes-list">
           ${kbData.traitNotes
-            .map(
-              (tn) => `
-                <div class="kb-trait-note-row is-${escapeHtml(tn.severity)}">
+            .map((tn, idx) => {
+              const hexes = parseHexCoordsFromText(`${tn.badge || ""} ${tn.text || ""}`);
+              const tipKey = tn.id || `trait-note-${idx}`;
+              const hasHexes = hexes.length > 0;
+              const isLocked = hasHexes && state.compDetailLockedTipKey === tipKey;
+              return `
+                <div
+                  class="kb-trait-note-row is-${escapeHtml(tn.severity)}${hasHexes ? " kb-pos-tip-card" : ""}${isLocked ? " is-active" : ""}"
+                  ${hasHexes ? `data-hexes="${hexes.join(",")}" data-tip-key="${escapeHtml(tipKey)}" tabindex="0" role="button" aria-pressed="${isLocked ? "true" : "false"}" aria-label="Mẹo vị trí ${escapeHtml(tn.badge)} — nhấn để làm sáng ô trên bàn cờ"` : ""}
+                >
                   <span class="${tn.severity === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(tn.severity)}`}">${escapeHtml(tn.badge)}</span>
                   ${renderKbIconsStrip(tn.icons, 18, 3)}
                   <span>${escapeHtml(tn.text)}</span>
                 </div>
-              `
-            )
+              `;
+            })
             .join("")}
         </div>
       `
@@ -4415,7 +6876,7 @@
             ${kbData.suggestedFlexTanks
               .map(
                 (t) => `
-                  <span class="kb-flex-champ-pill" data-champ-id="${escapeHtml(t.id)}" title="${escapeHtml(t.name)} — ${escapeHtml(t.note)}">
+                  <span class="kb-flex-champ-pill" data-champ-id="${escapeHtml(t.id)}" tabindex="0" role="button" title="${escapeHtml(t.name)} — ${escapeHtml(t.note)}" aria-label="Xem chi tiết ${escapeHtml(t.name)}">
                     ${renderKbIconImg(t, "champions", 20)}
                     <span>${escapeHtml(t.name)}</span>
                   </span>
@@ -4448,17 +6909,24 @@
           </summary>
           <div class="kb-counter-grid">
             ${kbData.counterRules
-              .map(
-                (c) => `
-                  <div class="kb-counter-card">
+              .map((c, idx) => {
+                const hexes = parseHexCoordsFromText(`${c.against || ""} ${c.tip || ""}`);
+                const tipKey = c.id || `counter-rule-${idx}`;
+                const hasHexes = hexes.length > 0;
+                const isLocked = hasHexes && state.compDetailLockedTipKey === tipKey;
+                return `
+                  <div
+                    class="kb-counter-card${hasHexes ? " kb-pos-tip-card" : ""}${isLocked ? " is-active" : ""}"
+                    ${hasHexes ? `data-hexes="${hexes.join(",")}" data-tip-key="${escapeHtml(tipKey)}" tabindex="0" role="button" aria-pressed="${isLocked ? "true" : "false"}" aria-label="Mẹo khắc chế ${escapeHtml(c.against)} — nhấn để làm sáng ô trên bàn cờ"` : ""}
+                  >
                     <div class="kb-rule-head">
                       ${renderKbIconsStrip(c.icons, 18, 3, c)}
                       <strong>vs ${escapeHtml(c.against)}</strong>
                     </div>
                     <p class="kb-rule-tip">${escapeHtml(c.tip)}</p>
                   </div>
-                `
-              )
+                `;
+              })
               .join("")}
           </div>
         </details>
@@ -4949,6 +7417,69 @@
     DA_Role_AttackSpecialist_Time: "Attack Specialist",
   };
 
+  function buildBrowserRichSpellText(raw, curveValues, attrValues) {
+    if (!raw) return "";
+    const lookup = new Map();
+    const ingest = (obj) => {
+      if (!obj || typeof obj !== "object") return;
+      for (const [k, v] of Object.entries(obj)) {
+        if (typeof v === "number" && Number.isFinite(v)) {
+          lookup.set(k.toLowerCase(), v);
+        } else if (Array.isArray(v) && v.length && typeof v[0] === "number") {
+          lookup.set(k.toLowerCase(), v);
+        }
+      }
+    };
+    ingest(curveValues);
+    ingest(attrValues);
+
+    const fmtNum = (val, mult = 1) => {
+      const scaled = val * mult;
+      const rounded = Math.round(scaled * 100) / 100;
+      return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+    };
+    const fmtVal = (val, mult = 1) => {
+      if (Array.isArray(val)) {
+        const sliced = val.slice(0, 3).map((x) => fmtNum(Number(x) || 0, mult));
+        return sliced.every((s) => s === sliced[0]) ? sliced[0] : sliced.join("/");
+      }
+      return fmtNum(Number(val) || 0, mult);
+    };
+
+    const tagMap = [
+      [/<(?:physicalDamage|scaleAD|attackDamage)\b[^>]*>([\s\S]*?)<\/(?:physicalDamage|scaleAD|attackDamage)>/gi, "[ad]$1[/ad]"],
+      [/<(?:magicDamage|scaleAP|abilityPower)\b[^>]*>([\s\S]*?)<\/(?:magicDamage|scaleAP|abilityPower)>/gi, "[ap]$1[/ap]"],
+      [/<(?:trueDamage)\b[^>]*>([\s\S]*?)<\/(?:trueDamage)>/gi, "[true]$1[/true]"],
+      [/<(?:scaleHealth|healing|heal)\b[^>]*>([\s\S]*?)<\/(?:scaleHealth|healing|heal)>/gi, "[hp]$1[/hp]"],
+      [/<(?:shield)\b[^>]*>([\s\S]*?)<\/(?:shield)>/gi, "[shield]$1[/shield]"],
+      [/<(?:scaleArmor)\b[^>]*>([\s\S]*?)<\/(?:scaleArmor)>/gi, "[armor]$1[/armor]"],
+      [/<(?:scaleMR)\b[^>]*>([\s\S]*?)<\/(?:scaleMR)>/gi, "[mr]$1[/mr]"],
+      [/<(?:scaleAS|attackSpeed)\b[^>]*>([\s\S]*?)<\/(?:scaleAS|attackSpeed)>/gi, "[as]$1[/as]"],
+      [/<(?:tftkeyword|keyword|status)\b[^>]*>([\s\S]*?)<\/(?:tftkeyword|keyword|status)>/gi, "[kw]$1[/kw]"],
+    ];
+
+    let text = String(raw).replace(/<br\s*\/?>/gi, " · ");
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const [re, rep] of tagMap) {
+        text = text.replace(re, rep);
+      }
+    }
+    text = text.replace(/<[^>]+>/g, " ");
+    text = text.replace(/%i:[^%]+%/g, "");
+    text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (m, key, multStr) => {
+      const hit = lookup.get(String(key).toLowerCase());
+      if (hit === undefined) return "";
+      const mult = multStr ? Number(multStr) || 1 : 1;
+      return fmtVal(hit, mult);
+    });
+    text = text.replace(/\{[^}]+\}/g, "");
+    return text
+      .replace(/\s*·\s*·\s*/g, " · ")
+      .replace(/\s+/g, " ")
+      .replace(/^·\s*|\s*·$/g, "")
+      .trim();
+  }
+
   function cleanBrowserTftText(raw, curveValues, attrValues) {
     if (!raw) return "";
     const lookup = new Map();
@@ -4981,7 +7512,8 @@
 
     let text = String(raw)
       .replace(/<br\s*\/?>/gi, " · ")
-      .replace(/<[^>]+>/g, " ");
+      .replace(/<[^>]+>/g, " ")
+      .replace(/%i:[^%]+%/g, "");
 
     text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (m, key, multStr) => {
       const hit = lookup.get(String(key).toLowerCase());
@@ -5037,7 +7569,7 @@
     const mtItemsEn = new Map((mtEn?.items || []).filter((i) => i?.apiName).map((i) => [i.apiName, i]));
     const mtItemsVi = new Map((mtVi?.items || []).filter((i) => i?.apiName).map((i) => [i.apiName, i]));
 
-    // 1. Traits
+    // 1. Traits (capture CDragon effects[].style -> canonical 1..5, keeping baseline lower style on duplicate minUnits)
     const traitIds = Array.from(new Set([...Object.keys(ddTraitEn), ...mtTraitsEn.keys()])).sort();
     const traitsById = new Map();
     const traits = [];
@@ -5048,13 +7580,20 @@
       const mVi = mtTraitsVi.get(tid) || {};
       const nameEn = String(dEn.name || mEn.name || tid).trim();
       const nameVi = String(dVi.name || mVi.name || nameEn).trim();
-      let bps = Array.from(
-        new Set(
-          (mEn.effects || [])
-            .map((eff) => Number(eff?.minUnits || 0))
-            .filter((n) => Number.isFinite(n) && n > 0)
-        )
-      ).sort((a, b) => a - b);
+      const bpSet = new Set();
+      const bpStyles = {};
+      for (const eff of mEn.effects || []) {
+        const minU = Number(eff?.minUnits || 0);
+        if (!Number.isFinite(minU) || minU <= 0) continue;
+        bpSet.add(minU);
+        const mapped = mapCDragonTraitStyle(eff?.style);
+        if (mapped > 0) {
+          const key = String(minU);
+          if (bpStyles[key] === undefined) bpStyles[key] = mapped;
+          else bpStyles[key] = Math.min(bpStyles[key], mapped);
+        }
+      }
+      let bps = Array.from(bpSet).sort((a, b) => a - b);
       if (!bps.length && tid === "DA_OceanSong19") bps = [3, 5, 7];
       const descVi = cleanBrowserTftText(mVi.desc || "", mVi.curveValues, null);
       const descEn = cleanBrowserTftText(mEn.desc || "", mEn.curveValues, null);
@@ -5063,18 +7602,20 @@
       const onlineUrl =
         buildMetaTftCdnUrl("traits", tid) ||
         (imgFull ? `${ddBase}/img/tft-trait/${encodeURIComponent(imgFull)}` : "");
-      const obj = {
+      const obj = enrichTraitClientFallback({
         id: tid,
         name: nameVi,
         name_en: nameEn,
         name_vi: nameVi,
         breakpoints: bps,
+        breakpoint_styles: bpStyles,
+        is_unique: bps.length === 1 && bps[0] === 1 && (bpStyles["1"] === 5 || !bpStyles["1"]),
         icon_url: `./static/assets/traits/${sid}.webp`,
         online_icon_url: onlineUrl,
         description: descVi || descEn,
         description_vi: descVi,
         description_en: descEn,
-      };
+      });
       traitsById.set(tid, obj);
       traits.push(obj);
     }
@@ -5118,10 +7659,14 @@
       const abVi = mVi.ability || {};
       const abEn = mEn.ability || {};
       const skillName = String(abVi.name || abEn.name || nameVi).trim();
-      const skillDesc = cleanBrowserTftText(
-        abVi.desc || abEn.desc || "",
-        mVi.curveValues || mEn.curveValues,
-        abVi.attributeValues || abEn.attributeValues
+      const rawAbilityDesc = abVi.desc || abEn.desc || "";
+      const curveVals = mVi.curveValues || mEn.curveValues;
+      const attrVals = abVi.attributeValues || abEn.attributeValues;
+      const skillDesc = cleanBrowserTftText(rawAbilityDesc, curveVals, attrVals);
+      const skillDescRich = buildBrowserRichSpellText(rawAbilityDesc, curveVals, attrVals);
+      const existingTp = state.champById.get(cid)?.team_planner_code || "";
+      const tpCode = normalizeTeamPlannerHexClient(
+        mEn.teamPlannerCode || mVi.teamPlannerCode || dEn.teamPlannerCode || existingTp
       );
 
       const sid = safeAssetId(cid);
@@ -5130,36 +7675,43 @@
         ? `${ddBase}/img/tft-champion/${encodeURIComponent(imgFile)}`
         : buildMetaTftCdnUrl("champions", cid);
 
-      champions.push({
-        id: cid,
-        name: nameVi,
-        name_en: nameEn,
-        name_vi: nameVi,
-        cost: Number(mEn.cost || dEn.cost || 1),
-        traits: unitTraitIds,
-        trait_names: unitTraitIds.map((tid) => traitsById.get(tid).name),
-        icon_url: `./static/assets/champions/${sid}.webp`,
-        online_icon_url: onlineUrl,
-        role: BROWSER_ROLE_LABELS[mEn.role] || String(mEn.role || "carry"),
-        range: typeof st.range === "number" && st.range > 0 ? Math.round(st.range) : 1,
-        stats: {
-          hp: st.hp ?? null,
-          armor: st.armor ?? null,
-          magicResist: st.magicResist ?? null,
-          damage: st.damage ?? null,
-          attackSpeed: st.attackSpeed ?? null,
-          mana: st.mana ?? null,
-          initialMana: st.initialMana ?? null,
-          range: st.range ?? null,
-        },
-        skill: {
-          name: skillName,
-          desc: skillDesc,
-          mana_start: manaStart,
-          mana_max: manaMax,
-        },
-        is_unlockable: Boolean(mEn.unlock),
-      });
+      champions.push(
+        enrichChampionClientFallback({
+          id: cid,
+          name: nameVi,
+          name_en: nameEn,
+          name_vi: nameVi,
+          cost: Number(mEn.cost || dEn.cost || 1),
+          traits: unitTraitIds,
+          trait_names: unitTraitIds.map((tid) => traitsById.get(tid).name),
+          icon_url: `./static/assets/champions/${sid}.webp`,
+          online_icon_url: onlineUrl,
+          role: BROWSER_ROLE_LABELS[mEn.role] || String(mEn.role || "carry"),
+          range: typeof st.range === "number" && st.range > 0 ? Math.round(st.range) : 1,
+          team_planner_code: tpCode,
+          stats: {
+            hp: st.hp ?? null,
+            armor: st.armor ?? null,
+            magicResist: st.magicResist ?? null,
+            damage: st.damage ?? null,
+            attackSpeed: st.attackSpeed ?? null,
+            mana: st.mana ?? null,
+            initialMana: st.initialMana ?? null,
+            range: st.range ?? null,
+            critChance: st.critChance ?? 0.25,
+            critMultiplier: st.critMultiplier ?? 1.4,
+            ap: 100,
+          },
+          skill: {
+            name: skillName,
+            desc: skillDesc,
+            desc_rich: skillDescRich,
+            mana_start: manaStart,
+            mana_max: manaMax,
+          },
+          is_unlockable: Boolean(mEn.unlock),
+        })
+      );
     }
     champions.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, "vi"));
 
@@ -6105,6 +8657,8 @@
     }
     populateTraitFilter();
     renderHeaderHealth();
+    syncBoardPreferenceButtons();
+    renderPinnedCompHud();
     renderTierList();
     if (state.activeRoute === "emblems") {
       if (state.selectedEmblems.length) refreshEmblemAdvice();
@@ -6349,6 +8903,8 @@
 
       populateTraitFilter();
       renderHeaderHealth();
+      syncBoardPreferenceButtons();
+      renderPinnedCompHud();
       renderTierList();
       renderChampionGrid();
       renderOwnedPickers();
@@ -7252,24 +9808,21 @@
       const tr = state.traitById.get(tid);
       if (!tr) continue;
       const bps = (tr.breakpoints || []).slice().sort((a, b) => a - b);
-      list.push({
+      const bpStyles = tr.breakpoint_styles || inferTraitBreakpointStyles(tr);
+      const entry = {
         id: tid,
         name: traitDisplayName(tr),
         count: cnt,
         active_breakpoint: activeBpClient(bps, cnt),
         breakpoints: bps,
+        breakpoint_styles: bpStyles,
         icon_url: tr.icon_url || "",
         online_icon_url: tr.online_icon_url || "",
-      });
+      };
+      entry.style = resolveTraitStyle(entry);
+      list.push(entry);
     }
-    list.sort(
-      (a, b) =>
-        (a.active_breakpoint != null ? 0 : 1) - (b.active_breakpoint != null ? 0 : 1) ||
-        (b.active_breakpoint || 0) - (a.active_breakpoint || 0) ||
-        b.count - a.count ||
-        a.name.localeCompare(b.name, "vi")
-    );
-    return list;
+    return normalizeAndSortTraitSummaries(list);
   }
 
   function assignEmblemsToBoardClient(champIds, selectedInfos, coreSet, metaFreq) {
@@ -8676,14 +11229,15 @@
           })
           .join("");
 
-        const otherTraitsHtml = (rec.traits || [])
+        const sortedRecTraits = normalizeAndSortTraitSummaries(rec.traits || []);
+        const otherTraitsHtml = sortedRecTraits
           .filter(
             (t) =>
-              t.active_breakpoint != null &&
+              (t.active_breakpoint != null || t.style > 0) &&
               !(rec.emblem_trait_progress || []).some((p) => p.trait_id === t.id)
           )
           .slice(0, 4)
-          .map((t) => `<span class="comp-trait-chip is-active">${t.count} ${escapeHtml(t.name)}</span>`)
+          .map((t) => renderTraitChipHexHtml(t, { compact: true }))
           .join("");
 
         const holderByChamp = new Map((rec.emblem_holders || []).map((h) => [h.champion_id, h]));
@@ -8700,6 +11254,7 @@
         const boardStripHtml = sortedUnits
           .map((cid) => {
             const ch = resolveChamp(cid);
+            const resolvedId = ch?.id || cid;
             const name = ch ? champDisplayName(ch) : cid;
             const cIcons = getEntityIcons(ch, "champions", cid);
             const holder = holderByChamp.get(cid);
@@ -8728,7 +11283,14 @@
                   .join("")}</div>`
               : "";
             return `
-              <div class="emblem-unit-tile ${holder ? "is-holder" : ""}" data-tooltip-champ="${escapeHtml(cid)}">
+              <div
+                class="emblem-unit-tile ${holder ? "is-holder" : ""}"
+                data-tooltip-champ="${escapeHtml(resolvedId)}"
+                data-champ-id="${escapeHtml(resolvedId)}"
+                tabindex="0"
+                role="button"
+                aria-label="${escapeHtml(name)} (${ch?.cost || 1} vàng) — nhấn xem chi tiết"
+              >
                 ${holderBadgeHtml}
                 <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}">
                   <img
@@ -9041,6 +11603,11 @@
 
   function applyRoute(info) {
     hideChampionTooltip();
+    hideTraitTooltip(true);
+    if (state.lockedTraitId) {
+      state.lockedTraitId = null;
+      applyTraitUnitHighlight(dom.mainWorkspace, null);
+    }
     const prevRoute = state.activeRoute;
     state.activeRoute = info.name;
 
@@ -9494,6 +12061,19 @@
       renderTierList();
     });
   }
+  for (const btn of dom.tierDamageFilterBtns) {
+    btn.addEventListener("click", () => {
+      state.tierDamageFilter = btn.dataset.dmg || "all";
+      renderTierList();
+    });
+  }
+  if (dom.tierToggleNames) {
+    dom.tierToggleNames.addEventListener("click", () => {
+      state.hideUnitNames = !state.hideUnitNames;
+      saveBoolPref(HIDE_NAMES_STORAGE_KEY, state.hideUnitNames);
+      syncBoardPreferenceButtons();
+    });
+  }
   if (dom.tierSearch) {
     dom.tierSearch.addEventListener("input", () => {
       state.tierSearch = dom.tierSearch.value;
@@ -9531,6 +12111,19 @@
       const prevBtn = e.target.closest("[data-tier-preview-comp]");
       if (prevBtn) {
         togglePreviewComp(prevBtn.dataset.tierPreviewComp, { jumpToBuilder: true });
+        return;
+      }
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      if (unitTile) {
+        openChampionModal(unitTile.dataset.champId, unitTile);
+      }
+    });
+    dom.tierListContainer.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      if (unitTile) {
+        e.preventDefault();
+        openChampionModal(unitTile.dataset.champId, unitTile);
       }
     });
     dom.tierListContainer.addEventListener("mouseover", (e) => {
@@ -9541,6 +12134,39 @@
       const unitTile = e.target.closest(".ta-unit-tile[data-champ-id], .ta-kb-pill[data-champ-id]");
       if (unitTile && !unitTile.contains(e.relatedTarget)) hideChampionTooltip();
     });
+  }
+
+  function applyCompDetailBoardHexHighlights(hexList, showCoordsTemporarily = false) {
+    if (!dom.compDetailContent) return;
+    const boardEl = dom.compDetailContent.querySelector(".comp-hex-board");
+    if (!boardEl) return;
+    const mappedSet = new Set(
+      (hexList || [])
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE)
+        .map((n) => (state.compDetailMirrored ? mirrorHexIndex(n) : n))
+    );
+    const cells = boardEl.querySelectorAll(".hex-cell[data-hex-index]");
+    for (const cell of cells) {
+      const idx = Number(cell.dataset.hexIndex);
+      cell.classList.toggle("hex-cell--highlight", mappedSet.has(idx));
+    }
+    if (showCoordsTemporarily || state.showHexCoords || mappedSet.size > 0) {
+      boardEl.classList.toggle("board-show-coords", state.showHexCoords || mappedSet.size > 0);
+    }
+  }
+
+  function applyBuilderBoardHexHighlights(hexList) {
+    if (!dom.hexBoard) return;
+    const set = new Set(
+      (hexList || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE)
+    );
+    const cells = dom.hexBoard.querySelectorAll(".hex-cell[data-hex-index]");
+    for (const cell of cells) {
+      const idx = Number(cell.dataset.hexIndex);
+      cell.classList.toggle("hex-cell--highlight", set.has(idx));
+    }
+    dom.hexBoard.classList.toggle("board-show-coords", state.showHexCoords || set.size > 0);
   }
 
   // Dedicated Comp Detail Page controls
@@ -9557,13 +12183,155 @@
     });
   }
   if (dom.compDetailContent) {
-    dom.compDetailContent.addEventListener("mouseover", (e) => {
-      const unit = e.target.closest(".static-hex-unit[data-champ-id], .kb-flex-champ-pill[data-champ-id], .early-unit-pill[data-champ-id]");
-      if (unit) showChampionTooltip(unit.dataset.champId, unit);
+    const compDetailTooltipSel =
+      ".static-hex-unit[data-champ-id], .transfer-unit[data-champ-id], .core-item-champ-head[data-champ-id], .kb-flex-champ-pill[data-champ-id], .early-unit-pill[data-champ-id], .kb-champ-note-head[data-champ-id]";
+
+    dom.compDetailContent.addEventListener("click", (e) => {
+      const stageBtn = e.target.closest(".stage-tab-btn[data-stage]");
+      if (stageBtn && state.routeCompId) {
+        const nextStage = stageBtn.dataset.stage || "final";
+        if (nextStage !== state.compDetailStage) {
+          state.compDetailStage = nextStage;
+          renderCompDetailPage(state.routeCompId);
+        }
+        return;
+      }
+
+      const mirrorBtn = e.target.closest("[data-comp-mirror-board]");
+      if (mirrorBtn && state.routeCompId) {
+        state.compDetailMirrored = !state.compDetailMirrored;
+        renderCompDetailPage(state.routeCompId);
+        return;
+      }
+
+      const coordsBtn = e.target.closest("[data-comp-toggle-coords]");
+      if (coordsBtn && state.routeCompId) {
+        state.showHexCoords = !state.showHexCoords;
+        saveBoolPref(SHOW_COORDS_STORAGE_KEY, state.showHexCoords);
+        syncBoardPreferenceButtons();
+        renderCompDetailPage(state.routeCompId);
+        return;
+      }
+
+      const namesBtn = e.target.closest("[data-comp-toggle-names]");
+      if (namesBtn && state.routeCompId) {
+        state.hideUnitNames = !state.hideUnitNames;
+        saveBoolPref(HIDE_NAMES_STORAGE_KEY, state.hideUnitNames);
+        syncBoardPreferenceButtons();
+        renderCompDetailPage(state.routeCompId);
+        return;
+      }
+
+      const openBuilderBtn = e.target.closest("[data-comp-open-builder]");
+      if (openBuilderBtn && state.routeCompId) {
+        const comp = findCompById(state.routeCompId);
+        if (comp) {
+          openCompInBuilder(comp, {
+            stage: state.compDetailStage || "final",
+            mirrored: state.compDetailMirrored,
+          });
+        }
+        return;
+      }
+
+      const streakBtn = e.target.closest("[data-streak-mode]");
+      if (streakBtn && state.routeCompId) {
+        const mode = streakBtn.dataset.streakMode || "win";
+        if (mode !== state.compDetailStreakMode) {
+          state.compDetailStreakMode = mode;
+          renderCompDetailPage(state.routeCompId);
+        }
+        return;
+      }
+
+      if (e.target.closest("[data-open-champ-modal]")) {
+        return;
+      }
+
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (tipCard) {
+        const tipKey = tipCard.dataset.tipKey || "";
+        const hexNums = String(tipCard.dataset.hexes || "")
+          .split(",")
+          .filter(Boolean)
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE);
+        if (!hexNums.length) return;
+        if (state.compDetailLockedTipKey === tipKey) {
+          state.compDetailLockedTipKey = null;
+          state.compDetailHighlightedHexes.clear();
+          applyCompDetailBoardHexHighlights([]);
+        } else {
+          state.compDetailLockedTipKey = tipKey;
+          state.compDetailHighlightedHexes = new Set(hexNums);
+          applyCompDetailBoardHexHighlights(hexNums, true);
+          const boardCard = document.getElementById("compDetailBoardCard");
+          if (boardCard) {
+            boardCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        }
+        const allTipCards = dom.compDetailContent.querySelectorAll(".kb-pos-tip-card[data-tip-key]");
+        for (const c of allTipCards) {
+          const active = Boolean(state.compDetailLockedTipKey && c.dataset.tipKey === state.compDetailLockedTipKey);
+          c.classList.toggle("is-active", active);
+          c.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+        return;
+      }
+
+      const unit = e.target.closest(".static-hex-unit[data-champ-id], .kb-flex-champ-pill[data-champ-id]");
+      if (unit) {
+        openChampionModal(unit.dataset.champId, unit);
+      }
     });
+
+    dom.compDetailContent.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const modalEl = e.target.closest("[data-open-champ-modal]");
+      if (modalEl) {
+        e.preventDefault();
+        openChampionModal(modalEl.dataset.openChampModal, modalEl);
+        return;
+      }
+      const unit = e.target.closest(".static-hex-unit[data-champ-id], .kb-flex-champ-pill[data-champ-id]");
+      if (unit) {
+        e.preventDefault();
+        openChampionModal(unit.dataset.champId, unit);
+        return;
+      }
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (tipCard) {
+        e.preventDefault();
+        tipCard.click();
+      }
+    });
+
+    dom.compDetailContent.addEventListener("mouseover", (e) => {
+      const unit = e.target.closest(compDetailTooltipSel);
+      if (unit) {
+        showChampionTooltip(unit.dataset.champId, unit);
+        return;
+      }
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (tipCard) {
+        const hexNums = String(tipCard.dataset.hexes || "")
+          .split(",")
+          .filter(Boolean)
+          .map(Number);
+        if (hexNums.length) applyCompDetailBoardHexHighlights(hexNums, true);
+      }
+    });
+
     dom.compDetailContent.addEventListener("mouseout", (e) => {
-      const unit = e.target.closest(".static-hex-unit[data-champ-id], .kb-flex-champ-pill[data-champ-id], .early-unit-pill[data-champ-id]");
-      if (unit && !unit.contains(e.relatedTarget)) hideChampionTooltip();
+      const unit = e.target.closest(compDetailTooltipSel);
+      if (unit && !unit.contains(e.relatedTarget)) {
+        hideChampionTooltip();
+        return;
+      }
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (tipCard && !tipCard.contains(e.relatedTarget)) {
+        applyCompDetailBoardHexHighlights(Array.from(state.compDetailHighlightedHexes));
+      }
     });
   }
 
@@ -9626,14 +12394,21 @@
     renderChampionGrid();
   });
 
-  // Champion grid pointerdown, click, hover/focus tooltip
+  // Champion grid pointerdown, click, dblclick, hover/focus tooltip
   dom.championGrid.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("[data-open-champ-modal]")) return;
     const card = e.target.closest(".champ-card[data-champ-id]");
     if (!card) return;
     startPointerTracking(e, card.dataset.champId, -1);
   });
 
   dom.championGrid.addEventListener("click", (e) => {
+    const infoBtn = e.target.closest("[data-open-champ-modal]");
+    if (infoBtn) {
+      e.stopPropagation();
+      openChampionModal(infoBtn.dataset.openChampModal, infoBtn);
+      return;
+    }
     if (Date.now() < suppressNextClickUntil) return;
     const card = e.target.closest(".champ-card[data-champ-id]");
     if (!card) return;
@@ -9641,6 +12416,7 @@
     const existingIdx = state.board.indexOf(cid);
     if (existingIdx !== -1) {
       state.board[existingIdx] = null;
+      state.builderBoardItems.delete(cid);
       onBoardChanged();
       return;
     }
@@ -9648,6 +12424,13 @@
     if (slot !== -1) {
       state.board[slot] = cid;
       onBoardChanged();
+    }
+  });
+
+  dom.championGrid.addEventListener("dblclick", (e) => {
+    const card = e.target.closest(".champ-card[data-champ-id]");
+    if (card) {
+      openChampionModal(card.dataset.champId, card);
     }
   });
 
@@ -9735,9 +12518,29 @@
   dom.autoPositionBtn.addEventListener("click", autoArrangeBoard);
   dom.clearBoardBtn.addEventListener("click", () => {
     state.board.fill(null);
+    state.builderBoardItems.clear();
+    state.builderHighlightedHexes.clear();
+    state.builderLockedTipKey = null;
     state.selectedHex = null;
     onBoardChanged();
   });
+  if (dom.builderMirrorBtn) {
+    dom.builderMirrorBtn.addEventListener("click", mirrorBuilderBoard);
+  }
+  if (dom.builderCoordsBtn) {
+    dom.builderCoordsBtn.addEventListener("click", () => {
+      state.showHexCoords = !state.showHexCoords;
+      saveBoolPref(SHOW_COORDS_STORAGE_KEY, state.showHexCoords);
+      syncBoardPreferenceButtons();
+    });
+  }
+  if (dom.builderNamesBtn) {
+    dom.builderNamesBtn.addEventListener("click", () => {
+      state.hideUnitNames = !state.hideUnitNames;
+      saveBoolPref(HIDE_NAMES_STORAGE_KEY, state.hideUnitNames);
+      syncBoardPreferenceButtons();
+    });
+  }
   dom.clearPreviewBtn.addEventListener("click", () => {
     state.previewCompId = null;
     renderHexBoard();
@@ -9751,13 +12554,22 @@
     startPointerTracking(e, unitBtn.dataset.champId, Number(unitBtn.dataset.hexIndex));
   });
 
+  dom.hexBoard.addEventListener("dblclick", (e) => {
+    const unitBtn = e.target.closest(".hex-unit-btn[data-champ-id]");
+    if (unitBtn) {
+      openChampionModal(unitBtn.dataset.champId, unitBtn);
+    }
+  });
+
   dom.hexBoard.addEventListener("click", (e) => {
     if (Date.now() < suppressNextClickUntil) return;
 
     const removeBtn = e.target.closest(".hex-remove-btn[data-remove-hex]");
     if (removeBtn) {
       const idx = Number(removeBtn.dataset.removeHex);
+      const removedId = state.board[idx];
       state.board[idx] = null;
+      if (removedId) state.builderBoardItems.delete(removedId);
       if (state.selectedHex === idx) state.selectedHex = null;
       onBoardChanged();
       return;
@@ -9803,7 +12615,9 @@
     else if (e.key === "Delete" || e.key === "Backspace") {
       if (state.board[idx]) {
         e.preventDefault();
+        const removedId = state.board[idx];
         state.board[idx] = null;
+        if (removedId) state.builderBoardItems.delete(removedId);
         if (state.selectedHex === idx) state.selectedHex = null;
         onBoardChanged();
         const refocus = dom.hexBoard.querySelector(`.hex-cell[data-hex-index="${idx}"] button`);
@@ -9834,7 +12648,48 @@
     if (unitBtn && !unitBtn.contains(e.relatedTarget)) hideChampionTooltip();
   });
 
-  // Panel 3: Match tabs & comp cards actions
+  if (dom.positioningTips) {
+    dom.positioningTips.addEventListener("mouseover", (e) => {
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (!tipCard) return;
+      const hexNums = String(tipCard.dataset.hexes || "")
+        .split(",")
+        .filter(Boolean)
+        .map(Number);
+      if (hexNums.length) applyBuilderBoardHexHighlights(hexNums);
+    });
+    dom.positioningTips.addEventListener("mouseout", (e) => {
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (tipCard && !tipCard.contains(e.relatedTarget)) {
+        applyBuilderBoardHexHighlights(Array.from(state.builderHighlightedHexes));
+      }
+    });
+    dom.positioningTips.addEventListener("click", (e) => {
+      const tipCard = e.target.closest(".kb-pos-tip-card[data-hexes]");
+      if (!tipCard) return;
+      const tipKey = tipCard.dataset.tipKey || "";
+      const hexNums = String(tipCard.dataset.hexes || "")
+        .split(",")
+        .filter(Boolean)
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE);
+      if (!hexNums.length) return;
+      if (state.builderLockedTipKey === tipKey) {
+        state.builderLockedTipKey = null;
+        state.builderHighlightedHexes.clear();
+        applyBuilderBoardHexHighlights([]);
+      } else {
+        state.builderLockedTipKey = tipKey;
+        state.builderHighlightedHexes = new Set(hexNums);
+        applyBuilderBoardHexHighlights(hexNums);
+      }
+      for (const el of dom.positioningTips.querySelectorAll(".kb-pos-tip-card[data-tip-key]")) {
+        el.classList.toggle("is-active", Boolean(state.builderLockedTipKey && el.dataset.tipKey === state.builderLockedTipKey));
+      }
+    });
+  }
+
+  // Panel 3: Match tabs & comp cards actions (plus upgraded roster tooltips & modal clicks)
   for (const btn of dom.matchTabBtns) {
     btn.addEventListener("click", () => setMinMatchScore(btn.dataset.minMatch));
   }
@@ -9843,12 +12698,141 @@
     const previewBtn = e.target.closest("[data-preview-comp]");
     if (previewBtn) {
       togglePreviewComp(previewBtn.dataset.previewComp);
+      return;
+    }
+    const rosterUnit = e.target.closest(".roster-unit[data-champ-id]");
+    if (rosterUnit) {
+      openChampionModal(rosterUnit.dataset.champId, rosterUnit);
+    }
+  });
+  dom.compsList.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const rosterUnit = e.target.closest(".roster-unit[data-champ-id]");
+    if (rosterUnit) {
+      e.preventDefault();
+      openChampionModal(rosterUnit.dataset.champId, rosterUnit);
+    }
+  });
+  dom.compsList.addEventListener("mouseover", (e) => {
+    const rosterUnit = e.target.closest(".roster-unit[data-champ-id]");
+    if (rosterUnit) showChampionTooltip(rosterUnit.dataset.champId, rosterUnit);
+  });
+  dom.compsList.addEventListener("mouseout", (e) => {
+    const rosterUnit = e.target.closest(".roster-unit[data-champ-id]");
+    if (rosterUnit && !rosterUnit.contains(e.relatedTarget)) hideChampionTooltip();
+  });
+
+  // Champion Detail Inspector Modal Events
+  if (dom.champModalClose) {
+    dom.champModalClose.addEventListener("click", closeChampionModal);
+  }
+  if (dom.champDetailModal) {
+    dom.champDetailModal.addEventListener("click", (e) => {
+      if (e.target === dom.champDetailModal) {
+        closeChampionModal();
+        return;
+      }
+      const starBtn = e.target.closest("[data-modal-star]");
+      if (starBtn) {
+        state.champModal.star = Math.min(3, Math.max(1, Number(starBtn.dataset.modalStar) || 2));
+        renderChampionModal();
+        return;
+      }
+      const tabBtn = e.target.closest("[data-modal-tab]");
+      if (tabBtn) {
+        state.champModal.tab = tabBtn.dataset.modalTab === "stats" ? "stats" : "ability";
+        renderChampionModal();
+      }
+    });
+  }
+
+  // Pin-to-Play Sticky HUD Events
+  if (dom.pinnedCompHud) {
+    dom.pinnedCompHud.addEventListener("click", (e) => {
+      if (e.target.closest("[data-unpin-comp]")) {
+        unpinComp();
+        return;
+      }
+      if (e.target.closest("[data-pinned-toggle-collapse]")) {
+        state.pinnedHudCollapsed = !state.pinnedHudCollapsed;
+        renderPinnedCompHud();
+      }
+    });
+  }
+
+  // Trait Tooltip hover persistence (allows clicking unit portraits inside #trait-tooltip)
+  if (dom.traitTooltip) {
+    dom.traitTooltip.addEventListener("mouseenter", () => {
+      clearTimeout(traitTooltipHideTimer);
+    });
+    dom.traitTooltip.addEventListener("mouseleave", () => {
+      hideTraitTooltip(false);
+    });
+  }
+
+  // Global Interactive Trait Hover/Click Highlighting + Pin Comp + Open Champion Modal
+  document.addEventListener("mouseover", (e) => {
+    const traitEl = e.target.closest("[data-trait-id]");
+    if (!traitEl) return;
+    const tid = traitEl.dataset.traitId;
+    if (!tid) return;
+    state.hoveredTraitId = tid;
+    showTraitTooltip(tid, traitEl.dataset.traitCount || 0, traitEl.dataset.traitBp || "", traitEl);
+    const scope = getTraitHighlightScope(traitEl);
+    applyTraitUnitHighlight(scope, tid);
+    if (state.activeRoute === "builder") {
+      applyTraitUnitHighlight(dom.panels.panelCatalog, tid);
+      applyTraitUnitHighlight(dom.panels.panelBoard, tid);
+    }
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const traitEl = e.target.closest("[data-trait-id]");
+    if (!traitEl || traitEl.contains(e.relatedTarget)) return;
+    if (dom.traitTooltip && e.relatedTarget && dom.traitTooltip.contains(e.relatedTarget)) return;
+    state.hoveredTraitId = null;
+    hideTraitTooltip(false);
+    const scope = getTraitHighlightScope(traitEl);
+    applyTraitUnitHighlight(scope, state.lockedTraitId);
+    if (state.activeRoute === "builder") {
+      applyTraitUnitHighlight(dom.panels.panelCatalog, state.lockedTraitId);
+      applyTraitUnitHighlight(dom.panels.panelBoard, state.lockedTraitId);
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const pinBtn = e.target.closest("[data-pin-comp]");
+    if (pinBtn) {
+      e.preventDefault();
+      pinComp(pinBtn.dataset.pinComp);
+      return;
+    }
+
+    const modalTrigger = e.target.closest("[data-open-champ-modal]");
+    if (modalTrigger && !modalTrigger.closest("#championGrid")) {
+      e.preventDefault();
+      openChampionModal(modalTrigger.dataset.openChampModal, modalTrigger);
+      return;
+    }
+
+    const traitEl = e.target.closest("[data-trait-id]");
+    if (traitEl) {
+      e.preventDefault();
+      toggleTraitLock(traitEl.dataset.traitId, traitEl);
     }
   });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (state.champModal.open) {
+        closeChampionModal();
+        return;
+      }
       hideChampionTooltip();
+      hideTraitTooltip(true);
+      if (state.lockedTraitId) {
+        toggleTraitLock(state.lockedTraitId, null);
+      }
       if (state.selectedHex !== null) {
         state.selectedHex = null;
         renderHexBoard();
@@ -13610,6 +16594,19 @@
       const loadBtn = e.target.closest("[data-emblem-load-board]");
       if (loadBtn) {
         loadEmblemRecOntoBoard(loadBtn.dataset.emblemLoadBoard);
+        return;
+      }
+      const unitTile = e.target.closest(".emblem-unit-tile[data-champ-id], .static-hex-unit[data-champ-id]");
+      if (unitTile) {
+        openChampionModal(unitTile.dataset.champId, unitTile);
+      }
+    });
+    dom.emblemResultsList.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const unitTile = e.target.closest(".emblem-unit-tile[data-champ-id], .static-hex-unit[data-champ-id]");
+      if (unitTile) {
+        e.preventDefault();
+        openChampionModal(unitTile.dataset.champId, unitTile);
       }
     });
     dom.emblemResultsList.addEventListener("mouseover", (e) => {

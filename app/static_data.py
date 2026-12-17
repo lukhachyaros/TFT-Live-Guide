@@ -155,6 +155,47 @@ ROLE_LABELS: dict[str, str] = {
     "DA_Role_HybridSpecialist_Ammo": "Hybrid Specialist",
     "DA_Role_AttackSpecialist_Ammo": "Attack Specialist",
     "DA_Role_AttackSpecialist_Time": "Attack Specialist",
+    "DA_MysticalInstrumentRole": "Mystical Instrument",
+}
+
+ROLE_LABELS_VI: dict[str, str] = {
+    "Magic Tank": "Đỡ Đòn Phép",
+    "Attack Tank": "Đỡ Đòn Vật Lý",
+    "Magic Caster": "Pháp Sư Phép",
+    "Attack Caster": "Thuật Sư Vật Lý",
+    "Attack Fighter": "Đấu Sĩ Vật Lý",
+    "Magic Fighter": "Đấu Sĩ Phép",
+    "Attack Marksman": "Xạ Thủ Vật Lý",
+    "Magic Marksman": "Xạ Thủ Phép",
+    "Attack Assassin": "Sát Thủ Vật Lý",
+    "Magic Assassin": "Sát Thủ Phép",
+    "Magic Specialist": "Đặc Thù Phép",
+    "Attack Specialist": "Đặc Thù Vật Lý",
+    "Hybrid Specialist": "Đặc Thù Hỗn Hợp",
+    "Mystical Instrument": "Nhạc Cụ Đặc Thù",
+    "carry": "Chủ Lực",
+}
+
+# Canonical trait style codes: 0=inactive, 1=bronze, 2=silver, 3=gold, 4=prismatic, 5=unique.
+# Canonical sort rank: Prismatic(4)->5 > Gold(3)->4 > Silver(2)->3 > Bronze(1)->2 > Unique(5)->1 > Inactive(0)->0.
+TRAIT_STYLE_RANK: dict[int, int] = {
+    4: 5,
+    3: 4,
+    2: 3,
+    1: 2,
+    5: 1,
+    0: 0,
+}
+
+# Riot CommunityDragon / MetaTFT effects[].style -> canonical style code.
+# CDragon Set 19 uses: 1=bronze, 2/3=silver, 4=gold, 5=prismatic/chromatic, 6=unique.
+CDRAGON_STYLE_TO_CANONICAL: dict[int, int] = {
+    1: 1,
+    2: 2,
+    3: 2,
+    4: 3,
+    5: 4,
+    6: 5,
 }
 
 _VERSION_NUM_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -351,6 +392,456 @@ def _parse_attrs(tag: str) -> dict[str, str]:
     return {m.group(1).lower(): m.group(2) for m in re.finditer(r'([A-Za-z0-9_]+)="([^"]*)"', tag)}
 
 
+_CONDITIONAL_ACTIVE_HIDE_RE = re.compile(
+    r'<TFTConditionalStyle\b[^>]*\bactiveStyle="hide"[^>]*>.*?</(?:TFTConditionalStyle)?>',
+    flags=re.IGNORECASE | re.DOTALL,
+)
+
+_DEBUFF_KEYWORDS: tuple[str, ...] = (
+    "Vết Thương Sâu",
+    "Thiêu Đốt",
+    "Cào Xé",
+    "Phân Tách",
+    "Tê Tái",
+    "Làm Choáng",
+    "Mê Hoặc",
+    "Làm Chậm",
+    "Hất Tung",
+    "Suy Yếu",
+    "Phá Năng Lượng",
+    "Tổn Thương",
+)
+
+_DEBUFF_KW_RE = re.compile(
+    r"(?<!\[kw\])(" + "|".join(re.escape(kw) for kw in _DEBUFF_KEYWORDS) + r")(?!\[/kw\])"
+)
+
+_PASSIVE_HEADER_RE = re.compile(r"(?:^|\n)\s*(?:Nội\s*[Tt]ại|Passive)\s*:\s*", flags=re.IGNORECASE)
+_ACTIVE_HEADER_RE = re.compile(r"(?:^|\n)\s*(?:Kích\s*[Hh]oạt|Active)\s*:\s*", flags=re.IGNORECASE)
+
+_RICH_TAG_PAIRS: tuple[tuple[str, str], ...] = (
+    (r"(?:Keyword|keyword)", "kw"),
+    (r"(?:colorPhysical|scaleAD|physicalDamage)", "ad"),
+    (r"(?:colorMagic|scaleAP|magicDamage)", "ap"),
+    (r"(?:colorTrue|trueDamage)", "true"),
+    (r"(?:colorHealth|scaleHealth|healing)", "hp"),
+    (r"shield", "shield"),
+    (r"scaleArmor", "armor"),
+    (r"scaleMR", "mr"),
+    (r"scaleAS", "as"),
+)
+
+
+def _scale_numeric_series(
+    values: list[float],
+    fmt: str | None = None,
+    precision: int | None = None,
+) -> tuple[list[int | float], str]:
+    """Convert raw star-level curve/attribute values into a 3-star numeric list and unit."""
+    if not values:
+        return [], ""
+    fmt_low = (fmt or "").lower()
+    if fmt_low in ("p", "percent"):
+        unit = "%"
+        converted = [float(v) * 100.0 for v in values]
+    elif fmt_low == "percentminusone":
+        unit = "%"
+        converted = [(float(v) - 1.0) * 100.0 for v in values]
+    elif fmt_low == "invertedpercent":
+        unit = "%"
+        converted = [(1.0 - float(v)) * 100.0 for v in values]
+    else:
+        unit = ""
+        converted = [float(v) for v in values]
+
+    trimmed = converted[:3]
+    while len(trimmed) < 3:
+        trimmed.append(trimmed[-1])
+
+    out: list[int | float] = []
+    for num in trimmed:
+        rounded = round(num, precision if precision is not None else 2)
+        if abs(rounded - round(rounded)) < 1e-6:
+            out.append(int(round(rounded)))
+        else:
+            out.append(round(rounded, 2))
+    return out, unit
+
+
+_NON_COMBAT_ROW_TOKENS: tuple[str, ...] = (
+    "duration",
+    "seconds",
+    "timer",
+    "interval",
+    "cooldown",
+    "delay",
+    "radius",
+    "hexrange",
+    "numtargets",
+    "numenemies",
+    "numallies",
+    "numcasts",
+    "stacks",
+)
+
+_NON_COMBAT_TRAIL_RE = re.compile(
+    r"^\s*(?:giây|second|s\b|ô\b|hex|kẻ địch|đồng đội|lần|mục tiêu)",
+    flags=re.IGNORECASE,
+)
+
+
+def _classify_scaling_token(attrs: dict[str, str], trailing_text: str = "") -> str | None:
+    """Map Riot TFTAttribute/TFTCurveTable metadata into a canonical semantic token."""
+    attr_id = (attrs.get("attributeid") or "").lower()
+    style = (attrs.get("style") or "").lower()
+    icon = (attrs.get("icon") or "").lower()
+    row = (attrs.get("row") or "").lower()
+    # Restrict trailing context to the current clause so glossary/next sentences never bleed in
+    clause = re.split(r"[\n.!?]", trailing_text[:48], maxsplit=1)[0]
+    trail = clause.lower()
+
+    if row and any(tok in row for tok in _NON_COMBAT_ROW_TOKENS):
+        return None
+    if _NON_COMBAT_TRAIL_RE.match(clause):
+        return None
+
+    if "shieldcalc" in attr_id or "shield" in row or "shield" in icon:
+        return "shield"
+    if "truedamage" in attr_id or style == "colortrue" or "truedamage" in row:
+        return "true"
+    if "physicaldamage" in attr_id or style == "colorphysical":
+        return "ad"
+    if "magicdamage" in attr_id or style == "colormagic":
+        return "ap"
+    if "healthcalc" in attr_id or style == "colorhealth":
+        return "hp"
+    if "attackspeedcalc" in attr_id or "icon.as" in icon or "attackspeed" in row or row.endswith("as"):
+        return "as"
+    if "armor" in attr_id or "icon.armor" in icon or "armor" in row:
+        return "armor"
+    if "magicresist" in attr_id or "icon.mr" in icon or "magicresist" in row or "mrshred" in row:
+        return "mr"
+
+    if "sát thương chuẩn" in trail or "true damage" in trail:
+        return "true"
+    if "sát thương vật lý" in trail or "physical damage" in trail:
+        return "ad"
+    if "sát thương phép" in trail or "magic damage" in trail:
+        return "ap"
+    if "lá chắn" in trail or "shield" in trail:
+        return "shield"
+    if "tốc độ đánh" in trail or "attack speed" in trail:
+        return "as"
+    if "kháng phép" in trail or "magic resist" in trail:
+        return "mr"
+    if "giáp" in trail or "armor" in trail:
+        return "armor"
+    if "máu" in trail or "health" in trail or "heal" in trail:
+        return "hp"
+
+    if "icon.health" in icon and ("heal" in row or "health" in row or "hp" in row):
+        return "hp"
+    if "icon.ad" in icon and "icon.ap" not in icon:
+        return "ad"
+    if "icon.ap" in icon and "icon.ad" not in icon and ("damage" in row or "dmg" in row):
+        return "ap"
+    if "heal" in row or "bonusmaxhealth" in row or "dragonhealth" in row or "enragehealth" in row:
+        return "hp"
+    if "enragead" in row or "bonusad" in row or "addamage" in row:
+        return "ad"
+    if "apdamage" in row or "spelldamage" in row:
+        return "ap"
+    return None
+
+
+def _scaling_label_vi(tok_type: str, row_or_attr: str, trailing_text: str, occurrence_idx: int) -> str:
+    """Produce a concise Vietnamese scaling row label."""
+    trail = re.split(r"[\n.!?]", trailing_text[:48], maxsplit=1)[0].lower()
+    row_low = row_or_attr.lower()
+    suffix = " phụ" if occurrence_idx > 1 else ""
+    if tok_type == "ad":
+        return f"Sát thương vật lý{suffix}"
+    if tok_type == "ap":
+        return f"Sát thương phép{suffix}"
+    if tok_type == "true":
+        return f"Sát thương chuẩn{suffix}"
+    if tok_type == "shield":
+        return f"Lá chắn{suffix}"
+    if tok_type == "hp":
+        if "hút máu" in trail or "omnivamp" in row_low:
+            return f"Hút máu toàn phần{suffix}"
+        if "tối đa" in trail or "max" in row_low or "bonus" in row_low or "enrage" in row_low or "dragon" in row_low:
+            return f"Máu cộng thêm{suffix}"
+        return f"Hồi máu{suffix}"
+    if tok_type == "armor":
+        return f"Giáp{suffix}"
+    if tok_type == "mr":
+        return f"Kháng phép{suffix}"
+    if tok_type == "as":
+        return f"Tốc độ đánh{suffix}"
+    if "durability" in row_low or "chống chịu" in trail:
+        return "Chống chịu"
+    if "stun" in row_low or "choáng" in trail:
+        return "Thời gian choáng"
+    if "omnivamp" in row_low or "hút máu" in trail:
+        return "Hút máu toàn phần"
+    return f"Chỉ số kỹ năng{suffix}"
+
+
+def _split_passive_active(clean_desc: str) -> tuple[str, str]:
+    """Extract optional Passive / Nội Tại and Active / Kích Hoạt bodies from plain ability text."""
+    if not clean_desc:
+        return "", ""
+    p_match = _PASSIVE_HEADER_RE.search(clean_desc)
+    a_match = _ACTIVE_HEADER_RE.search(clean_desc)
+    if not p_match and not a_match:
+        return "", ""
+
+    passive = ""
+    active = ""
+    if p_match and a_match:
+        if p_match.start() < a_match.start():
+            passive = clean_desc[p_match.end() : a_match.start()].strip()
+            active = clean_desc[a_match.end() :].strip()
+        else:
+            active = clean_desc[a_match.end() : p_match.start()].strip()
+            passive = clean_desc[p_match.end() :].strip()
+    elif p_match:
+        passive = clean_desc[p_match.end() :].strip()
+    elif a_match:
+        active = clean_desc[a_match.end() :].strip()
+    return passive, active
+
+
+def _collapse_nested_rich_tokens(text: str) -> str:
+    """Prevent accidental double-wrapped semantic bracket tokens such as [ad][ad]100[/ad][/ad]."""
+    for tok in ("ad", "ap", "true", "hp", "shield", "armor", "mr", "as", "kw"):
+        text = re.sub(rf"\[{tok}\]\s*\[{tok}\](.*?)\[/{tok}\]\s*\[/{tok}\]", rf"[{tok}]\1[/{tok}]", text)
+    return text
+
+
+def _wrap_untagged_keywords(text: str) -> str:
+    """Wrap standard TFT debuff keywords in [kw]...[/kw] outside existing semantic tags."""
+    if not text:
+        return ""
+    parts = re.split(r"(\[(?:ad|ap|true|hp|shield|armor|mr|as|kw)\].*?\[/(?:ad|ap|true|hp|shield|armor|mr|as|kw)\])", text)
+    for idx in range(0, len(parts), 2):
+        if parts[idx]:
+            parts[idx] = _DEBUFF_KW_RE.sub(r"[kw]\1[/kw]", parts[idx])
+    return "".join(parts)
+
+
+def parse_champion_skill_rich(
+    raw: str | None,
+    *,
+    curve_table: dict[str, Any] | None = None,
+    curve_values: dict[str, Any] | None = None,
+    attr_values: dict[str, Any] | None = None,
+) -> tuple[str, str, str, str, list[dict[str, Any]]]:
+    """Parse raw CDragon/MetaTFT ability markup into (desc, desc_rich, passive, active, scalings)."""
+    if not raw:
+        return "", "", "", "", []
+
+    source = raw.replace("\r\n", "\n").replace("\r", "\n")
+    source = _CONDITIONAL_ACTIVE_HIDE_RE.sub("", source)
+
+    scalings: list[dict[str, Any]] = []
+    seen_scalings: set[tuple[str, tuple[int | float, ...], str]] = set()
+    type_counts: dict[str, int] = {}
+
+    def _record_scaling(
+        tok: str | None,
+        series: list[float],
+        fmt: str | None,
+        prec: int | None,
+        row_or_attr: str,
+        trailing: str,
+    ) -> None:
+        if not series or len(scalings) >= 6:
+            return
+        vals, unit = _scale_numeric_series(series, fmt=fmt, precision=prec)
+        if not vals:
+            return
+        # Record if values vary by star tier OR carry an explicit combat semantic token
+        varies = len(set(vals)) > 1
+        if not varies and tok not in ("ad", "ap", "true", "hp", "shield", "armor", "mr", "as"):
+            return
+        if all(v == 0 for v in vals):
+            return
+        scaling_type = tok or "utility"
+        sig = (scaling_type, tuple(vals), unit)
+        if sig in seen_scalings:
+            return
+        seen_scalings.add(sig)
+        type_counts[scaling_type] = type_counts.get(scaling_type, 0) + 1
+        scalings.append(
+            {
+                "label": _scaling_label_vi(scaling_type, row_or_attr, trailing, type_counts[scaling_type]),
+                "type": scaling_type,
+                "values": vals,
+                "unit": unit,
+            }
+        )
+
+    def replace_tag_rich(match: re.Match[str]) -> str:
+        tag_kind = match.group(1).lower()
+        attrs = _parse_attrs(match.group(0))
+        fmt = attrs.get("format")
+        prec = int(attrs["precision"]) if attrs.get("precision", "").isdigit() else None
+        trailing = source[match.end() : match.end() + 56]
+        tok = _classify_scaling_token(attrs, trailing)
+
+        if tag_kind == "tftcurvetable":
+            row = attrs.get("row", "")
+            col = int(attrs["column"]) if attrs.get("column", "").isdigit() else None
+            series = _extract_curve_series(curve_table, curve_values, row, column=col)
+            rendered = _format_series(series, fmt=fmt, precision=prec)
+            if not rendered:
+                return row
+            _record_scaling(tok, series, fmt, prec, row, trailing)
+            return f"[{tok}]{rendered}[/{tok}]" if tok else rendered
+
+        attr_id = attrs.get("attributeid", "")
+        fallback_row = attrs.get("fallbackrow", "")
+        vals: list[float] = []
+        if attr_values and attr_id in attr_values and isinstance(attr_values[attr_id], list):
+            vals = [float(v) for v in attr_values[attr_id]]
+        elif fallback_row:
+            vals = _extract_curve_series(curve_table, curve_values, fallback_row)
+
+        rendered = _format_series(vals, fmt=fmt, precision=prec) if vals else "0"
+        if vals:
+            _record_scaling(tok, vals, fmt, prec, attr_id or fallback_row, trailing)
+        return f"[{tok}]{rendered}[/{tok}]" if (tok and rendered != "0") else rendered
+
+    rich = re.sub(r"<(TFTCurveTable|TFTAttribute)\b[^>]*/?>", replace_tag_rich, source, flags=re.IGNORECASE)
+    rich = re.sub(
+        r"(?:<Rules>)?\s*(?:Current|Hiện tại):[^\n]*(?:</>|)",
+        "",
+        rich,
+        flags=re.IGNORECASE,
+    )
+    for xml_pat, tok in _RICH_TAG_PAIRS:
+        rich = re.sub(
+            rf"<{xml_pat}\b[^>]*>([^<]+)</(?:{xml_pat})?>",
+            rf"[{tok}]\1[/{tok}]",
+            rich,
+            flags=re.IGNORECASE,
+        )
+    rich = re.sub(r"<br\s*/?>", "\n", rich, flags=re.IGNORECASE)
+    rich = re.sub(r"<[^>]+>", "", rich)
+    rich = re.sub(r"%i:[^%\s]+%", "", rich)
+    rich = _collapse_nested_rich_tokens(rich)
+    rich = _wrap_untagged_keywords(rich)
+
+    lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in rich.split("\n")]
+    collapsed: list[str] = []
+    for line in lines:
+        if line or (collapsed and collapsed[-1] != ""):
+            collapsed.append(line)
+    desc_rich = "\n".join(collapsed).strip()
+
+    desc_plain = re.sub(r"\[/?(?:ad|ap|true|hp|shield|armor|mr|as|kw)\]", "", desc_rich)
+    passive, active = _split_passive_active(desc_plain)
+    return desc_plain, desc_rich, passive, active, scalings
+
+
+_PLAIN_SCALING_RE = re.compile(
+    r"(?<![0-9A-Za-z/])(\d+(?:\.\d+)?)(%?)/(\d+(?:\.\d+)?)(%?)/(\d+(?:\.\d+)?)(%?)(?![0-9A-Za-z/])"
+)
+
+
+def enrich_champion_skill_from_plain(skill: ChampionSkill, role: str = "") -> ChampionSkill:
+    """Populate desc_rich, passive, active, and scalings from plain skill.desc when cached offline."""
+    desc = (skill.desc or "").strip()
+    if not desc:
+        return skill
+
+    passive = skill.passive
+    active = skill.active
+    if not passive and not active:
+        passive, active = _split_passive_active(desc)
+
+    if skill.desc_rich and (skill.scalings or not _PLAIN_SCALING_RE.search(desc)):
+        if passive != skill.passive or active != skill.active:
+            return skill.model_copy(update={"passive": passive, "active": active})
+        return skill
+
+    role_low = (role or "").lower()
+    scalings: list[dict[str, Any]] = list(skill.scalings)
+    seen_scalings: set[tuple[str, tuple[int | float, ...], str]] = {
+        (str(s.get("type", "")), tuple(s.get("values") or ()), str(s.get("unit", "")))
+        for s in scalings
+        if isinstance(s, dict)
+    }
+    type_counts: dict[str, int] = {}
+
+    def _infer_plain_tok(before: str, after: str) -> str:
+        ctx_after = after[:42].lower()
+        ctx_before = before[-28:].lower()
+        if "sát thương chuẩn" in ctx_after or "true damage" in ctx_after:
+            return "true"
+        if "sát thương vật lý" in ctx_after or "physical damage" in ctx_after:
+            return "ad"
+        if "sát thương phép" in ctx_after or "magic damage" in ctx_after:
+            return "ap"
+        if "lá chắn" in ctx_after or "shield" in ctx_after or "lá chắn" in ctx_before:
+            return "shield"
+        if "hồi" in ctx_before or "máu" in ctx_after or "health" in ctx_after or "heal" in ctx_before:
+            return "hp"
+        if "tốc độ đánh" in ctx_after or "attack speed" in ctx_after:
+            return "as"
+        if "kháng phép" in ctx_after or "magic resist" in ctx_after:
+            return "mr"
+        if "giáp" in ctx_after or "armor" in ctx_after:
+            return "armor"
+        if "sát thương" in ctx_after or "damage" in ctx_after:
+            return "ad" if "attack" in role_low else "ap"
+        return "utility"
+
+    def _replace_plain(match: re.Match[str]) -> str:
+        raw_tok = match.group(0)
+        before = desc[max(0, match.start() - 32) : match.start()]
+        after = desc[match.end() : match.end() + 48]
+        tok = _infer_plain_tok(before, after)
+        unit = "%" if (match.group(2) or match.group(4) or match.group(6)) else ""
+        nums: list[int | float] = []
+        for idx in (1, 3, 5):
+            val = float(match.group(idx))
+            nums.append(int(val) if abs(val - round(val)) < 1e-6 else round(val, 2))
+        sig = (tok, tuple(nums), unit)
+        if sig not in seen_scalings and len(scalings) < 6:
+            seen_scalings.add(sig)
+            type_counts[tok] = type_counts.get(tok, 0) + 1
+            scalings.append(
+                {
+                    "label": _scaling_label_vi(tok, "", after, type_counts[tok]),
+                    "type": tok,
+                    "values": nums,
+                    "unit": unit,
+                }
+            )
+        if tok in ("ad", "ap", "true", "hp", "shield", "armor", "mr", "as"):
+            return f"[{tok}]{raw_tok}[/{tok}]"
+        return raw_tok
+
+    desc_rich = skill.desc_rich
+    if not desc_rich:
+        desc_rich = _PLAIN_SCALING_RE.sub(_replace_plain, desc)
+        desc_rich = _wrap_untagged_keywords(desc_rich)
+    elif not scalings:
+        _PLAIN_SCALING_RE.sub(_replace_plain, desc)
+
+    return skill.model_copy(
+        update={
+            "desc_rich": desc_rich,
+            "passive": passive,
+            "active": active,
+            "scalings": scalings,
+        }
+    )
+
+
 def clean_tft_text(
     raw: str | None,
     *,
@@ -391,6 +882,7 @@ def clean_tft_text(
         return "0"
 
     text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    text = _CONDITIONAL_ACTIVE_HIDE_RE.sub("", text)
     text = re.sub(r"<TFTCurveTable\b[^>]*/?>", replace_curve, text, flags=re.IGNORECASE)
     text = re.sub(r"<TFTAttribute\b[^>]*/?>", replace_attr, text, flags=re.IGNORECASE)
     text = re.sub(
@@ -420,6 +912,235 @@ def _format_role(raw_role: str | None) -> str:
     cleaned = re.sub(r"_(Manaless|Ammo|Time)$", "", cleaned)
     spaced = re.sub(r"(?<!^)([A-Z])", r" \1", cleaned).strip()
     return spaced or "carry"
+
+
+def format_role_vi(role: str | None) -> str:
+    """Convert normalized or raw Riot TFT role into the official Vietnamese role label."""
+    normalized = _format_role(role)
+    if normalized in ROLE_LABELS_VI:
+        return ROLE_LABELS_VI[normalized]
+    low = normalized.lower()
+    if "tank" in low:
+        base = "Đỡ Đòn"
+    elif "marksman" in low:
+        base = "Xạ Thủ"
+    elif "fighter" in low:
+        base = "Đấu Sĩ"
+    elif "assassin" in low:
+        base = "Sát Thủ"
+    elif "specialist" in low:
+        base = "Đặc Thù"
+    elif "caster" in low:
+        base = "Pháp Sư" if "magic" in low else "Thuật Sư"
+    else:
+        return "Chủ Lực"
+    if "hybrid" in low:
+        return f"{base} Hỗn Hợp"
+    if "attack" in low or "physical" in low:
+        return f"{base} Vật Lý"
+    if "magic" in low:
+        return f"{base} Phép"
+    return base
+
+
+def derive_damage_type(
+    role: str | None,
+    raw_desc: str = "",
+    clean_desc: str = "",
+) -> Literal["physical", "magic", "hybrid", "true"]:
+    """Determine champion primary damage profile (physical, magic, hybrid, or true)."""
+    role_low = (role or "").lower()
+    combined = f"{raw_desc}\n{clean_desc}".lower()
+    body = re.sub(r"(?:<rules>.*?</(?:rules)?>|hiệu ứng bất lợi:[^\n]*)", "", combined, flags=re.DOTALL)
+
+    has_p = bool(
+        "physicaldamage" in body
+        or "colorphysical" in body
+        or "[ad]" in body
+        or "sát thương vật lý" in body
+        or "physical damage" in body
+    )
+    has_m = bool(
+        "magicdamage" in body
+        or "colormagic" in body
+        or "[ap]" in body
+        or "sát thương phép" in body
+        or "magic damage" in body
+    )
+    has_t = bool(
+        "truedamage" in body
+        or "colortrue" in body
+        or "[true]" in body
+        or "sát thương chuẩn" in body
+        or "true damage" in body
+    )
+
+    if "hybrid" in role_low:
+        return "hybrid"
+    if has_t and not has_p and not has_m:
+        return "true"
+    if has_p and has_m:
+        return "hybrid"
+    if "attack" in role_low or "physical" in role_low:
+        return "physical"
+    if "magic" in role_low:
+        return "magic"
+    if has_p and not has_m:
+        return "physical"
+    if has_m and not has_p:
+        return "magic"
+    return "magic"
+
+
+def map_cdragon_trait_style(raw_style: Any) -> int:
+    """Map Riot CDragon effects[].style (1,2,3,4,5,6) to canonical style code (0..5)."""
+    try:
+        val = int(raw_style)
+    except (TypeError, ValueError):
+        return 0
+    return CDRAGON_STYLE_TO_CANONICAL.get(val, 0)
+
+
+def infer_trait_breakpoint_styles(breakpoints: list[int], trait_id: str = "") -> dict[str, int]:
+    """Infer canonical breakpoint_styles (0..5) when CDragon effects[].style metadata is absent."""
+    bps = sorted({int(bp) for bp in breakpoints if isinstance(bp, int) and bp > 0})
+    if not bps:
+        return {}
+    if len(bps) == 1:
+        bp = bps[0]
+        if bp == 1:
+            return {"1": 5}
+        return {str(bp): 3}
+    if len(bps) == 2:
+        return {str(bps[0]): 1, str(bps[1]): 3}
+    if len(bps) == 3:
+        return {str(bps[0]): 1, str(bps[1]): 2, str(bps[2]): 3}
+
+    out: dict[str, int] = {}
+    has_prismatic_top = bps[-1] >= 9 or (trait_id.lower().endswith("kda19") and bps[-1] >= 15)
+    for idx, bp in enumerate(bps):
+        if idx == 0:
+            out[str(bp)] = 1
+        elif idx == len(bps) - 1:
+            out[str(bp)] = 4 if has_prismatic_top else 3
+        elif has_prismatic_top and idx == len(bps) - 2:
+            out[str(bp)] = 3
+        else:
+            out[str(bp)] = 2
+    return out
+
+
+def extract_trait_breakpoint_styles(
+    effects: list[dict[str, Any]] | None,
+    breakpoints: list[int],
+    trait_id: str = "",
+) -> tuple[dict[str, int], bool]:
+    """Extract canonical breakpoint_styles and is_unique flag from CDragon trait effects."""
+    styles: dict[str, int] = {}
+    for eff in effects or []:
+        if not isinstance(eff, dict):
+            continue
+        try:
+            min_u = int(eff.get("minUnits") or 0)
+        except (TypeError, ValueError):
+            continue
+        if min_u <= 0:
+            continue
+        mapped = map_cdragon_trait_style(eff.get("style"))
+        if mapped <= 0:
+            continue
+        key = str(min_u)
+        # When two effects share the same minUnits (e.g., Gold baseline + Prismatic quest at 7),
+        # keep the baseline (smaller) positive style unless only Prismatic exists at that threshold.
+        if key not in styles or mapped < styles[key]:
+            styles[key] = mapped
+
+    fallback = infer_trait_breakpoint_styles(breakpoints, trait_id=trait_id)
+    for bp in breakpoints:
+        key = str(bp)
+        if key not in styles and key in fallback:
+            styles[key] = fallback[key]
+
+    ordered_styles = {str(bp): styles[str(bp)] for bp in sorted(breakpoints) if str(bp) in styles}
+    for k, v in styles.items():
+        if k not in ordered_styles:
+            ordered_styles[k] = v
+
+    is_unique = len(breakpoints) == 1 and breakpoints[0] == 1 and ordered_styles.get("1") == 5
+    return ordered_styles, is_unique
+
+
+def resolve_trait_style(
+    trait: Trait | None,
+    active_breakpoint: int | None,
+    breakpoint_styles: dict[str, int] | None = None,
+    breakpoints: list[int] | None = None,
+) -> int:
+    """Resolve canonical style code (0..5) for a trait at a given active breakpoint."""
+    if active_breakpoint is None:
+        return 0
+    styles_map = breakpoint_styles or (trait.breakpoint_styles if trait is not None else None) or {}
+    key = str(active_breakpoint)
+    if key in styles_map:
+        return int(styles_map[key])
+    bps = breakpoints or (trait.breakpoints if trait is not None else [])
+    inferred = infer_trait_breakpoint_styles(bps, trait_id=(trait.id if trait is not None else ""))
+    if key in inferred:
+        return int(inferred[key])
+    if trait is not None and trait.is_unique:
+        return 5
+    return 1
+
+
+def trait_summary_sort_key(summary: CompTraitSummary) -> tuple[int, int, int, float, str]:
+    """Canonical MetaTFT/TFTAcademy trait sort key (active -> style_rank -> count -> progress -> name)."""
+    is_active = summary.active_breakpoint is not None or summary.style > 0
+    style_rank = TRAIT_STYLE_RANK.get(summary.style, 0) if is_active else 0
+    if is_active:
+        inactive_progress = 0.0
+    else:
+        min_bp = min((bp for bp in summary.breakpoints if bp > 0), default=1)
+        inactive_progress = summary.count / max(1, min_bp)
+    return (
+        0 if is_active else 1,
+        -style_rank,
+        -summary.count,
+        -inactive_progress,
+        summary.name,
+    )
+
+
+def sort_trait_summaries(summaries: list[CompTraitSummary]) -> list[CompTraitSummary]:
+    """Return trait summaries ordered by canonical MetaTFT/TFTAcademy sort priority."""
+    return sorted(summaries, key=trait_summary_sort_key)
+
+
+def enrich_champion_stats(stats: dict[str, Any] | None) -> dict[str, Any]:
+    """Ensure champion stats dict carries AP, 1/2/3-star HP/AD, DPS, and DPS-by-star cleanly."""
+    out: dict[str, Any] = dict(stats) if isinstance(stats, dict) else {}
+    out.setdefault("ap", 100)
+
+    hp_raw = out.get("hp")
+    if isinstance(hp_raw, (int, float)) and hp_raw > 0:
+        out["hp_by_star"] = [
+            int(round(hp_raw)),
+            int(round(hp_raw * 1.8)),
+            int(round(hp_raw * 3.24)),
+        ]
+
+    ad_raw = out.get("damage")
+    if isinstance(ad_raw, (int, float)) and ad_raw > 0:
+        ad_by_star = [
+            int(round(ad_raw)),
+            int(round(ad_raw * 1.5)),
+            int(round(ad_raw * 2.25)),
+        ]
+        out["ad_by_star"] = ad_by_star
+        aspd_raw = out.get("attackSpeed")
+        if isinstance(aspd_raw, (int, float)) and aspd_raw > 0:
+            out["dps"] = round(float(ad_raw) * float(aspd_raw), 1)
+            out["dps_by_star"] = [round(float(val) * float(aspd_raw), 1) for val in ad_by_star]
+    return out
 
 
 def _classify_item(item_id: str, name_en: str, tags: list[str], components: list[str]) -> str:
@@ -552,7 +1273,35 @@ class StaticCatalog:
         self._item_compact: dict[str, Item] = {}
         self._augment_exact: dict[str, Augment] = {}
         self._augment_compact: dict[str, Augment] = {}
+        self._ensure_enriched_entities()
         self._build_indexes()
+
+    def _ensure_enriched_entities(self) -> None:
+        """Idempotently populate Wave 2 champion & trait enrichment fields on cached/offline catalogs."""
+        for tid, trait in self.traits.items():
+            if not trait.breakpoint_styles and trait.breakpoints:
+                trait.breakpoint_styles = infer_trait_breakpoint_styles(trait.breakpoints, trait_id=tid)
+            elif trait.breakpoint_styles:
+                trait.breakpoint_styles = {str(k): int(v) for k, v in trait.breakpoint_styles.items()}
+            if (
+                not trait.is_unique
+                and len(trait.breakpoints) == 1
+                and trait.breakpoints[0] == 1
+                and trait.breakpoint_styles.get("1") == 5
+            ):
+                trait.is_unique = True
+
+        for champ in self.champions.values():
+            if not champ.role_vi:
+                champ.role_vi = format_role_vi(champ.role)
+            champ.skill = enrich_champion_skill_from_plain(champ.skill, role=champ.role)
+            if "damage_type" not in champ.model_fields_set:
+                champ.damage_type = derive_damage_type(
+                    champ.role,
+                    "",
+                    champ.skill.desc_rich or champ.skill.desc,
+                )
+            champ.stats = enrich_champion_stats(champ.stats)
 
     def _build_indexes(self) -> None:
         # 1. Champions
@@ -858,6 +1607,10 @@ class StaticCatalog:
             trait = self.traits[tid]
             reached = [bp for bp in trait.breakpoints if count >= bp]
             active_bp = reached[-1] if reached else None
+            bp_styles = dict(trait.breakpoint_styles) if trait.breakpoint_styles else infer_trait_breakpoint_styles(
+                trait.breakpoints, trait_id=tid
+            )
+            style = resolve_trait_style(trait, active_bp, breakpoint_styles=bp_styles, breakpoints=trait.breakpoints)
             summaries.append(
                 CompTraitSummary(
                     id=tid,
@@ -865,20 +1618,14 @@ class StaticCatalog:
                     count=count,
                     active_breakpoint=active_bp,
                     breakpoints=list(trait.breakpoints),
+                    style=style,
+                    breakpoint_styles=bp_styles,
                     icon_url=trait.icon_url,
                     online_icon_url=trait.online_icon_url,
                 )
             )
 
-        summaries.sort(
-            key=lambda s: (
-                s.active_breakpoint is None,
-                -(s.active_breakpoint or 0),
-                -s.count,
-                s.name,
-            )
-        )
-        return summaries
+        return sort_trait_summaries(summaries)
 
     def to_snapshot_dict(self) -> dict[str, Any]:
         """Serialize the static catalog into a JSON-safe snapshot dict."""
@@ -1074,14 +1821,14 @@ def _disambiguate_champion_names(
 
 def _extract_champion_stats(raw_stats: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(raw_stats, dict):
-        return {}
+        return enrich_champion_stats({})
     keys = ("hp", "armor", "magicResist", "damage", "attackSpeed", "mana", "initialMana", "range", "critChance", "critMultiplier")
     out: dict[str, Any] = {}
     for k in keys:
         val = raw_stats.get(k)
         if val is not None:
             out[k] = round(val, 4) if isinstance(val, float) else val
-    return out
+    return enrich_champion_stats(out)
 
 
 async def build_static_catalog_from_remote(
@@ -1219,6 +1966,11 @@ async def build_static_catalog_from_remote(
         )
         if not bps and tid in TRAIT_BREAKPOINT_OVERRIDES:
             bps = list(TRAIT_BREAKPOINT_OVERRIDES[tid])
+        bp_styles, is_unique = extract_trait_breakpoint_styles(
+            m_en.get("effects") or m_vi.get("effects") or [],
+            bps,
+            trait_id=tid,
+        )
 
         desc_en = clean_tft_text(
             m_en.get("desc") or "",
@@ -1250,6 +2002,8 @@ async def build_static_catalog_from_remote(
             name_en=name_en,
             name_vi=name_vi,
             breakpoints=bps,
+            breakpoint_styles=bp_styles,
+            is_unique=is_unique,
             icon_url=icon_url,
             online_icon_url=online_url,
             description=desc_vi or desc_en,
@@ -1290,12 +2044,15 @@ async def build_static_catalog_from_remote(
         ab_en = m_en.get("ability") or {}
         skill_name = str(ab_vi.get("name") or ab_en.get("name") or champ_names_vi[cid]).strip()
         skill_desc_raw = ab_vi.get("desc") or ab_en.get("desc") or ""
-        skill_desc = clean_tft_text(
+        skill_desc, skill_desc_rich, skill_passive, skill_active, skill_scalings = parse_champion_skill_rich(
             skill_desc_raw,
             curve_table=m_vi.get("curveTable") or m_en.get("curveTable"),
             curve_values=m_vi.get("curveValues") or m_en.get("curveValues"),
             attr_values=ab_vi.get("attributeValues") or ab_en.get("attributeValues"),
         )
+        norm_role = _format_role(m_en.get("role"))
+        role_vi = format_role_vi(m_en.get("role"))
+        dmg_type = derive_damage_type(norm_role, skill_desc_raw, skill_desc)
 
         sid = safe_asset_id(cid)
         img_meta = d_en.get("image") or {}
@@ -1325,13 +2082,19 @@ async def build_static_catalog_from_remote(
             trait_names=trait_names,
             icon_url=icon_url,
             online_icon_url=online_url,
-            role=_format_role(m_en.get("role")),
+            role=norm_role,
+            role_vi=role_vi,
+            damage_type=dmg_type,
             range=int(rng) if isinstance(rng, (int, float)) and rng > 0 else 1,
             skill=ChampionSkill(
                 name=skill_name,
                 desc=skill_desc,
                 mana_start=mana_start,
                 mana_max=mana_max,
+                desc_rich=skill_desc_rich,
+                passive=skill_passive,
+                active=skill_active,
+                scalings=skill_scalings,
             ),
             is_unlockable=bool(m_en.get("unlock")),
             team_planner_code=_normalize_team_planner_hex(m_en.get("code")),
@@ -1722,6 +2485,7 @@ async def get_pbe_catalog(
 
 __all__ = [
     "AUGMENT_ALIASES",
+    "CDRAGON_STYLE_TO_CANONICAL",
     "DDRAGON_CDN_BASE",
     "DDRAGON_VERSIONS_URL",
     "ITEM_ALIASES",
@@ -1733,25 +2497,38 @@ __all__ = [
     "MT_PBE_VI_URL",
     "MT_VI_URL",
     "ROLE_LABELS",
+    "ROLE_LABELS_VI",
     "StaticCatalog",
     "TFT_SET",
     "TFT_SET_NAME",
     "TRAIT_ALIASES",
     "TRAIT_BREAKPOINT_OVERRIDES",
+    "TRAIT_STYLE_RANK",
     "build_static_catalog_from_remote",
     "check_upstream_version_fingerprint",
     "clean_tft_text",
     "compact_key",
     "ddragon_img_url",
+    "derive_damage_type",
     "discover_ddragon_versions",
+    "enrich_champion_skill_from_plain",
+    "enrich_champion_stats",
+    "extract_trait_breakpoint_styles",
+    "format_role_vi",
     "get_pbe_catalog",
     "get_snapshot_path",
     "get_static_catalog",
+    "infer_trait_breakpoint_styles",
     "load_static_snapshot",
+    "map_cdragon_trait_style",
     "norm_text",
+    "parse_champion_skill_rich",
     "parse_release_version",
     "resolve_icon_url",
+    "resolve_trait_style",
     "safe_asset_id",
     "save_static_snapshot",
+    "sort_trait_summaries",
     "strip_accents",
+    "trait_summary_sort_key",
 ]

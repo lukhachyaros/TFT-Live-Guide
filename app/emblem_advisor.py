@@ -25,6 +25,11 @@ from .schemas import (
     Item,
     Trait,
 )
+from .static_data import (
+    infer_trait_breakpoint_styles,
+    resolve_trait_style,
+    sort_trait_summaries,
+)
 from .suggest import CatalogProtocol
 
 # Canonical overrides for emblem IDs whose prefix differs from their trait ID.
@@ -365,6 +370,10 @@ def _compute_traits_with_emblems(
             continue
         bps = list(trait.breakpoints or [])
         active_bp = _active_breakpoint(bps, cnt)
+        bp_styles = dict(trait.breakpoint_styles) if trait.breakpoint_styles else infer_trait_breakpoint_styles(
+            bps, trait_id=tid
+        )
+        style = resolve_trait_style(trait, active_bp, breakpoint_styles=bp_styles, breakpoints=bps)
         summaries.append(
             CompTraitSummary(
                 id=tid,
@@ -372,20 +381,14 @@ def _compute_traits_with_emblems(
                 count=cnt,
                 active_breakpoint=active_bp,
                 breakpoints=bps,
+                style=style,
+                breakpoint_styles=bp_styles,
                 icon_url=trait.icon_url,
                 online_icon_url=trait.online_icon_url or "",
             )
         )
 
-    summaries.sort(
-        key=lambda t: (
-            0 if t.active_breakpoint is not None else 1,
-            -(t.active_breakpoint or 0),
-            -t.count,
-            t.name,
-        )
-    )
-    return summaries
+    return sort_trait_summaries(summaries)
 
 
 def _assign_emblems_to_board(

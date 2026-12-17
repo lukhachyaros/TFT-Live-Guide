@@ -22,6 +22,7 @@ from .config import Settings, get_settings
 from .emblem_advisor import list_emblem_infos, recommend_emblem_comps
 from .knowledge_base import build_kb_export_payload
 from .logging_config import configure_logging
+from .merger import enrich_comps
 from .player import (
     PlayerLookupUnavailableError,
     PlayerNotFoundError,
@@ -368,10 +369,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     ) -> list[Comp]:
         active = _active_pipeline()
         try:
-            bundle = await active.get_bundle()
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Compositions unavailable: {exc}") from exc
-        return _sort_comps(bundle.comps, sort)
+        enriched = enrich_comps(bundle.comps, catalog)
+        return _sort_comps(enriched, sort)
 
     @application.post("/api/suggest", response_model=SuggestResponse)
     async def suggest(req: SuggestRequest) -> SuggestResponse:
@@ -401,7 +403,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(503, f"Emblem advisor data unavailable: {exc}") from exc
         try:
-            return recommend_emblem_comps(req, bundle.comps, catalog, patch=bundle.patch or catalog.patch)
+            enriched_comps = enrich_comps(bundle.comps, catalog)
+            return recommend_emblem_comps(req, enriched_comps, catalog, patch=bundle.patch or catalog.patch)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -451,7 +454,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         return await build_player_analysis(
             raw_bundle,
-            bundle.comps,
+            enrich_comps(bundle.comps, catalog),
             catalog,
             gemini_api_key=active.settings.gemini_api_key,
         )
