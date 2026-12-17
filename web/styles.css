@@ -323,15 +323,18 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+}
+
 body {
   margin: 0;
   padding: 0;
   background-color: var(--bg-canvas);
-  background-image:
-    radial-gradient(ellipse 85% 48% at 50% 0%, rgba(10, 96, 128, 0.24) 0%, transparent 72%),
-    radial-gradient(ellipse 50% 35% at 88% 100%, rgba(200, 170, 110, 0.08) 0%, transparent 70%);
-  background-attachment: fixed;
+  background-image: radial-gradient(ellipse 85% 440px at 50% 0%, rgba(10, 96, 128, 0.24) 0%, transparent 72%);
+  background-repeat: no-repeat;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: 14px;
@@ -339,7 +342,7 @@ body {
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 img {
@@ -412,6 +415,7 @@ button {
   position: sticky;
   top: 0;
   z-index: 40;
+  contain: layout style;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -419,7 +423,7 @@ button {
   padding: var(--space-3) var(--space-4);
   background: linear-gradient(180deg, #0D1C31 0%, #091428 100%);
   border-bottom: 1px solid rgba(200, 170, 110, 0.52);
-  box-shadow: 0 4px 18px rgba(1, 10, 19, 0.55);
+  box-shadow: 0 2px 12px rgba(1, 10, 19, 0.45);
 }
 
 .brand-group {
@@ -439,14 +443,13 @@ button {
   background: radial-gradient(circle at 30% 25%, #163C54 0%, #091428 72%, #050C17 100%);
   border: 1.5px solid #C8AA6E;
   color: var(--accent);
-  box-shadow: inset 0 1px 0 rgba(255, 242, 189, 0.35), 0 0 0 1px rgba(1, 10, 19, 0.8), 0 3px 10px rgba(1, 10, 19, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 242, 189, 0.35), 0 2px 6px rgba(1, 10, 19, 0.5);
 }
 
 .brand-tft-svg {
   width: 23px;
   height: 23px;
   display: block;
-  filter: drop-shadow(0 1px 3px rgba(1, 10, 19, 0.85));
 }
 
 .brand-text {
@@ -6810,12 +6813,10 @@ a.btn {
 
 @keyframes routePanelEnter {
   from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.994);
+    opacity: 0.92;
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -6912,46 +6913,10 @@ a.btn {
   will-change: transform, width;
 }
 
-/* Smooth Route / Panel Transitions */
+/* Fast, Lightweight Route Panel Fade (zero giant GPU layer thrashing) */
 .panel.is-route-entering {
-  animation: routePanelEnter var(--dur-med) var(--ease-out-expo) both;
+  animation: routePanelEnter 110ms ease-out both;
 }
-
-/* Subtle Staggered Entrance for Cards & Bands */
-.panel.is-route-entering .tier-group,
-.panel.is-route-entering .emblem-rec-card,
-.panel.is-route-entering .player-band,
-.panel.is-route-entering .player-ai-playbook-card,
-.panel.is-route-entering .change-card,
-.panel.is-route-entering .comp-card,
-.panel.is-route-entering .comp-detail-card {
-  animation: cardStaggerRise var(--dur-slow) var(--ease-out-expo) both;
-}
-
-.panel.is-route-entering .tier-group:nth-child(1),
-.panel.is-route-entering .emblem-rec-card:nth-child(1),
-.panel.is-route-entering .player-band:nth-child(1),
-.panel.is-route-entering .change-card:nth-child(1),
-.panel.is-route-entering .comp-card:nth-child(1) { animation-delay: 20ms; }
-.panel.is-route-entering .tier-group:nth-child(2),
-.panel.is-route-entering .emblem-rec-card:nth-child(2),
-.panel.is-route-entering .player-band:nth-child(2),
-.panel.is-route-entering .change-card:nth-child(2),
-.panel.is-route-entering .comp-card:nth-child(2) { animation-delay: 55ms; }
-.panel.is-route-entering .tier-group:nth-child(3),
-.panel.is-route-entering .emblem-rec-card:nth-child(3),
-.panel.is-route-entering .player-band:nth-child(3),
-.panel.is-route-entering .change-card:nth-child(3),
-.panel.is-route-entering .comp-card:nth-child(3) { animation-delay: 90ms; }
-.panel.is-route-entering .tier-group:nth-child(4),
-.panel.is-route-entering .emblem-rec-card:nth-child(4),
-.panel.is-route-entering .player-band:nth-child(4),
-.panel.is-route-entering .change-card:nth-child(4),
-.panel.is-route-entering .comp-card:nth-child(4) { animation-delay: 125ms; }
-.panel.is-route-entering .emblem-rec-card:nth-child(5),
-.panel.is-route-entering .player-band:nth-child(5),
-.panel.is-route-entering .change-card:nth-child(5),
-.panel.is-route-entering .comp-card:nth-child(5) { animation-delay: 160ms; }
 
 /* Smooth Reveal for Expanders, Dropdowns, Inspectors & Toasts */
 .ta-comp-expand,
@@ -7002,7 +6967,6 @@ a.btn {
 }
 
 /* Elevated Interactive Card Hover Transitions */
-.ta-comp-row,
 .emblem-rec-card,
 .coach-card,
 .flex-branch-card,
@@ -7012,20 +6976,20 @@ a.btn {
 .player-rec-item,
 .emblem-picker-btn {
   transition:
-    transform var(--dur-med) var(--ease-out-expo),
     border-color var(--dur-fast) ease,
-    background-color var(--dur-fast) ease,
-    box-shadow var(--dur-med) var(--ease-out-expo);
+    background-color var(--dur-fast) ease;
 }
 
-.ta-comp-row:hover,
+.ta-comp-row {
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
 .emblem-rec-card:hover,
 .flex-branch-card:hover,
 .comp-card:hover,
 .change-card:hover,
 .player-rec-item:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-card);
+  border-color: var(--border-strong);
 }
 
 /* Hex Board, Portraits, Bars & Charts Smooth Motion */
@@ -9142,14 +9106,11 @@ a.btn {
 }
 
 @keyframes livePulseGlow {
-  0% {
-    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65);
+  0%, 100% {
+    opacity: 1;
   }
-  70% {
-    box-shadow: 0 0 0 7px rgba(52, 211, 153, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+  50% {
+    opacity: 0.45;
   }
 }
 
@@ -17254,7 +17215,6 @@ img[data-item-id]:hover {
   height: 76px;
   object-fit: contain;
   cursor: pointer;
-  filter: drop-shadow(0 6px 10px rgba(1, 10, 19, 0.72));
 }
 
 .tft3d-model.is-center {
@@ -17266,7 +17226,6 @@ img[data-item-id]:hover {
 .tft3d-model.is-mini {
   width: 42px;
   height: 42px;
-  filter: drop-shadow(0 3px 6px rgba(1, 10, 19, 0.65));
 }
 
 .tft3d-model.is-footer {
@@ -17274,7 +17233,33 @@ img[data-item-id]:hover {
   height: 68px;
 }
 
-/* Clean Minimal Riot Hextech Footer */
+/* Smooth 60fps Scroll Virtualization & Containment for Long Card Lists */
+.sync-nav-bar,
+.tier-group {
+  contain: layout style;
+}
+
+.ta-comp-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 136px;
+}
+
+.comp-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 196px;
+}
+
+.change-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 138px;
+}
+
+.emblem-rec-card,
+.unlock-rec-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
 .tft-mascot-footer {
   max-width: 1520px;
   margin: 18px auto 28px;
@@ -17282,6 +17267,8 @@ img[data-item-id]:hover {
   border-radius: var(--radius-lg);
   border: 1px solid rgba(200, 170, 110, 0.36);
   background: linear-gradient(180deg, rgba(9, 20, 40, 0.94) 0%, rgba(1, 10, 19, 0.98) 100%);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
 }
 
 .tft-footer-inner {

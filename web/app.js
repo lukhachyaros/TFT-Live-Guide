@@ -1714,7 +1714,7 @@
     const src = safeIconUrl(`/static/assets/stats/${meta.file}`, "");
     if (!src) return escapeHtml(meta.label);
     const cls = extraCls ? `tft-stat-icon tft-stat-icon--${statKey} ${extraCls}` : `tft-stat-icon tft-stat-icon--${statKey}`;
-    return `<img class="${escapeHtml(cls)}" src="${escapeHtml(src)}" alt="${escapeHtml(meta.label)}" title="${escapeHtml(meta.label)}" width="15" height="15" loading="lazy" draggable="false">`;
+    return `<img class="${escapeHtml(cls)}" src="${escapeHtml(src)}" alt="${escapeHtml(meta.label)}" title="${escapeHtml(meta.label)}" width="15" height="15" loading="lazy" decoding="async" draggable="false">`;
   }
 
   function replaceTraitStatIconsInHtml(renderedHtml) {
@@ -3253,7 +3253,7 @@
           alt="${escapeHtml(tr.name || "")}"
           width="16"
           height="16"
-          loading="lazy"
+          loading="lazy" decoding="async"
           draggable="false"
           ${onlineAttrs(icons)}
         >
@@ -3335,7 +3335,19 @@
     `;
   }
 
+  const _renderCache = {
+    catalogRev: 0,
+    tierListKey: "",
+    compsListKey: "",
+    changesPanelKey: "",
+    builderCatalogRev: -1,
+  };
+
   function indexCatalog(champions, traits, items, augmentsRaw, comps) {
+    _renderCache.catalogRev += 1;
+    _renderCache.tierListKey = "";
+    _renderCache.compsListKey = "";
+    _renderCache.changesPanelKey = "";
     state.traits = Array.isArray(traits) ? traits.map((t) => enrichTraitClientFallback(t)) : [];
     state.traitById.clear();
     state.traitLookup.clear();
@@ -4103,7 +4115,7 @@
                 alt="${escapeHtml(displayName)}"
                 width="48"
                 height="48"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(icons)}
               >
@@ -4160,7 +4172,7 @@
                   alt="${escapeHtml(name)}"
                   width="28"
                   height="28"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(icons)}
                 >
@@ -4204,7 +4216,7 @@
                   alt="${escapeHtml(aug.name)}"
                   width="28"
                   height="28"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(icons)}
                 >`
@@ -4706,7 +4718,7 @@
                 alt="${escapeHtml(name)}"
                 width="64"
                 height="64"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(icons)}
               >
@@ -4741,7 +4753,7 @@
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
                 if (!iIcons.src) return "";
-                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
             if (itemsDock) overlayHtml += `<div class="hex-unit-items">${itemsDock}</div>`;
@@ -4773,7 +4785,7 @@
                 alt="Gợi ý ${escapeHtml(gName)}"
                 width="48"
                 height="48"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(gIcons)}
               >
@@ -4974,13 +4986,13 @@
 
     let imgHtml = "";
     if (size <= 20) {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="20" height="20" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="20" height="20" loading="lazy" decoding="async" draggable="false" ${oAttrs}>`;
     } else if (size <= 24) {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="24" height="24" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="24" height="24" loading="lazy" decoding="async" draggable="false" ${oAttrs}>`;
     } else if (size <= 28) {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="28" height="28" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="28" height="28" loading="lazy" decoding="async" draggable="false" ${oAttrs}>`;
     } else {
-      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="32" height="32" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" ${hoverAttr} width="32" height="32" loading="lazy" decoding="async" draggable="false" ${oAttrs}>`;
     }
 
     if (kind === "augments") {
@@ -6198,6 +6210,7 @@
 
   function renderCompsList() {
     if (state.isLoadingInitial) {
+      _renderCache.compsListKey = "";
       dom.compsList.innerHTML = Array.from({ length: 4 })
         .map(() => '<div class="skeleton-card" aria-hidden="true"></div>')
         .join("");
@@ -6206,6 +6219,22 @@
     }
 
     const comps = getActiveCompsList();
+    const boardSig = getBoardChampIds().join(",");
+    const compsKey = [
+      _renderCache.catalogRev,
+      state.catalogEnv,
+      state.minMatchScore,
+      state.previewCompId || "",
+      state.pinnedCompId || "",
+      boardSig,
+      state.suggestResponse?.total_candidates ?? -1,
+      comps.map((c) => `${c.id}:${c.match_score ?? 0}`).join("|"),
+    ].join("#");
+    if (compsKey === _renderCache.compsListKey && dom.compsList.childElementCount > 0) {
+      return;
+    }
+    _renderCache.compsListKey = compsKey;
+
     const totalCandidates = state.suggestResponse?.total_candidates ?? state.baseComps.length;
     dom.compsCountLabel.textContent = `Hiển thị ${comps.length} / ${totalCandidates} đội hình`;
     dom.mobileBadgeComps.textContent = String(comps.length);
@@ -6279,7 +6308,7 @@
                     data-item-id="${escapeHtml(canonItemId)}"
                     width="18"
                     height="18"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(iIcons)}
                   >
@@ -6295,7 +6324,7 @@
                     alt="${escapeHtml(name)}"
                     width="42"
                     height="42"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
@@ -6489,7 +6518,7 @@
             .map((it) => {
               const iName = itemDisplayName(it);
               const iIcons = getEntityIcons(it, "items", it.id);
-              return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+              return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
             })
             .join("")}
         </div>
@@ -6557,7 +6586,7 @@
             alt="${escapeHtml(name)}"
             width="36"
             height="36"
-            loading="lazy"
+            loading="lazy" decoding="async"
             draggable="false"
             ${onlineAttrs(icons)}
           >
@@ -6790,7 +6819,7 @@
               alt="${escapeHtml(cName)}"
               width="22"
               height="22"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(cIcons)}
             >
@@ -6979,7 +7008,7 @@
                     alt="${escapeHtml(cName)}"
                     width="18"
                     height="18"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
@@ -7013,7 +7042,7 @@
               .map((it) => {
                 const cName = itemDisplayName(it);
                 const cIcons = getEntityIcons(it, "items", it.id);
-                return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>`;
+                return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(cIcons)}>`;
               })
               .join("");
             return `
@@ -7042,7 +7071,7 @@
             <div class="item-tt-emblem-trait" aria-label="Cấp tộc hệ ${escapeHtml(tName)}">
               ${
                 tIcons.src
-                  ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tName)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                  ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tName)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>`
                   : ""
               }
               <span class="item-tt-emblem-label">Cấp tộc/hệ:</span>
@@ -7061,7 +7090,7 @@
             alt="${escapeHtml(nameVi)}"
             width="42"
             height="42"
-            loading="lazy"
+            loading="lazy" decoding="async"
             draggable="false"
             ${onlineAttrs(icons)}
           >
@@ -7476,7 +7505,7 @@
             const compId = compIt?.id || cid;
             const compName = compIt ? itemDisplayName(compIt) : cid;
             const compIcons = getEntityIcons(compIt, "items", cid);
-            return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" aria-label="Mảnh: ${escapeHtml(compName)}" data-item-id="${escapeHtml(compId)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(compIcons)}>`;
+            return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" aria-label="Mảnh: ${escapeHtml(compName)}" data-item-id="${escapeHtml(compId)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(compIcons)}>`;
           })
           .join('<span class="bis-plus" aria-hidden="true">+</span>');
 
@@ -7496,7 +7525,7 @@
                   const summary = reason || summarizeItemDescVi(it, 78);
                   return `
                     <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Trang bị ${escapeHtml(iName)}">
-                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
                         ${compsHtml ? `<div class="champ-gear-recipe">${compsHtml}</div>` : ""}
@@ -7526,7 +7555,7 @@
                   const descText = fullDesc || reason || "";
                   return `
                     <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Tạo tác ${escapeHtml(iName)}">
-                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
                         <span class="champ-gear-tag">Tạo tác</span>
@@ -7557,7 +7586,7 @@
                   const descText = reason || fullDesc || "";
                   return `
                     <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Ấn ${escapeHtml(iName)}">
-                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
                         ${compsHtml ? `<div class="champ-gear-recipe">${compsHtml}</div>` : '<span class="champ-gear-tag">Ấn Độc Nhất</span>'}
@@ -7703,7 +7732,7 @@
             alt="${escapeHtml(name)}"
             width="64"
             height="64"
-            loading="lazy"
+            loading="lazy" decoding="async"
             draggable="false"
             ${onlineAttrs(icons)}
           >
@@ -7792,7 +7821,7 @@
           alt="${escapeHtml(nameVi)}"
           width="96"
           height="96"
-          loading="lazy"
+          loading="lazy" decoding="async"
           draggable="false"
           ${onlineAttrs(icons)}
         >`
@@ -7928,12 +7957,12 @@
             const canonItemId = it?.id || iid;
             const iName = it ? itemDisplayName(it) : iid;
             const iIcons = getEntityIcons(it, "items", iid);
-            return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+            return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
           })
           .join("");
         return `
           <div class="pinned-hud-carry" data-open-champ-modal="${escapeHtml(ch?.id || cid)}" aria-label="Xem chi tiết ${escapeHtml(cName)}">
-            <img class="pinned-hud-avatar ${costClass(ch?.cost || 1)}" src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>
+            <img class="pinned-hud-avatar ${costClass(ch?.cost || 1)}" src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="28" height="28" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(cIcons)}>
             <div class="pinned-hud-items">${itemImgs}</div>
           </div>
         `;
@@ -8101,7 +8130,7 @@
             alt="${escapeHtml(displayName)}"
             width="26"
             height="26"
-            loading="lazy"
+            loading="lazy" decoding="async"
             draggable="false"
             ${onlineAttrs(icons)}
           >`
@@ -8126,7 +8155,7 @@
           alt="${escapeHtml(displayName)}"
           width="44"
           height="44"
-          loading="lazy"
+          loading="lazy" decoding="async"
           draggable="false"
           ${onlineAttrs(icons)}
         >`
@@ -8477,12 +8506,34 @@
     syncBoardPreferenceButtons();
 
     if (state.isLoadingInitial) {
+      _renderCache.tierListKey = "";
       dom.tierListContainer.innerHTML = Array.from({ length: 4 })
         .map(() => '<div class="skeleton-card" aria-hidden="true"></div>')
         .join("");
       if (dom.tierListCount) dom.tierListCount.textContent = "Đang tải…";
       return;
     }
+
+    const expandStateSig = Array.from(state.tierExpandBoardState.entries())
+      .map(([k, v]) => `${k}:${v?.stage || ""}:${v?.mirrored ? 1 : 0}`)
+      .join("|");
+    const tierKeySig = [
+      _renderCache.catalogRev,
+      state.catalogEnv,
+      state.tierFilter,
+      state.playstyleFilter,
+      state.tierDamageFilter,
+      state.tierSearch,
+      state.tierSort,
+      state.pinnedCompId || "",
+      Array.from(state.expandedTierCompIds).sort().join(","),
+      expandStateSig,
+      (state.baseComps || []).length,
+    ].join("#");
+    if (tierKeySig === _renderCache.tierListKey && dom.tierListContainer.childElementCount > 0) {
+      return;
+    }
+    _renderCache.tierListKey = tierKeySig;
 
     const allComps = (state.baseComps || []).map((c) => enrichCompClientFallback(c));
     const tierCounts = { all: allComps.length, S: 0, A: 0, B: 0, C: 0 };
@@ -8620,7 +8671,7 @@
               data-item-id="${escapeHtml(canonItemId)}"
               width="17"
               height="17"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(iIcons)}
             >
@@ -8654,7 +8705,7 @@
               alt="${escapeHtml(cName)}"
               width="48"
               height="48"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(cIcons)}
             >
@@ -9009,7 +9060,7 @@
                 alt="${escapeHtml(name)}"
                 width="64"
                 height="64"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(icons)}
               >
@@ -9041,7 +9092,7 @@
                 const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
-                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="16" height="16" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
             overlayHtml += `<div class="hex-unit-items">${itemsImgs}</div>`;
@@ -9205,19 +9256,19 @@
                 const canonItemId = it?.id || iid;
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
-                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
 
             return `
               <div class="transfer-row">
                 <button type="button" class="transfer-unit ${costClass(earlyCh?.cost || 1)}" data-champ-id="${escapeHtml(earlyId)}" data-open-champ-modal="${escapeHtml(earlyId)}" aria-label="Tướng cầm đồ đầu trận: ${escapeHtml(earlyName)}">
-                  <img src="${escapeHtml(earlyIcons.src)}" alt="${escapeHtml(earlyName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(earlyIcons)}>
+                  <img src="${escapeHtml(earlyIcons.src)}" alt="${escapeHtml(earlyName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(earlyIcons)}>
                   <span>${escapeHtml(earlyName)}</span>
                 </button>
                 <span class="transfer-arrow" aria-hidden="true">→</span>
                 <button type="button" class="transfer-unit ${costClass(carryCh?.cost || 4)}" data-champ-id="${escapeHtml(carryId)}" data-open-champ-modal="${escapeHtml(carryId)}" aria-label="Chủ lực cuối trận: ${escapeHtml(carryName)}">
-                  <img src="${escapeHtml(carryIcons.src)}" alt="${escapeHtml(carryName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(carryIcons)}>
+                  <img src="${escapeHtml(carryIcons.src)}" alt="${escapeHtml(carryName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(carryIcons)}>
                   <span>${escapeHtml(carryName)}</span>
                 </button>
                 <div class="transfer-items">${itemsHtml}</div>
@@ -9258,7 +9309,7 @@
             return `
               ${arrow}
               <span class="carousel-item-chip" data-item-id="${escapeHtml(canonItemId)}" tabindex="0" aria-label="Ưu tiên #${idx + 1}: ${escapeHtml(iName)}">
-                <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                 <span>${escapeHtml(iName)}</span>
                 ${qty > 1 ? `<span class="carousel-qty">×${qty}</span>` : ""}
               </span>
@@ -9326,7 +9377,7 @@
                         data-item-id="${escapeHtml(compItemId)}"
                         width="16"
                         height="16"
-                        loading="lazy"
+                        loading="lazy" decoding="async"
                         draggable="false"
                         ${onlineAttrs(compIcons)}
                       >
@@ -9340,7 +9391,7 @@
                       alt="${escapeHtml(iName)}"
                       width="22"
                       height="22"
-                      loading="lazy"
+                      loading="lazy" decoding="async"
                       draggable="false"
                       ${onlineAttrs(iIcons)}
                     >
@@ -9387,7 +9438,7 @@
                     alt="${escapeHtml(cName)}"
                     width="32"
                     height="32"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
@@ -12195,29 +12246,40 @@
     }
   }
 
+  function ensureBuilderInitialized() {
+    if (_renderCache.builderCatalogRev === _renderCache.catalogRev) return;
+    _renderCache.builderCatalogRev = _renderCache.catalogRev;
+    populateTraitFilter();
+    renderChampionGrid();
+    renderOwnedPickers();
+    renderActiveTraits();
+    renderHexBoard();
+    scheduleSuggest(true);
+  }
+
   function applyActiveCatalogAndRender() {
     const activeCat = state.catalogEnv === "pbe" && state.catalogs.pbe ? state.catalogs.pbe : state.catalogs.live;
     if (activeCat) {
       indexCatalog(activeCat.champions, activeCat.traits, activeCat.items, activeCat.augments, state.baseComps);
     }
-    populateTraitFilter();
+    _renderCache.builderCatalogRev = -1;
     renderHeaderHealth();
     syncBoardPreferenceButtons();
     renderPinnedCompHud();
-    renderTierList();
-    if (state.activeRoute === "emblems") {
+    if (state.activeRoute === "tier-list") {
+      renderTierList();
+    } else if (state.activeRoute === "emblems") {
       if (state.selectedEmblems.length) refreshEmblemAdvice();
       else renderEmblemAdvisor();
-    }
-    if (state.activeRoute === "comp-detail" && state.routeCompId) {
+    } else if (state.activeRoute === "unlocks") {
+      refreshUnlockPlans();
+    } else if (state.activeRoute === "comp-detail" && state.routeCompId) {
       renderCompDetailPage(state.routeCompId);
+    } else if (state.activeRoute === "builder") {
+      ensureBuilderInitialized();
+    } else if (state.activeRoute === "patch-notes" || state.activeRoute === "pbe") {
+      renderChangesPanel();
     }
-    renderChampionGrid();
-    renderOwnedPickers();
-    renderActiveTraits();
-    renderHexBoard();
-    renderChangesPanel();
-    scheduleSuggest(true);
   }
 
   async function ensurePbeCatalogLoaded() {
@@ -12447,19 +12509,19 @@
 
       indexCatalog(bundle.champions, bundle.traits, bundle.items, bundle.augments, state.baseComps);
       state.isLoadingInitial = false;
+      _renderCache.builderCatalogRev = -1;
 
-      populateTraitFilter();
       renderHeaderHealth();
       syncBoardPreferenceButtons();
       renderPinnedCompHud();
-      renderTierList();
-      renderChampionGrid();
-      renderOwnedPickers();
-      renderActiveTraits();
-      renderHexBoard();
-      renderChangesPanel();
-
-      await requestSuggest();
+      if (state.activeRoute === "builder") {
+        ensureBuilderInitialized();
+        await requestSuggest();
+      } else if (state.activeRoute === "tier-list") {
+        renderTierList();
+      } else if (state.activeRoute === "patch-notes" || state.activeRoute === "pbe") {
+        renderChangesPanel();
+      }
       syncRouteAfterDataReady();
 
       // Start Auto-Sync watcher & run non-blocking background 1:1 check in static mode
@@ -12714,6 +12776,23 @@
     if (!dom.changesGrid) return;
 
     const pc = state.pbeChanges;
+    const changesKey = [
+      _renderCache.catalogRev,
+      state.isLoadingInitial ? 1 : 0,
+      state.changesTab,
+      state.changesCatFilter,
+      state.changesTypeFilter,
+      state.changesSearch,
+      pc?.updated_at || "",
+      state.syncMeta.liveVersion || "",
+      state.syncMeta.pbeVersion || "",
+      state.syncMeta.lastSyncedAt || "",
+    ].join("#");
+    if (changesKey === _renderCache.changesPanelKey && dom.changesGrid.childElementCount > 0) {
+      return;
+    }
+    _renderCache.changesPanelKey = changesKey;
+
     const patchBucket = pc?.patch_notes || null;
     const pbeBucket = pc?.pbe_diff || null;
 
@@ -12883,7 +12962,7 @@
                 alt="${escapeHtml(nameVi)}"
                 width="30"
                 height="30"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(resolved)}
               >
@@ -12904,7 +12983,7 @@
                 alt="${escapeHtml(nameVi)}"
                 width="40"
                 height="40"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(resolved)}
               >
@@ -15691,7 +15770,7 @@
               alt="${escapeHtml(info.name)}"
               width="34"
               height="34"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(icons)}
             >
@@ -15747,7 +15826,7 @@
                     const compItemId = compIt?.id || cid;
                     const cIcons = getEntityIcons(compIt || { id: cid }, "items", cid);
                     const cName = compIt ? itemDisplayName(compIt) : cid;
-                    return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" aria-label="Mảnh: ${escapeHtml(cName)}" data-item-id="${escapeHtml(compItemId)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>`;
+                    return `<img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" aria-label="Mảnh: ${escapeHtml(cName)}" data-item-id="${escapeHtml(compItemId)}" width="14" height="14" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(cIcons)}>`;
                   })
                   .join("")}</span>`
               : `<span>Độc Nhất</span>`;
@@ -15766,7 +15845,7 @@
                   alt="${escapeHtml(info.name)}"
                   width="36"
                   height="36"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(icons)}
                 >
@@ -15856,7 +15935,7 @@
               >
                 ${
                   tIcons.src
-                    ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(p.trait_name)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                    ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(p.trait_name)}" width="16" height="16" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>`
                     : ""
                 }
                 <span>${escapeHtml(p.trait_name)} ${escapeHtml(bpTxt)}${tag ? ` · ${tag}` : ""}</span>
@@ -15906,7 +15985,7 @@
                     const canonEmbId = eObj?.id || eid;
                     const eIcons = getEntityIcons(eObj, "items", eid);
                     const eName = eObj ? eObj.name || itemDisplayName(eObj) : eid;
-                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" aria-label="${escapeHtml(eName)}" data-item-id="${escapeHtml(canonEmbId)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>`;
+                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" aria-label="${escapeHtml(eName)}" data-item-id="${escapeHtml(canonEmbId)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>`;
                   })
                   .join("")}</span>`
               : "";
@@ -15918,7 +15997,7 @@
                     const canonItemId = it?.id || iid;
                     const iIcons = getEntityIcons(it, "items", iid);
                     const iName = it ? itemDisplayName(it) : iid;
-                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
                   })
                   .join("")}</div>`
               : "";
@@ -15939,7 +16018,7 @@
                     alt="${escapeHtml(name)}"
                     width="44"
                     height="44"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
@@ -15963,7 +16042,7 @@
                 const eName = (h.emblem_names && h.emblem_names[idx]) || (eObj ? itemDisplayName(eObj) : eid);
                 return `
                   <span class="emblem-holder-emblem-pill" data-item-id="${escapeHtml(canonEmbId)}" aria-label="${escapeHtml(eName)}">
-                    <img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>
+                    <img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="14" height="14" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>
                     <span>${escapeHtml(eName)}</span>
                   </span>
                 `;
@@ -15977,7 +16056,7 @@
                   alt="${escapeHtml(h.champion_name)}"
                   width="28"
                   height="28"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(cIcons)}
                 >
@@ -17338,7 +17417,7 @@
             alt="${escapeHtml(tgt.short_label)}"
             width="38"
             height="38"
-            loading="lazy"
+            loading="lazy" decoding="async"
             draggable="false"
             ${onlineAttrs(icons)}
           >
@@ -17379,7 +17458,7 @@
             alt="${escapeHtml(activeTargetMeta.name)}"
             width="52"
             height="52"
-            loading="lazy"
+            loading="lazy" decoding="async"
             draggable="false"
             ${onlineAttrs(icons)}
           >
@@ -17425,7 +17504,7 @@
                     const c = state.champById.get(cid);
                     const cIcons = getEntityIcons(c, "champions", cid);
                     const cName = c ? champDisplayName(c) : cid;
-                    return `<span class="collab-mini-unit"><img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}><span>${escapeHtml(cName)}</span></span>`;
+                    return `<span class="collab-mini-unit"><img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(cIcons)}><span>${escapeHtml(cName)}</span></span>`;
                   })
                   .join("");
                 const gMeta = g.cost_summary ? g : summarizeCollabGroupMetaClient(g.champions || []);
@@ -17481,7 +17560,7 @@
             const on = selSet.has(c.id);
             return `
               <button type="button" class="custom-collab-btn" data-custom-collab-toggle="${escapeHtml(c.id)}" aria-pressed="${on ? "true" : "false"}">
-                <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(nm)}" width="24" height="24" loading="lazy" draggable="false" ${onlineAttrs(icons)}>
+                <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(nm)}" width="24" height="24" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(icons)}>
                 <span>${escapeHtml(nm)}</span>
               </button>
             `;
@@ -17510,7 +17589,7 @@
               aria-pressed="${qty > 0 ? "true" : "false"}"
               aria-label="${qty > 0 ? "Bỏ" : "Thêm"} ${escapeHtml(info.name)}"
             >
-              <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(info.name)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(icons)}>
+              <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(info.name)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(icons)}>
               <span>${escapeHtml(info.trait_name)}${qty > 1 ? ` ×${qty}` : ""}</span>
             </button>
           `;
@@ -17625,7 +17704,7 @@
                     const eObj = allEmbInfoMap.get(eid) || resolveItem(eid);
                     const eIcons = getEntityIcons(eObj, "items", eid);
                     const eName = eObj ? eObj.name || itemDisplayName(eObj) : eid;
-                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>`;
+                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>`;
                   })
                   .join("")}</span>`
               : "";
@@ -17637,7 +17716,7 @@
                     const it = resolveItem(iid);
                     const iIcons = getEntityIcons(it, "items", iid);
                     const iName = it ? itemDisplayName(it) : iid;
-                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
                   })
                   .join("")}</div>`
               : "";
@@ -17654,7 +17733,7 @@
                 ${holderBadgeHtml}
                 ${collabTagHtml}
                 <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}" title="${escapeHtml(nm)} (${unitStar}★ · ${ch?.cost || 1} vàng)${isStarReq ? " · Tính vào mốc sao mở khóa" : ""}">
-                  <img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(nm)}" width="44" height="44" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>
+                  <img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(nm)}" width="44" height="44" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(cIcons)}>
                 </div>
                 ${itemsHtml}
                 <span class="ta-unit-name">${escapeHtml(nm)}</span>
@@ -17672,7 +17751,7 @@
                 ${plan.non_unique_traits
                   .map((t) => {
                     const tIcons = getEntityIcons(t, "traits", t.id);
-                    return `<span class="unlock-nu-chip">${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(t.name)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>` : ""}<span>${t.active_breakpoint || t.count} ${escapeHtml(t.name)}</span></span>`;
+                    return `<span class="unlock-nu-chip">${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(t.name)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>` : ""}<span>${t.active_breakpoint || t.count} ${escapeHtml(t.name)}</span></span>`;
                   })
                   .join("")}
               </div>
@@ -18001,13 +18080,16 @@
   }
 
   function triggerRouteEnterAnimation(elements) {
-    for (const el of elements) {
-      if (!el || el.hidden) continue;
+    const active = elements.filter((el) => el && !el.hidden);
+    if (!active.length) return;
+    for (const el of active) {
       el.classList.remove("is-route-entering");
-      // Force single reflow on entering panel so animation restarts cleanly across route switches
-      void el.offsetWidth;
-      el.classList.add("is-route-entering");
     }
+    window.requestAnimationFrame(() => {
+      for (const el of active) {
+        if (!el.hidden) el.classList.add("is-route-entering");
+      }
+    });
   }
 
   function updateActiveNavLinks(navRoute) {
@@ -18125,6 +18207,9 @@
       if (info.previewCompId) {
         state.previewCompId = info.previewCompId;
       }
+      if (!state.isLoadingInitial) {
+        ensureBuilderInitialized();
+      }
       renderHexBoard();
       renderCompsList();
       switchMobileTab(state.activeMobileTab || "panelCatalog");
@@ -18194,7 +18279,7 @@
       }
     }
     applyRoute(info);
-    if (scrollTop) {
+    if (scrollTop && (window.scrollY || window.pageYOffset || 0) > 0) {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
   }
@@ -18468,7 +18553,7 @@
       const dIcons = getEntityIcons(champ, "champions", dragSession.champId);
       const ghost = document.createElement("div");
       ghost.className = `drag-ghost ${costClass(champ?.cost || 1)}`;
-      ghost.innerHTML = `<img src="${escapeHtml(dIcons.src)}" alt="${escapeHtml(name)}" width="56" height="56" loading="lazy" draggable="false" ${onlineAttrs(dIcons)}>`;
+      ghost.innerHTML = `<img src="${escapeHtml(dIcons.src)}" alt="${escapeHtml(name)}" width="56" height="56" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(dIcons)}>`;
       document.body.appendChild(ghost);
       dragSession.ghostEl = ghost;
     }
@@ -21297,7 +21382,7 @@
               alt="${escapeHtml(c.name)}"
               width="42"
               height="42"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(icons)}
             >
@@ -21332,7 +21417,7 @@
               alt="${escapeHtml(t.name)}"
               width="24"
               height="24"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(icons)}
             >
@@ -21366,7 +21451,7 @@
               alt="${escapeHtml(it.name)}"
               width="34"
               height="34"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(icons)}
             >
@@ -21391,7 +21476,7 @@
           <div class="mp-inspector-head">
             ${
               icons.src
-                ? `<img class="mp-inspector-img" src="${escapeHtml(icons.src)}" alt="${escapeHtml(activeEntry.name)}" ${inspHoverAttr} width="32" height="32" loading="lazy" draggable="false" ${onlineAttrs(icons)}>`
+                ? `<img class="mp-inspector-img" src="${escapeHtml(icons.src)}" alt="${escapeHtml(activeEntry.name)}" ${inspHoverAttr} width="32" height="32" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(icons)}>`
                 : ""
             }
             <div>
@@ -21556,7 +21641,7 @@
           const isAvoid = avoidIds.has(it.id);
           return `
             <div class="bis-item-chip ${isAvoid ? "is-avoid" : matched ? "is-matched" : ""}" data-item-id="${escapeHtml(canonItemId)}" aria-label="${escapeHtml(it.name)} (${it.count} lần)${isAvoid ? " — Nên tránh ghép trên tướng này" : ""}">
-              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
+              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(ic)}>
               <span>${escapeHtml(it.name)}</span>
               <span class="bis-count">×${escapeHtml(it.count)}</span>
             </div>
@@ -21573,7 +21658,7 @@
           const ic = getEntityIcons({ id: canonItemId, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", canonItemId);
           return `
             <div class="bis-item-chip is-bis" data-item-id="${escapeHtml(canonItemId)}" aria-label="Đồ chuẩn BIS: ${escapeHtml(it.name)}">
-              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
+              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(ic)}>
               <span>${escapeHtml(it.name)}</span>
             </div>
           `;
@@ -21599,7 +21684,7 @@
         <div class="ai-bis-card">
           <div class="ai-bis-head">
             <div class="ai-bis-carry-id">
-              <img class="ai-bis-carry-img ${costClass(ch.cost)}" src="${escapeHtml(chIcons.src)}" alt="${escapeHtml(ch.name)}" width="44" height="44" loading="lazy" draggable="false" ${onlineAttrs(chIcons)}>
+              <img class="ai-bis-carry-img ${costClass(ch.cost)}" src="${escapeHtml(chIcons.src)}" alt="${escapeHtml(ch.name)}" width="44" height="44" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(chIcons)}>
               <div>
                 <h4 class="ai-sub-title">So sánh Trang bị Chủ lực: ${escapeHtml(ch.name)}</h4>
                 <p class="panel-meta">${escapeHtml(ch.games)} trận · Hạng TB ${formatNumber(ch.avg_placement, 2)} · Top 4 ${formatPercent(ch.top4_rate, 1)}</p>
@@ -21631,14 +21716,14 @@
             const itMeta = resolveItem(it.id) || resolveItem(it.name);
             const canonItemId = itMeta?.id || it.id;
             const ic = getEntityIcons({ id: canonItemId, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", canonItemId);
-            return `<img class="flex-opener-icon" src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" aria-label="${escapeHtml(it.name)}" data-item-id="${escapeHtml(canonItemId)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
+            return `<img class="flex-opener-icon" src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" aria-label="${escapeHtml(it.name)}" data-item-id="${escapeHtml(canonItemId)}" width="28" height="28" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(ic)}>`;
           })
           .join("");
         const units = (br.target_units || [])
           .map((u) => {
             const ch = resolveChamp(u.id);
             const ic = getEntityIcons({ id: u.id, icon_url: u.icon_url || ch?.icon_url, online_icon_url: u.online_icon_url || ch?.online_icon_url }, "champions", u.id);
-            return `<img class="flex-unit-icon ${costClass(u.cost)}" src="${escapeHtml(ic.src)}" alt="${escapeHtml(u.name)}" title="${escapeHtml(u.name)}" width="32" height="32" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
+            return `<img class="flex-unit-icon ${costClass(u.cost)}" src="${escapeHtml(ic.src)}" alt="${escapeHtml(u.name)}" title="${escapeHtml(u.name)}" width="32" height="32" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(ic)}>`;
           })
           .join("");
 
@@ -21690,7 +21775,7 @@
           const ic = getEntityIcons({ id: u.id, icon_url: u.icon_url || ch?.icon_url, online_icon_url: u.online_icon_url || ch?.online_icon_url }, "champions", u.id);
           return `
             <div class="mini-unit-pill ${costClass(u.cost)}" title="${escapeHtml(u.name)} (${u.star}★)">
-              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
+              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(ic)}>
               <span>${escapeHtml(u.star)}★</span>
             </div>
           `;
@@ -22102,7 +22187,7 @@
         alt="Ảnh đại diện ${escapeHtml(p.game_name)}"
         width="48"
         height="48"
-        loading="lazy"
+        loading="lazy" decoding="async"
         draggable="false"
         ${onlineAttrs(profAv)}
       >
@@ -22221,7 +22306,7 @@
         );
         topCarryHtml = `
           <div class="hero-top-carry">
-            <img class="hero-top-carry-img ${costClass(tc.cost)}" src="${escapeHtml(tcIcons.src)}" alt="Chủ lực tủ ${escapeHtml(tc.name)}" width="46" height="46" loading="lazy" draggable="false" ${onlineAttrs(tcIcons)}>
+            <img class="hero-top-carry-img ${costClass(tc.cost)}" src="${escapeHtml(tcIcons.src)}" alt="Chủ lực tủ ${escapeHtml(tc.name)}" width="46" height="46" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tcIcons)}>
             <div class="hero-top-carry-info">
               <span class="hero-top-carry-tag">Chủ lực tủ (Top Carry)</span>
               <strong>${escapeHtml(tc.name)}</strong>
@@ -22236,7 +22321,7 @@
           <div class="hero-crest-left">
             ${
               rankUrl
-                ? `<img class="hero-rank-emblem" src="${escapeHtml(rankUrl)}" alt="Huy hiệu hạng ${escapeHtml(rankLine)}" width="68" height="68" loading="lazy" draggable="false">`
+                ? `<img class="hero-rank-emblem" src="${escapeHtml(rankUrl)}" alt="Huy hiệu hạng ${escapeHtml(rankLine)}" width="68" height="68" loading="lazy" decoding="async" draggable="false">`
                 : `<div class="hero-rank-emblem-fallback" aria-hidden="true">TFT</div>`
             }
             <div>
@@ -22485,7 +22570,7 @@
                         ${itemHoverAttr}
                         width="12"
                         height="12"
-                        loading="lazy"
+                        loading="lazy" decoding="async"
                         draggable="false"
                         ${onlineAttrs(iIcons)}
                       >
@@ -22503,7 +22588,7 @@
                         alt="${escapeHtml(u.name)}"
                         width="36"
                         height="36"
-                        loading="lazy"
+                        loading="lazy" decoding="async"
                         draggable="false"
                         ${onlineAttrs(cIcons)}
                       >
@@ -23609,7 +23694,7 @@
             <span class="live-contest-pill is-unit" title="Hay chơi bởi: ${escapeHtml((u.players || []).join(", "))}">
               ${
                 uIcons.src
-                  ? `<img src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(u.champion_name)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(uIcons)}>`
+                  ? `<img src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(u.champion_name)}" width="16" height="16" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(uIcons)}>`
                   : ""
               }
               <span>${escapeHtml(u.champion_name)} (${escapeHtml(u.contesters)} nhà)</span>
@@ -23646,7 +23731,7 @@
                   title="Tướng tủ: ${escapeHtml(u.name)}"
                   width="24"
                   height="24"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(uIcons)}
                 >
@@ -23671,7 +23756,7 @@
                   alt="${escapeHtml(lp.riot_id)}"
                   width="28"
                   height="28"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(lpAv)}
                 >
@@ -24455,7 +24540,7 @@
                 iid
               );
               return itIcons.src
-                ? `<img class="live-hex-item" src="${escapeHtml(itIcons.src)}" alt="${escapeHtml((unit.item_names || [])[ii] || itMeta?.name || iid)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(itIcons)}>`
+                ? `<img class="live-hex-item" src="${escapeHtml(itIcons.src)}" alt="${escapeHtml((unit.item_names || [])[ii] || itMeta?.name || iid)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(itIcons)}>`
                 : "";
             })
             .join("");
@@ -24464,7 +24549,7 @@
               ${renderHexStarBadgeHtml(unit.star || 1)}
               ${
                 uIcons.src
-                  ? `<img class="live-hex-portrait" src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(unit.name)}" width="42" height="42" loading="lazy" draggable="false" ${onlineAttrs(uIcons)}>`
+                  ? `<img class="live-hex-portrait" src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(unit.name)}" width="42" height="42" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(uIcons)}>`
                   : ""
               }
               <span class="live-hex-name">${escapeHtml(unit.name || unit.champion_id)}</span>
@@ -24510,7 +24595,7 @@
         const safeStyle = Math.max(0, Math.min(5, Number.isFinite(styleNum) ? styleNum : 0));
         return `
           <span class="live-trait-pill style-${safeStyle}" data-trait-id="${escapeHtml(tr.id)}" data-trait-count="${escapeHtml(cnt)}" data-trait-style="${safeStyle}">
-            ${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>` : ""}
+            ${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>` : ""}
             <span>${escapeHtml(tr.name)}</span>
             <strong>${escapeHtml(countLabel)}</strong>
           </span>
@@ -24539,7 +24624,7 @@
         const tierCls = augmentTierClass(aug.tier || augMeta?.tier || "");
         return `
           <div class="live-aug-slot is-filled ${tierCls}" data-augment-id="${escapeHtml(aug.id)}" title="${escapeHtml(aug.desc || augMeta?.desc || aug.name)}">
-            ${aIcons.src ? `<img class="live-aug-icon" src="${escapeHtml(aIcons.src)}" alt="${escapeHtml(aug.name)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(aIcons)}>` : ""}
+            ${aIcons.src ? `<img class="live-aug-icon" src="${escapeHtml(aIcons.src)}" alt="${escapeHtml(aug.name)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(aIcons)}>` : ""}
             <div class="live-aug-copy">
               <span class="live-aug-stage">${escapeHtml(aug.stage || stageTag)}${aug.tier ? ` · ${escapeHtml(aug.tier)}` : ""}</span>
               <strong>${escapeHtml(aug.name)}</strong>
@@ -24565,7 +24650,7 @@
             );
             return `
               <span class="live-bench-item-chip" title="${escapeHtml(it.name)}">
-                ${itIcons.src ? `<img src="${escapeHtml(itIcons.src)}" alt="${escapeHtml(it.name)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(itIcons)}>` : ""}
+                ${itIcons.src ? `<img src="${escapeHtml(itIcons.src)}" alt="${escapeHtml(it.name)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(itIcons)}>` : ""}
                 <span>${escapeHtml(it.name)}</span>
                 ${
                   isHost
@@ -24703,7 +24788,7 @@
               );
               return `
                 <span class="live-bench-item-chip" title="${escapeHtml(u.name || u.champion_id)} · ${escapeHtml(itName)}">
-                  ${itIcons.src ? `<img src="${escapeHtml(itIcons.src)}" alt="${escapeHtml(itName)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(itIcons)}>` : ""}
+                  ${itIcons.src ? `<img src="${escapeHtml(itIcons.src)}" alt="${escapeHtml(itName)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(itIcons)}>` : ""}
                   <span><strong>${escapeHtml(u.name || u.champion_id)}</strong>: ${escapeHtml(itName)}</span>
                   <button
                     type="button"
@@ -25103,7 +25188,7 @@
                   ${itemHoverAttr}
                   width="16"
                   height="16"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   draggable="false"
                   ${onlineAttrs(iIcons)}
                 >
@@ -25122,7 +25207,7 @@
                 alt="${escapeHtml(uName)}"
                 width="64"
                 height="64"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(cIcons)}
               >
@@ -25180,7 +25265,7 @@
           >
             ${
               tIcons.src
-                ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="14" height="14" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>`
                 : ""
             }
             <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
@@ -25199,7 +25284,7 @@
           <span class="spectator-aug-pill">
             ${
               aIcons.src
-                ? `<img src="${escapeHtml(aIcons.src)}" alt="${escapeHtml(aName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(aIcons)}>`
+                ? `<img src="${escapeHtml(aIcons.src)}" alt="${escapeHtml(aName)}" width="16" height="16" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(aIcons)}>`
                 : ""
             }
             <span>${escapeHtml(aName)}</span>
@@ -25227,7 +25312,7 @@
           <span class="live-contest-pill is-unit" title="Tranh bởi: ${escapeHtml(entry.players.join(", "))}">
             ${
               uIcons.src
-                ? `<img src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(u.name)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(uIcons)}>`
+                ? `<img src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(u.name)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(uIcons)}>`
                 : ""
             }
             <span>${escapeHtml(u.name)} (${entry.players.length} nhà)</span>
@@ -25348,7 +25433,7 @@
               alt="${escapeHtml(pt.game_name)}"
               width="26"
               height="26"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(railAv)}
             >
@@ -25370,7 +25455,7 @@
                     alt="${escapeHtml(leadUnit.name)}"
                     width="24"
                     height="24"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(leadIcons)}
                   >`
@@ -25422,7 +25507,7 @@
                 alt="${escapeHtml(activePt.riot_id)}"
                 width="34"
                 height="34"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(activeAv)}
               >
@@ -25616,7 +25701,7 @@
               >
                 ${
                   tIcons.src
-                    ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="13" height="13" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                    ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="13" height="13" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>`
                     : ""
                 }
                 <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
@@ -25666,7 +25751,7 @@
                     ${itemHoverAttr}
                     width="12"
                     height="12"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(iIcons)}
                   >
@@ -25685,7 +25770,7 @@
                     alt="${escapeHtml(u.name)}"
                     width="34"
                     height="34"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(cIcons)}
                   >
@@ -25709,7 +25794,7 @@
                 alt="${escapeHtml(pt.riot_id)}"
                 width="28"
                 height="28"
-                loading="lazy"
+                loading="lazy" decoding="async"
                 draggable="false"
                 ${onlineAttrs(rowAv)}
               >
@@ -25915,7 +26000,7 @@
               alt="${escapeHtml(c.game_name)}"
               width="28"
               height="28"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(av)}
             >
@@ -27235,7 +27320,7 @@
         const cls = isMini ? "tft3d-model is-mini" : isFooter ? "tft3d-model is-footer" : isCenter ? "tft3d-model is-center" : "tft3d-model";
         const src = normalizeLocalIconPath(m.img) || m.img;
         imgs.push(
-          `<img class="${cls}" src="${escapeHtml(src)}" alt="${escapeHtml(m.name)} 3D" title="${escapeHtml(m.name)} — nhấn để đổi ngẫu nhiên" width="80" height="80" loading="lazy">`
+          `<img class="${cls}" src="${escapeHtml(src)}" alt="${escapeHtml(m.name)} 3D" title="${escapeHtml(m.name)} — nhấn để đổi ngẫu nhiên" width="80" height="80" loading="lazy" decoding="async">`
         );
       }
       stage.innerHTML = imgs.join("");
