@@ -10,7 +10,28 @@
       if (new URLSearchParams(loc.search || "").has("__route")) return;
       var host = (loc.hostname || "").toLowerCase();
       var segs = loc.pathname.split("/").filter(Boolean);
-      var base = host.endsWith(".github.io") && segs.length > 0 ? "/" + segs[0] + "/" : "/";
+      var spaRoutes = {
+        "tier-list": 1,
+        "emblems": 1,
+        "builder": 1,
+        "patch-notes": 1,
+        "pbe": 1,
+        "player": 1,
+        "comp": 1
+      };
+      var routeIdx = -1;
+      for (var i = 0; i < segs.length; i += 1) {
+        if (spaRoutes[segs[i].toLowerCase()] === 1) {
+          routeIdx = i;
+          break;
+        }
+      }
+      var base = "/";
+      if (routeIdx > 0) {
+        base = "/" + segs.slice(0, routeIdx).join("/") + "/";
+      } else if (routeIdx === -1 && host.endsWith(".github.io") && segs.length > 0) {
+        base = "/" + segs[0] + "/";
+      }
       var rel = loc.pathname.startsWith(base) ? loc.pathname.slice(base.length) : loc.pathname.replace(/^\/+/, "");
       var fullRoute = "/" + rel + (loc.search || "") + (loc.hash || "");
       loc.replace(base + "?__route=" + encodeURIComponent(fullRoute));
