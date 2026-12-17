@@ -17975,6 +17975,47 @@
     return clean.startsWith("/") ? clean : `/${clean}`;
   }
 
+  function positionNavDropdownMenu(dd) {
+    if (!dd) return;
+    const trigger = dd.querySelector(".nav-dropdown-trigger");
+    const menu = dd.querySelector(".nav-dropdown-menu");
+    if (!trigger || !menu || menu.hidden) return;
+    const rect = trigger.getBoundingClientRect();
+    if ((rect.width === 0 && rect.height === 0) || rect.bottom <= 0 || rect.top >= window.innerHeight) {
+      closeNavDropdownMenu(dd);
+      return;
+    }
+    const headerEl = document.querySelector(".app-header");
+    if (headerEl && window.getComputedStyle(headerEl).position === "sticky") {
+      const headerBottom = headerEl.getBoundingClientRect().bottom;
+      if (rect.bottom <= headerBottom + 2) {
+        closeNavDropdownMenu(dd);
+        return;
+      }
+    }
+    const tabsEl = trigger.closest(".view-tabs");
+    if (tabsEl) {
+      const tabsRect = tabsEl.getBoundingClientRect();
+      if (rect.right < tabsRect.left + 8 || rect.left > tabsRect.right - 8) {
+        closeNavDropdownMenu(dd);
+        return;
+      }
+    }
+    menu.style.left = "0px";
+    const menuRect = menu.getBoundingClientRect();
+    const menuWidth = Math.max(menu.offsetWidth || 0, Math.ceil(menuRect.width) || 224);
+    const menuHeight = Math.max(menu.offsetHeight || 0, Math.ceil(menuRect.height) || 0);
+    let top = Math.round(rect.bottom + 6);
+    if (menuHeight > 0 && top + menuHeight > window.innerHeight - 8) {
+      const aboveTop = Math.round(rect.top - menuHeight - 6);
+      top = aboveTop >= 8 ? aboveTop : Math.max(8, window.innerHeight - menuHeight - 8);
+    }
+    const maxLeft = Math.max(8, window.innerWidth - menuWidth - 12);
+    const left = Math.max(8, Math.min(Math.round(rect.left), maxLeft));
+    menu.style.top = `${top}px`;
+    menu.style.left = `${left}px`;
+  }
+
   function closeNavDropdownMenu(dd, { returnFocus = false } = {}) {
     if (!dd) return;
     const pending = navDropdownCloseTimers.get(dd);
@@ -17987,7 +18028,11 @@
     const trigger = dd.querySelector(".nav-dropdown-trigger");
     const menu = dd.querySelector(".nav-dropdown-menu");
     if (trigger) trigger.setAttribute("aria-expanded", "false");
-    if (menu) menu.hidden = true;
+    if (menu) {
+      menu.hidden = true;
+      menu.style.top = "";
+      menu.style.left = "";
+    }
     if (openNavDropdownEl === dd) openNavDropdownEl = null;
     if (returnFocus && trigger) trigger.focus();
   }
@@ -18015,9 +18060,14 @@
     const trigger = dd.querySelector(".nav-dropdown-trigger");
     const menu = dd.querySelector(".nav-dropdown-menu");
     if (trigger) trigger.setAttribute("aria-expanded", "true");
-    if (menu) menu.hidden = false;
-    openNavDropdownEl = dd;
-    if (focusIndex !== null && menu) {
+    if (menu) {
+      menu.hidden = false;
+      positionNavDropdownMenu(dd);
+    }
+    if (dd.classList.contains("is-open")) {
+      openNavDropdownEl = dd;
+    }
+    if (focusIndex !== null && menu && !menu.hidden) {
       const items = Array.from(menu.querySelectorAll(".nav-dropdown-item"));
       if (items.length) {
         const targetIdx = focusIndex < 0 ? items.length - 1 : Math.min(focusIndex, items.length - 1);
@@ -18037,20 +18087,16 @@
       if (!trigger || !menu) continue;
 
       if (supportsHover) {
-        dd.addEventListener("mouseenter", () => {
+        const cancelCloseTimer = () => {
           const pending = navDropdownCloseTimers.get(dd);
           if (pending) {
             clearTimeout(pending);
             navDropdownCloseTimers.delete(dd);
           }
-          if (!dd.classList.contains("is-open")) {
-            openNavDropdownMenu(dd, { pinned: false });
-          }
-        });
-        dd.addEventListener("mouseleave", () => {
+        };
+        const scheduleClose = () => {
           if (navDropdownPinned.has(dd)) return;
-          const pending = navDropdownCloseTimers.get(dd);
-          if (pending) clearTimeout(pending);
+          cancelCloseTimer();
           navDropdownCloseTimers.set(
             dd,
             window.setTimeout(() => {
@@ -18058,9 +18104,19 @@
               if (!navDropdownPinned.has(dd)) {
                 closeNavDropdownMenu(dd);
               }
-            }, 120)
+            }, 140)
           );
+        };
+        dd.addEventListener("mouseenter", () => {
+          cancelCloseTimer();
+          if (!dd.classList.contains("is-open")) {
+            openNavDropdownMenu(dd, { pinned: false });
+          } else {
+            positionNavDropdownMenu(dd);
+          }
         });
+        dd.addEventListener("mouseleave", scheduleClose);
+        menu.addEventListener("mouseenter", cancelCloseTimer);
       }
 
       trigger.addEventListener("click", (e) => {
@@ -18074,6 +18130,7 @@
               navDropdownCloseTimers.delete(dd);
             }
             navDropdownPinned.add(dd);
+            positionNavDropdownMenu(dd);
           } else {
             closeNavDropdownMenu(dd);
           }
@@ -18126,6 +18183,19 @@
           closeAllNavDropdowns();
         }
       });
+    }
+
+    const syncOpenDropdownPosition = () => {
+      if (openNavDropdownEl) {
+        positionNavDropdownMenu(openNavDropdownEl);
+      }
+    };
+
+    window.addEventListener("resize", syncOpenDropdownPosition, { passive: true });
+    window.addEventListener("scroll", syncOpenDropdownPosition, { passive: true });
+    const viewTabsEl = document.querySelector(".view-tabs");
+    if (viewTabsEl) {
+      viewTabsEl.addEventListener("scroll", syncOpenDropdownPosition, { passive: true });
     }
 
     document.addEventListener("click", (e) => {
