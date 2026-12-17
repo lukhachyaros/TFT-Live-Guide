@@ -1527,28 +1527,48 @@
       <div class="live-hub-forms-grid" id="liveHubSetupCard">
         <form class="coach-card live-hub-card" id="liveCreateRoomForm" aria-label="Tạo phòng Xem Trực Tiếp mới">
           <h3 class="live-hub-card-title">Mở Phòng Live Mới (Phát Trực Tiếp)</h3>
-          <p class="live-hub-card-desc">Tạo mã phòng riêng kèm lệnh chạy PC Companion tự động đọc trạng thái Online / Đang trong trận và đồng bộ trực tiếp lên web.</p>
+          <p class="live-hub-card-desc">Gõ tên tài khoản (không cần nhớ <code>#Tag</code> — có gợi ý tự động như mục Tra Cứu Acc) để mở mã phòng Live kèm lệnh PC Companion.</p>
           <div class="live-form-row">
             <label for="liveCreateRegion" class="sr-only">Khu vực máy chủ</label>
             <select id="liveCreateRegion" class="player-region-select" aria-label="Khu vực máy chủ">
+              <option value="auto">Tự tìm</option>
               <option value="vn" selected>VN</option>
-              <option value="sg">SG</option>
               <option value="kr">KR</option>
               <option value="na">NA</option>
               <option value="euw">EUW</option>
+              <option value="eune">EUNE</option>
+              <option value="sg">SG</option>
               <option value="tw">TW</option>
               <option value="jp">JP</option>
               <option value="oce">OCE</option>
+              <option value="br">BR</option>
+              <option value="lan">LAN</option>
+              <option value="las">LAS</option>
+              <option value="tr">TR</option>
+              <option value="ru">RU</option>
+              <option value="me">ME</option>
             </select>
-            <label for="liveCreateRiotId" class="sr-only">Nhập Riot ID của người phát Live</label>
-            <input
-              type="text"
-              id="liveCreateRiotId"
-              class="search-input"
-              placeholder="Riot ID (vd: Stillness1#0910)…"
-              autocomplete="off"
-              required
-            >
+            <div class="player-input-wrap player-input-wrap-lg">
+              <label for="liveCreateRiotId" class="sr-only">Nhập tên người chơi hoặc Riot ID, không bắt buộc có #Tag</label>
+              <input
+                type="search"
+                id="liveCreateRiotId"
+                class="search-input"
+                placeholder="Nhập tên người chơi (không cần #Tag, vd: Stillness1)…"
+                aria-label="Nhập tên người chơi hoặc Riot ID để mở phòng Live, không bắt buộc có #Tag"
+                aria-autocomplete="list"
+                aria-controls="liveCreateSuggest"
+                autocomplete="off"
+                required
+              >
+              <div
+                id="liveCreateSuggest"
+                class="player-suggest-dropdown"
+                role="listbox"
+                aria-label="Gợi ý tài khoản mở phòng Live"
+                hidden
+              ></div>
+            </div>
             <button type="submit" class="btn btn-primary" id="liveCreateRoomBtn">
               Mở Phòng Live
             </button>

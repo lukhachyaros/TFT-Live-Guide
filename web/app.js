@@ -955,6 +955,7 @@
     liveCreateRoomForm: document.getElementById("liveCreateRoomForm"),
     liveCreateRegion: document.getElementById("liveCreateRegion"),
     liveCreateRiotId: document.getElementById("liveCreateRiotId"),
+    liveCreateSuggest: document.getElementById("liveCreateSuggest"),
     liveJoinRoomForm: document.getElementById("liveJoinRoomForm"),
     liveJoinCodeInput: document.getElementById("liveJoinCodeInput"),
     liveActiveRoomsWrap: document.getElementById("liveActiveRoomsWrap"),
@@ -23419,19 +23420,44 @@
   }
 
   async function createLiveRoom({ riotId, region = "vn", queueName = "Xếp hạng" }) {
-    const cleanId = String(riotId || "").trim();
+    hideAllPlayerSuggests();
+    let cleanId = String(riotId || "").trim();
     if (!cleanId) return;
     if (!hasLiveBackendApi()) {
       showSyncToast("Cần kết nối Backend Live (Render / Server) trước khi tạo phòng phát trực tiếp.");
       return;
     }
+    let resolvedRegion = String(region || "vn").trim().toLowerCase() || "vn";
+    const createBtn = document.getElementById("liveCreateRoomBtn");
+    const prevBtnText = createBtn ? createBtn.textContent : "";
+    if (createBtn) {
+      createBtn.disabled = true;
+      createBtn.textContent = "Đang mở…";
+    }
     try {
+      if (!cleanId.includes("#")) {
+        const candidates = await searchPlayersClient(cleanId, resolvedRegion, 6);
+        if (candidates.length) {
+          const picked = candidates[0];
+          cleanId = picked.riot_id || `${picked.game_name}#${picked.tag_line}`;
+          if (picked.region) {
+            resolvedRegion = String(picked.region).trim().toLowerCase();
+          }
+          if (dom.liveCreateRiotId) dom.liveCreateRiotId.value = cleanId;
+          if (dom.liveCreateRegion && resolvedRegion !== "auto") {
+            dom.liveCreateRegion.value = resolvedRegion;
+          }
+        }
+      }
+      if (resolvedRegion === "auto") {
+        resolvedRegion = "vn";
+      }
       const created = await fetchJson(liveApiUrl("/api/live-session/create"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           riot_id: cleanId,
-          region: region || "vn",
+          region: resolvedRegion,
           queue_name: queueName || "Xếp hạng",
           is_public: true,
         }),
@@ -23443,6 +23469,11 @@
       navigateTo(`/live/${encodeURIComponent(created.room_code)}`);
     } catch (err) {
       showSyncToast(`Không tạo được phòng Live: ${err?.message || "Lỗi kết nối"}`);
+    } finally {
+      if (createBtn) {
+        createBtn.disabled = false;
+        createBtn.textContent = prevBtnText || "Mở Phòng Live";
+      }
     }
   }
 
@@ -25003,6 +25034,10 @@
       dom.pagePlayerSuggest.hidden = true;
       dom.pagePlayerSuggest.innerHTML = "";
     }
+    if (dom.liveCreateSuggest) {
+      dom.liveCreateSuggest.hidden = true;
+      dom.liveCreateSuggest.innerHTML = "";
+    }
   }
 
   function renderPlayerSuggestBox(boxEl, candidates) {
@@ -25055,10 +25090,23 @@
     boxEl.hidden = false;
   }
 
-  function attachPlayerAutocomplete(inputEl, regionEl, boxEl) {
+  function attachPlayerAutocomplete(inputEl, regionEl, boxEl, onPick = null) {
     if (!inputEl || !boxEl) return;
 
-    inputEl.addEventListener("input", () => {
+    const triggerPick = (rawId, region) => {
+      hideAllPlayerSuggests();
+      const targetRegion = region || (regionEl ? regionEl.value : "vn");
+      if (typeof onPick === "function") {
+        onPick({ rawId, region: targetRegion });
+        return;
+      }
+      handlePlayerLookup(false, {
+        rawId,
+        region: targetRegion,
+      });
+    };
+
+    const scheduleSearch = () => {
       const q = inputEl.value.trim();
       if (playerSuggestTimer) clearTimeout(playerSuggestTimer);
       if (q.length < 2) {
@@ -25074,6 +25122,13 @@
         if (document.activeElement !== inputEl) return;
         renderPlayerSuggestBox(boxEl, cands);
       }, 210);
+    };
+
+    inputEl.addEventListener("input", scheduleSearch);
+    inputEl.addEventListener("focus", () => {
+      if (inputEl.value.trim().length >= 2 && boxEl.hidden) {
+        scheduleSearch();
+      }
     });
 
     inputEl.addEventListener("keydown", (e) => {
@@ -25092,11 +25147,7 @@
       } else if (e.key === "Enter" && activeIdx >= 0) {
         e.preventDefault();
         const picked = items[activeIdx];
-        hideAllPlayerSuggests();
-        handlePlayerLookup(false, {
-          rawId: picked.dataset.suggestRiot,
-          region: picked.dataset.suggestRegion || (regionEl ? regionEl.value : "vn"),
-        });
+        triggerPick(picked.dataset.suggestRiot, picked.dataset.suggestRegion);
       } else if (e.key === "Escape") {
         hideAllPlayerSuggests();
       }
@@ -25106,11 +25157,7 @@
       const item = e.target.closest("[data-suggest-riot]");
       if (!item) return;
       e.preventDefault();
-      hideAllPlayerSuggests();
-      handlePlayerLookup(false, {
-        rawId: item.dataset.suggestRiot,
-        region: item.dataset.suggestRegion || (regionEl ? regionEl.value : "vn"),
-      });
+      triggerPick(item.dataset.suggestRiot, item.dataset.suggestRegion);
     });
   }
 
@@ -25566,6 +25613,16 @@
   // Boot & Player Analytics Event Bindings
   attachPlayerAutocomplete(dom.riotIdInput, dom.playerRegion, dom.headerPlayerSuggest);
   attachPlayerAutocomplete(dom.playerPageRiotInput, dom.playerPageRegion, dom.pagePlayerSuggest);
+  attachPlayerAutocomplete(dom.liveCreateRiotId, dom.liveCreateRegion, dom.liveCreateSuggest, ({ rawId, region }) => {
+    if (dom.liveCreateRiotId) dom.liveCreateRiotId.value = rawId;
+    if (dom.liveCreateRegion && region) {
+      const regNorm = String(region).trim().toLowerCase();
+      if (Array.from(dom.liveCreateRegion.options).some((opt) => opt.value === regNorm)) {
+        dom.liveCreateRegion.value = regNorm;
+      }
+    }
+    createLiveRoom({ riotId: rawId, region: region || (dom.liveCreateRegion ? dom.liveCreateRegion.value : "vn") });
+  });
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".player-input-wrap")) hideAllPlayerSuggests();
   });

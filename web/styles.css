@@ -16263,9 +16263,14 @@ img[data-item-id]:hover {
 }
 
 .live-hub-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.live-hub-card:focus-within {
+  z-index: 25;
 }
 
 .live-hub-card-title {
@@ -16285,6 +16290,11 @@ img[data-item-id]:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.live-form-row .player-input-wrap-lg {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .live-form-row .search-input {
