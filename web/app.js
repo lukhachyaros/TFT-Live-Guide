@@ -1615,55 +1615,61 @@
   function replaceTraitStatIconsInHtml(renderedHtml) {
     if (!renderedHtml) return "";
     let out = String(renderedHtml);
+    const slots = [];
+    const stashIcon = (statKey) => {
+      const idx = slots.length;
+      slots.push(renderTftStatIconHtml(statKey));
+      return `\uE000${idx}\uE001`;
+    };
 
     // 1. Collapse cross-span paired stats into tight in-game Riot TFT icon pairs (e.g. "22 Giáp & Kháng Phép" -> "22 [armor][mr]")
     out = out.replace(
       /(<span class="spell-tok--armor">[^<]*?)\s*Giáp<\/span>\s*(?:&amp;|và)\s*<span class="spell-tok--mr">\s*Kháng Phép\s*<\/span>/gi,
-      (_, prefix) => `${prefix} ${renderTftStatIconHtml("armor")}</span>${renderTftStatIconHtml("mr")}`
+      (_, prefix) => `${prefix} ${stashIcon("armor")}</span>${stashIcon("mr")}`
     );
     out = out.replace(
       /(<span class="spell-tok--ad">[^<]*?\d[^<]*?)\s*(?:Sức Mạnh Công Kích|SMCK)<\/span>\s*(?:&amp;|và)\s*<span class="spell-tok--ap">\s*(?:Sức Mạnh Phép Thuật|SMPT)\s*<\/span>/gi,
-      (_, prefix) => `${prefix} ${renderTftStatIconHtml("ad")}</span>${renderTftStatIconHtml("ap")}`
+      (_, prefix) => `${prefix} ${stashIcon("ad")}</span>${stashIcon("ap")}`
     );
 
-    // 2. Replace stat labels only inside text nodes (never inside HTML tags/attributes)
+    // 2. Replace stat labels only inside text nodes using placeholder slots so subsequent regexes NEVER touch generated icon attributes
     const parts = out.split(/(<[^>]+>)/g);
     for (let i = 0; i < parts.length; i += 2) {
       let txt = parts[i];
       if (!txt) continue;
       txt = txt.replace(
         /(\d+(?:[.,/]\d+)*%?\s+)Giáp\s*(?:&amp;|và)\s*Kháng Phép\b/gi,
-        (_, num) => `${num}${renderTftStatIconHtml("armor")}${renderTftStatIconHtml("mr")}`
+        (_, num) => `${num}${stashIcon("armor")}${stashIcon("mr")}`
       );
       txt = txt.replace(
         /(\d+(?:[.,/]\d+)*%?\s+)(?:Sức Mạnh Công Kích|SMCK)\s*(?:&amp;|và)\s*(?:Sức Mạnh Phép Thuật|SMPT)\b/gi,
-        (_, num) => `${num}${renderTftStatIconHtml("ad")}${renderTftStatIconHtml("ap")}`
+        (_, num) => `${num}${stashIcon("ad")}${stashIcon("ap")}`
       );
       txt = txt.replace(
         /\bGiáp\s*(?:&amp;|và)\s*Kháng Phép\b/gi,
-        () => `${renderTftStatIconHtml("armor")}${renderTftStatIconHtml("mr")}`
+        () => `${stashIcon("armor")}${stashIcon("mr")}`
       );
-      txt = txt.replace(/Hút Máu Toàn Phần|Omnivamp/gi, () => renderTftStatIconHtml("omnivamp"));
-      txt = txt.replace(/Khuếch Đại Sát Thương|Damage Amp/gi, () => renderTftStatIconHtml("dmgamp"));
-      txt = txt.replace(/Chống Chịu|Durability/gi, () => renderTftStatIconHtml("dura"));
-      txt = txt.replace(/Sát Thương Chí Mạng|Crit(?:ical Strike)? Damage/gi, () => renderTftStatIconHtml("critdmg"));
-      txt = txt.replace(/T[ỉỷ] Lệ Chí Mạng|Crit(?:ical Strike)? Chance/gi, () => renderTftStatIconHtml("crit"));
-      txt = txt.replace(/Sức Mạnh Công Kích|\bSMCK\b/gi, () => renderTftStatIconHtml("ad"));
-      txt = txt.replace(/Sức Mạnh Phép Thuật|\bSMPT\b/gi, () => renderTftStatIconHtml("ap"));
-      txt = txt.replace(/Tốc Độ Đánh|\bTĐĐ\b|Attack Speed/gi, () => renderTftStatIconHtml("as"));
-      txt = txt.replace(/Kháng Phép|Magic Resist/gi, () => renderTftStatIconHtml("mr"));
-      txt = txt.replace(/Giáp(?!\s*(?:Máu|Tâm|Đại|Lưới|Tay|Vai|Gai))/g, () => renderTftStatIconHtml("armor"));
-      txt = txt.replace(/Hồi\s+Năng\s+Lượng|Mana\s+Regen/gi, () => renderTftStatIconHtml("manaregen"));
-      txt = txt.replace(/Năng\s+Lượng|\bMana\b/gi, () => renderTftStatIconHtml("mana"));
-      txt = txt.replace(/Lá\s+[Cc]hắn|\bShield\b/g, () => renderTftStatIconHtml("shield"));
-      txt = txt.replace(/Tầm\s+Đánh\b|Attack\s+Range\b/gi, () => renderTftStatIconHtml("range"));
-      txt = txt.replace(/(\d+(?:[.,/]\d+)*%?\s+)máu\b/g, (_, num) => `${num}${renderTftStatIconHtml("hp")}`);
-      txt = txt.replace(/Máu\b/g, () => renderTftStatIconHtml("hp"));
-      txt = txt.replace(/(\d+\s+)Vàng\b/gi, (_, num) => `${num}${renderTftStatIconHtml("gold")}`);
-      txt = txt.replace(/(sinh|nhận|rớt ra)\s+vàng\b/gi, (_, verb) => `${verb} ${renderTftStatIconHtml("gold")}`);
+      txt = txt.replace(/Hút Máu Toàn Phần|Omnivamp/gi, () => stashIcon("omnivamp"));
+      txt = txt.replace(/Khuếch Đại Sát Thương|Damage Amp/gi, () => stashIcon("dmgamp"));
+      txt = txt.replace(/Chống Chịu|Durability/gi, () => stashIcon("dura"));
+      txt = txt.replace(/Sát Thương Chí Mạng|Crit(?:ical Strike)? Damage/gi, () => stashIcon("critdmg"));
+      txt = txt.replace(/T[ỉỷ] Lệ Chí Mạng|Crit(?:ical Strike)? Chance/gi, () => stashIcon("crit"));
+      txt = txt.replace(/Sức Mạnh Công Kích|\bSMCK\b/gi, () => stashIcon("ad"));
+      txt = txt.replace(/Sức Mạnh Phép Thuật|\bSMPT\b/gi, () => stashIcon("ap"));
+      txt = txt.replace(/Tốc Độ Đánh|\bTĐĐ\b|Attack Speed/gi, () => stashIcon("as"));
+      txt = txt.replace(/Kháng Phép|Magic Resist/gi, () => stashIcon("mr"));
+      txt = txt.replace(/Giáp(?!\s*(?:Máu|Tâm|Đại|Lưới|Tay|Vai|Gai))/g, () => stashIcon("armor"));
+      txt = txt.replace(/Hồi\s+Năng\s+Lượng|Mana\s+Regen/gi, () => stashIcon("manaregen"));
+      txt = txt.replace(/Năng\s+Lượng|\bMana\b/gi, () => stashIcon("mana"));
+      txt = txt.replace(/Lá\s+[Cc]hắn|\bShield\b/g, () => stashIcon("shield"));
+      txt = txt.replace(/Tầm\s+Đánh\b|Attack\s+Range\b/gi, () => stashIcon("range"));
+      txt = txt.replace(/(\d+(?:[.,/]\d+)*%?\s+)máu\b/g, (_, num) => `${num}${stashIcon("hp")}`);
+      txt = txt.replace(/Máu\b/g, () => stashIcon("hp"));
+      txt = txt.replace(/(\d+\s+)Vàng\b/gi, (_, num) => `${num}${stashIcon("gold")}`);
+      txt = txt.replace(/(sinh|nhận|rớt ra)\s+vàng\b/gi, (_, verb) => `${verb} ${stashIcon("gold")}`);
       parts[i] = txt;
     }
-    return parts.join("");
+    return parts.join("").replace(/\uE000(\d+)\uE001/g, (_, idx) => slots[Number(idx)] || "");
   }
 
   function renderTraitRichSegment(rawSegment) {
