@@ -90,6 +90,84 @@
     return null;
   }
 
+  const IS_FILE_PROTOCOL = window.location.protocol === "file:";
+
+  function detectAppBase() {
+    if (IS_FILE_PROTOCOL) return "./";
+    const appScript =
+      document.currentScript ||
+      Array.from(document.scripts).find((s) => {
+        const raw = s.getAttribute("src") || "";
+        return /(?:^|\/)app\.js(?:[?#]|$)/.test(raw) || /(?:^|\/)app\.js(?:[?#]|$)/.test(s.src || "");
+      });
+    if (appScript && appScript.src) {
+      try {
+        const resolved = new URL(appScript.src, window.location.href);
+        const stripped = resolved.pathname.replace(/app\.js$/, "");
+        if (stripped) return stripped.endsWith("/") ? stripped : `${stripped}/`;
+      } catch {
+        // Fallback below
+      }
+    }
+    const segs = (window.location.pathname || "/").split("/").filter(Boolean);
+    if ((window.location.hostname || "").endsWith(".github.io") && segs.length > 0) {
+      return `/${segs[0]}/`;
+    }
+    return "/";
+  }
+
+  const APP_BASE = detectAppBase();
+
+  function dataUrl(relPath) {
+    const clean = String(relPath || "").replace(/^\.?\/+/, "");
+    return `${APP_BASE}${clean}`;
+  }
+
+  function routeHref(routePath) {
+    const clean = String(routePath || "/tier-list").trim();
+    const normalized = clean.startsWith("/") ? clean : `/${clean}`;
+    if (IS_FILE_PROTOCOL) {
+      return `#${normalized}`;
+    }
+    return `${APP_BASE}${normalized.replace(/^\/+/, "")}`;
+  }
+
+  function buildPlayerRoute(region, riotId) {
+    const reg = encodeURIComponent(String(region || "vn").trim().toLowerCase() || "vn");
+    const raw = String(riotId || "").trim();
+    if (!raw) return "/player";
+    const hashIdx = raw.lastIndexOf("#");
+    if (hashIdx > 0) {
+      const gName = raw.slice(0, hashIdx).trim();
+      const gTag = raw.slice(hashIdx + 1).trim();
+      if (gName && gTag) {
+        return `/player/${reg}/${encodeURIComponent(gName)}~${encodeURIComponent(gTag)}`;
+      }
+    }
+    return `/player/${reg}/${encodeURIComponent(raw)}`;
+  }
+
+  function parsePlayerRouteSlug(rawSlug) {
+    const str = String(rawSlug || "").trim();
+    if (!str) return "";
+    if (str.includes("~")) {
+      const idx = str.lastIndexOf("~");
+      const name = decodeURIComponent(str.slice(0, idx));
+      const tag = decodeURIComponent(str.slice(idx + 1));
+      return name && tag ? `${name}#${tag}` : "";
+    }
+    if (str.includes("#")) {
+      return decodeURIComponent(str);
+    }
+    const dashIdx = str.lastIndexOf("-");
+    if (dashIdx > 0 && dashIdx < str.length - 1) {
+      const name = decodeURIComponent(str.slice(0, dashIdx));
+      const tag = decodeURIComponent(str.slice(dashIdx + 1));
+      return name && tag ? `${name}#${tag}` : "";
+    }
+    return decodeURIComponent(str);
+  }
+
   function isTrustedCdnUrl(url) {
     if (typeof url !== "string") return false;
     const trimmed = url.trim();
@@ -101,13 +179,16 @@
     const trimmed = url.trim();
     if (!trimmed) return "";
     if (trimmed.startsWith("/static/assets/")) {
-      return `.${trimmed}`;
+      return `${APP_BASE}${trimmed.slice(1)}`;
     }
     if (trimmed.startsWith("./static/assets/")) {
-      return trimmed;
+      return `${APP_BASE}${trimmed.slice(2)}`;
     }
     if (trimmed.startsWith("static/assets/")) {
-      return `./${trimmed}`;
+      return `${APP_BASE}${trimmed}`;
+    }
+    if (APP_BASE !== "/" && APP_BASE !== "./" && trimmed.startsWith(`${APP_BASE}static/assets/`)) {
+      return trimmed;
     }
     return "";
   }
@@ -248,9 +329,13 @@
     minMatchScore: 0,
     selectedHex: null,
     previewCompId: null,
-    modalCompId: null,
-    modalOpener: null,
-    activeView: "workspace",
+    activeRoute: "tier-list",
+    routeCompId: null,
+    tierFilter: "all",
+    playstyleFilter: "all",
+    tierSort: "rating",
+    tierSearch: "",
+    expandedTierCompIds: new Set(),
     activeMobileTab: "panelCatalog",
     catalogEnv: "live",
     catalogs: {
@@ -273,7 +358,6 @@
       liveRelease: "",
       pbeRelease: "",
       lastSyncedAt: "",
-      sourceLabel: "",
     },
     isLoadingInitial: true,
     isSuggestLoading: false,
@@ -306,17 +390,16 @@
 
   const dom = {
     headerSubtitle: document.getElementById("headerSubtitle"),
-    healthBtn: document.getElementById("healthBtn"),
-    healthLabel: document.getElementById("healthLabel"),
-    healthPopover: document.getElementById("healthPopover"),
-    closeHealthBtn: document.getElementById("closeHealthBtn"),
-    healthMeta: document.getElementById("healthMeta"),
-    healthSourcesList: document.getElementById("healthSourcesList"),
+    liveStatusPill: document.getElementById("liveStatusPill"),
+    liveStatusLabel: document.getElementById("liveStatusLabel"),
     refreshBtn: document.getElementById("refreshBtn"),
-    viewTabWorkspace: document.getElementById("viewTabWorkspace"),
-    viewTabChanges: document.getElementById("viewTabChanges"),
-    changesTabLabel: document.getElementById("changesTabLabel"),
-    changesTabBadge: document.getElementById("changesTabBadge"),
+    navLinks: Array.from(document.querySelectorAll(".view-tabs .view-tab-btn[data-route]")),
+    mobileRouteLinks: Array.from(document.querySelectorAll(".mobile-route-nav .mobile-route-link[data-route]")),
+    tierListTabBadge: document.getElementById("tierListTabBadge"),
+    patchTabLabel: document.getElementById("patchTabLabel"),
+    patchTabBadge: document.getElementById("patchTabBadge"),
+    pbeTabLabel: document.getElementById("pbeTabLabel"),
+    pbeTabBadge: document.getElementById("pbeTabBadge"),
     envLiveBtn: document.getElementById("envLiveBtn"),
     envPbeBtn: document.getElementById("envPbeBtn"),
     syncLiveBadge: document.getElementById("syncLiveBadge"),
@@ -332,18 +415,34 @@
     globalError: document.getElementById("globalError"),
     globalErrorMsg: document.getElementById("globalErrorMsg"),
     retryBtn: document.getElementById("retryBtn"),
+    builderMobileTabs: document.getElementById("builderMobileTabs"),
     mobileTabBtns: Array.from(document.querySelectorAll(".mobile-tab-btn")),
     mobileBadgeCatalog: document.getElementById("mobileBadgeCatalog"),
     mobileBadgeBoard: document.getElementById("mobileBadgeBoard"),
     mobileBadgeComps: document.getElementById("mobileBadgeComps"),
-    mobileBadgeChanges: document.getElementById("mobileBadgeChanges"),
     mainWorkspace: document.getElementById("mainWorkspace"),
     panels: {
+      panelTierList: document.getElementById("panelTierList"),
+      panelCompDetail: document.getElementById("panelCompDetail"),
       panelCatalog: document.getElementById("panelCatalog"),
       panelBoard: document.getElementById("panelBoard"),
       panelComps: document.getElementById("panelComps"),
       panelChanges: document.getElementById("panelChanges"),
+      panelPlayer: document.getElementById("panelPlayer"),
     },
+    tierListTitle: document.getElementById("tierListTitle"),
+    tierListSubtitle: document.getElementById("tierListSubtitle"),
+    tierListCount: document.getElementById("tierListCount"),
+    tierFilterBtns: Array.from(document.querySelectorAll("#tierFilterChips .tier-chip-btn")),
+    playstyleFilterBtns: Array.from(document.querySelectorAll("#playstyleFilterChips .chip-btn")),
+    tierSearch: document.getElementById("tierSearch"),
+    clearTierSearchBtn: document.getElementById("clearTierSearchBtn"),
+    tierSortSelect: document.getElementById("tierSortSelect"),
+    tierListContainer: document.getElementById("tierListContainer"),
+    compBreadcrumbName: document.getElementById("compBreadcrumbName"),
+    compCopyLinkBtn: document.getElementById("compCopyLinkBtn"),
+    compDetailPreviewBtn: document.getElementById("compDetailPreviewBtn"),
+    compDetailContent: document.getElementById("compDetailContent"),
     catalogCount: document.getElementById("catalogCount"),
     champSearch: document.getElementById("champSearch"),
     clearSearchBtn: document.getElementById("clearSearchBtn"),
@@ -392,17 +491,16 @@
     changesTypeFilterBtns: Array.from(document.querySelectorAll("#changesTypeFilters .chip-btn")),
     changesGrid: document.getElementById("changesGrid"),
     champTooltip: document.getElementById("champTooltip"),
-    compModal: document.getElementById("compModal"),
-    modalTierBadge: document.getElementById("modalTierBadge"),
-    modalTitle: document.getElementById("modalTitle"),
-    modalMatchPill: document.getElementById("modalMatchPill"),
-    modalPreviewBtn: document.getElementById("modalPreviewBtn"),
-    closeModalBtn: document.getElementById("closeModalBtn"),
-    modalBody: document.getElementById("modalBody"),
     playerSearchForm: document.getElementById("playerSearchForm"),
     playerRegion: document.getElementById("playerRegion"),
     riotIdInput: document.getElementById("riotIdInput"),
     analyzePlayerBtn: document.getElementById("analyzePlayerBtn"),
+    playerLandingCard: document.getElementById("playerLandingCard"),
+    playerPageSearchForm: document.getElementById("playerPageSearchForm"),
+    playerPageRegion: document.getElementById("playerPageRegion"),
+    playerPageRiotInput: document.getElementById("playerPageRiotInput"),
+    playerPageSubmitBtn: document.getElementById("playerPageSubmitBtn"),
+    copyPlayerLinkBtn: document.getElementById("copyPlayerLinkBtn"),
     playerCoachSection: document.getElementById("playerCoachSection"),
     playerIdentity: document.getElementById("playerIdentity"),
     refreshPlayerBtn: document.getElementById("refreshPlayerBtn"),
@@ -906,30 +1004,63 @@
     };
   }
 
+  function updateDocumentTitle() {
+    const patch = getCurrentPatchLabel();
+    const setNum = state.health?.set || 19;
+    const setName = state.health?.set_name || "Prismatic Tour";
+    const pbeVer = state.syncMeta.pbeVersion || "PBE";
+    if (state.activeRoute === "comp-detail" && state.routeCompId) {
+      const comp = findCompById(state.routeCompId);
+      if (comp) {
+        document.title = `[${comp.tier || "A"}] ${comp.name} — TFT Patch ${patch}`;
+        return;
+      }
+    }
+    if (state.activeRoute === "builder") {
+      document.title = `Bàn Cờ 4×7 & Gợi Ý — TFT Set ${setNum} (Patch ${patch})`;
+      return;
+    }
+    if (state.activeRoute === "patch-notes") {
+      document.title = `Bản Cập Nhật ${patch} — TFT Live Guide`;
+      return;
+    }
+    if (state.activeRoute === "pbe") {
+      document.title = `Cập Nhật PBE ${pbeVer} — TFT Live Guide`;
+      return;
+    }
+    if (state.activeRoute === "player") {
+      const who = state.lastSearchedRiotId ? `${state.lastSearchedRiotId} · ` : "";
+      document.title = `${who}Tra Cứu Acc & AI Coach — TFT Set ${setNum}`;
+      return;
+    }
+    document.title = `Tier List TFT Set ${setNum} ${setName} (Patch ${patch}) — TFT Live Guide`;
+  }
+
   function renderSyncBar() {
     updateSyncMetaFromSources();
     const sm = state.syncMeta;
     const patch = getCurrentPatchLabel();
-    const setNum = state.health?.set || 19;
-    const setName = state.health?.set_name || "Prismatic Tour";
 
-    document.title = `TFT Live Guide — Set ${setNum} ${setName} (Patch ${patch})`;
+    updateDocumentTitle();
 
     if (dom.compsSortNote) {
       const envNote = state.catalogEnv === "pbe" && sm.pbeVersion ? ` · Đang xem PBE ${sm.pbeVersion}` : "";
-      dom.compsSortNote.textContent = `Sắp xếp theo Win Rate (tỷ lệ thắng) giảm dần · Patch ${patch}${envNote}`;
+      dom.compsSortNote.textContent = `Sắp xếp theo đánh giá & Win Rate · Patch ${patch}${envNote}`;
+    }
+
+    if (dom.tierListSubtitle) {
+      const envNote = state.catalogEnv === "pbe" && sm.pbeVersion ? ` · Chế độ PBE ${sm.pbeVersion}` : "";
+      dom.tierListSubtitle.textContent = `Xếp hạng S · A · B · C theo đánh giá hiệu quả · Patch ${patch}${envNote}`;
     }
 
     if (dom.syncLiveBadge) {
-      const ddPart = sm.ddragonVersion ? ` · DD ${sm.ddragonVersion}` : "";
-      dom.syncLiveBadge.textContent = `Live ${patch}${ddPart}`;
+      dom.syncLiveBadge.textContent = `Live ${patch}`;
     }
     if (dom.syncPbeBadge) {
       dom.syncPbeBadge.textContent = sm.pbeVersion ? `PBE ${sm.pbeVersion}` : "PBE: —";
     }
     if (dom.syncLastTime) {
-      const modeSuffix = sm.sourceLabel ? ` (${sm.sourceLabel})` : "";
-      dom.syncLastTime.textContent = `Đồng bộ: ${formatTimeShort(sm.lastSyncedAt)}${modeSuffix}`;
+      dom.syncLastTime.textContent = `Cập nhật: ${formatTimeShort(sm.lastSyncedAt)}`;
     }
 
     if (dom.envLiveBtn) {
@@ -956,6 +1087,10 @@
       dom.autoSyncLabel.textContent = state.autoSyncEnabled ? "Auto-Sync: Bật" : "Auto-Sync: Tắt";
     }
 
+    if (dom.tierListTabBadge) {
+      dom.tierListTabBadge.textContent = String(state.baseComps.length || 0);
+    }
+
     const patchNotesPatch = state.pbeChanges?.patch_notes?.patch || patch;
     const patchCount =
       state.pbeChanges?.patch_notes?.summary?.total != null
@@ -965,15 +1100,18 @@
       state.pbeChanges?.pbe_diff?.summary?.total != null
         ? Number(state.pbeChanges.pbe_diff.summary.total)
         : collectChangesEntries(state.pbeChanges?.pbe_diff).length;
-    const totalChanges = patchCount + pbeCount;
-    if (dom.changesTabLabel) {
-      dom.changesTabLabel.textContent = `Cập nhật ${patchNotesPatch} & PBE`;
+
+    if (dom.patchTabLabel) {
+      dom.patchTabLabel.textContent = `Bản ${patchNotesPatch}`;
     }
-    if (dom.changesTabBadge) {
-      dom.changesTabBadge.textContent = String(totalChanges);
+    if (dom.patchTabBadge) {
+      dom.patchTabBadge.textContent = String(patchCount);
     }
-    if (dom.mobileBadgeChanges) {
-      dom.mobileBadgeChanges.textContent = String(totalChanges);
+    if (dom.pbeTabLabel) {
+      dom.pbeTabLabel.textContent = sm.pbeVersion ? `PBE ${sm.pbeVersion}` : "PBE";
+    }
+    if (dom.pbeTabBadge) {
+      dom.pbeTabBadge.textContent = String(pbeCount);
     }
   }
 
@@ -984,79 +1122,33 @@
     const patch = getCurrentPatchLabel();
     const sm = state.syncMeta;
 
-    if (!h) {
-      dom.healthBtn.className = "status-btn";
-      dom.healthLabel.textContent = state.lastError ? "Mất kết nối" : "Đang kiểm tra…";
-      renderSyncBar();
-      return;
+    if (dom.liveStatusPill && dom.liveStatusLabel) {
+      dom.liveStatusPill.classList.remove("is-ok", "is-warn", "is-danger");
+      if (!h) {
+        if (state.lastError) {
+          dom.liveStatusPill.classList.add("is-danger");
+          dom.liveStatusLabel.textContent = "Mất kết nối";
+        } else {
+          dom.liveStatusLabel.textContent = "Đang đồng bộ…";
+        }
+      } else if (!h.ok) {
+        dom.liveStatusPill.classList.add("is-danger");
+        dom.liveStatusLabel.textContent = "Lỗi dữ liệu";
+      } else if (state.catalogEnv === "pbe") {
+        dom.liveStatusPill.classList.add("is-warn");
+        dom.liveStatusLabel.textContent = `PBE ${sm.pbeVersion || ""}`.trim();
+      } else {
+        dom.liveStatusPill.classList.add("is-ok");
+        dom.liveStatusLabel.textContent = `Patch ${patch}`;
+      }
     }
 
-    const ddLabel = sm.ddragonVersion ? ` · DD ${sm.ddragonVersion}` : "";
-    const pbeTag = state.catalogEnv === "pbe" ? ` · [Chế độ PBE ${sm.pbeVersion || ""}]` : "";
-    dom.headerSubtitle.textContent = `Set ${h.set || 19} · ${h.set_name || "Prismatic Tour"} · Patch ${patch}${ddLabel}${pbeTag}`;
-
-    const sources = Object.values(h.sources || {});
-    const okCount = sources.filter((s) => s.ok).length;
-    const totalCount = sources.length;
-
-    dom.healthBtn.classList.remove("is-ok", "is-warn", "is-danger");
-    if (state.staticMode && h.ok) {
-      dom.healthBtn.classList.add("is-ok");
-      dom.healthLabel.textContent =
-        sm.sourceLabel === "1:1 Online"
-          ? `1:1 Online · Patch ${patch}`
-          : totalCount > 0
-          ? `Web Tĩnh (${okCount}/${totalCount} nguồn)`
-          : `Web Tĩnh · Patch ${patch}`;
-    } else if (!h.ok || (okCount === 0 && !h.using_snapshot)) {
-      dom.healthBtn.classList.add("is-danger");
-      dom.healthLabel.textContent = `Lỗi dữ liệu (${okCount}/${totalCount})`;
-    } else if (h.using_snapshot || okCount < totalCount) {
-      dom.healthBtn.classList.add("is-warn");
-      dom.healthLabel.textContent = h.using_snapshot
-        ? `Snapshot (${okCount}/${totalCount} nguồn)`
-        : `Giảm tải (${okCount}/${totalCount} nguồn)`;
-    } else {
-      dom.healthBtn.classList.add("is-ok");
-      dom.healthLabel.textContent = `Live (${okCount}/${totalCount} nguồn)`;
+    if (dom.headerSubtitle) {
+      const setNum = h?.set || 19;
+      const setName = h?.set_name || "Prismatic Tour";
+      const pbeTag = state.catalogEnv === "pbe" && sm.pbeVersion ? ` · PBE ${sm.pbeVersion}` : "";
+      dom.headerSubtitle.textContent = `Set ${setNum} · ${setName} · Patch ${patch}${pbeTag}`;
     }
-
-    const updatedStr = formatDateTime(sm.lastSyncedAt || h.updated_at);
-    const ttlMinutes = Math.round((h.cache_ttl_seconds || 1800) / 60);
-    const modeLabel = state.staticMode
-      ? sm.sourceLabel === "1:1 Online"
-        ? "Web Tĩnh + Đồng bộ 1:1 trực tiếp (DDragon & MetaTFT)"
-        : "Web Tĩnh (GitHub Pages)"
-      : h.using_snapshot
-      ? "Snapshot dự phòng"
-      : "Máy chủ trực tiếp (Live API)";
-    dom.healthMeta.innerHTML = `
-      <div><strong>Live:</strong> Patch ${escapeHtml(patch)}${sm.liveVersion ? ` (${escapeHtml(sm.liveVersion)})` : ""} · <strong>PBE:</strong> ${escapeHtml(sm.pbeVersion || "—")}</div>
-      <div><strong>Data Dragon:</strong> ${escapeHtml(sm.ddragonVersion || "—")} · <strong>Cập nhật:</strong> ${escapeHtml(updatedStr)}</div>
-      <div><strong>Chế độ:</strong> ${escapeHtml(modeLabel)} · <strong>TTL:</strong> ${ttlMinutes} phút</div>
-      <div><strong>Assets:</strong> ${h.assets_verified ? "Đã xác minh 100% ảnh chính chủ Riot/MetaTFT" : "Đang kiểm tra"}</div>
-    `;
-
-    dom.healthSourcesList.innerHTML = sources.length
-      ? sources
-          .map((src) => {
-            const statusText = src.ok ? "Hoạt động" : "Lỗi";
-            const statusCls = src.ok ? "ok" : "fail";
-            const metaText = src.ok
-              ? `${src.comps_count} đội hình · ${src.latency_ms ?? "—"} ms · ${formatDateTime(src.fetched_at)}`
-              : src.error || "Không phản hồi";
-            return `
-              <div class="source-status-item">
-                <div>
-                  <div class="source-status-name">${escapeHtml(src.name)}</div>
-                  <div class="source-status-detail">${escapeHtml(metaText)}</div>
-                </div>
-                <span class="source-pill ${statusCls}">${statusText}</span>
-              </div>
-            `;
-          })
-          .join("")
-      : '<div class="panel-meta">Chưa có thông tin nguồn dữ liệu.</div>';
 
     renderSyncBar();
   }
@@ -1595,9 +1687,8 @@
         const matchScore = comp.match_score ?? 0;
         const matchLevel = comp.match_level || "none";
         const ownedSet = new Set(comp.owned_champions || []);
-        const sources = comp.sources_contributing && comp.sources_contributing.length
-          ? comp.sources_contributing
-          : [comp.source || "Meta"];
+        const playstyle = inferCompPlaystyle(comp);
+        const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
 
         const traitsHtml = (comp.traits || [])
           .slice(0, 5)
@@ -1691,8 +1782,9 @@
             <div class="comp-card-top">
               <div class="comp-title-wrap">
                 <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(comp.tier || "A")}</span>
-                <h3 class="comp-name">${escapeHtml(comp.name)}</h3>
-                <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
+                <h3 class="comp-name">
+                  <a href="${escapeHtml(routeHref(compRoute))}" data-route="${escapeHtml(compRoute)}" class="ta-comp-link">${escapeHtml(comp.name)}</a>
+                </h3>
               </div>
               <span class="match-pill ${escapeHtml(matchLevel)}">Khớp ${Math.round(matchScore)}%</span>
             </div>
@@ -1721,9 +1813,9 @@
             ${reasonsHtml ? `<div class="comp-reasons">${reasonsHtml}</div>` : ""}
 
             <div class="comp-footer">
-              <div class="comp-sources">
-                ${sources.map((s) => `<span class="source-tag">${escapeHtml(s)}</span>`).join("")}
-                <span>· ${escapeHtml(formatDateTime(comp.fetched_at))}</span>
+              <div class="ta-tags-row">
+                <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(playstyle.label)}</span>
+                <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
               </div>
               <div class="comp-actions">
                 <button
@@ -1735,14 +1827,14 @@
                 >
                   ${isPreview ? "Đang lắp thử" : "Lắp thử"}
                 </button>
-                <button
-                  type="button"
+                <a
+                  href="${escapeHtml(routeHref(compRoute))}"
+                  data-route="${escapeHtml(compRoute)}"
                   class="btn btn-sm btn-primary"
-                  data-detail-comp="${escapeHtml(comp.id)}"
-                  aria-label="Xem chi tiết đội hình ${escapeHtml(comp.name)}"
+                  aria-label="Mở trang hướng dẫn chi tiết đội hình ${escapeHtml(comp.name)}"
                 >
-                  Xem chi tiết
-                </button>
+                  Chi tiết →
+                </a>
               </div>
             </div>
           </article>
@@ -1828,28 +1920,561 @@
     dom.champTooltip.hidden = true;
   }
 
-  // Comp Detail Modal
-  function openCompModal(compId, openerEl) {
+  // ==========================================================================
+  // TFT Academy-Style Tier List & Dedicated Comp Detail Guide (/tier-list & /comp/<id>)
+  // ==========================================================================
+  const TIER_GROUP_ORDER = ["S+", "S", "A", "B", "C"];
+  const TIER_GROUP_META = {
+    "S+": {
+      cls: "tier-group--sp",
+      emblemCls: "tier-sp",
+      title: "S+ TIER — Quá mạnh",
+      desc: "Đội hình đỉnh meta, tỷ lệ Top 1 & Top 4 vượt trội",
+    },
+    S: {
+      cls: "tier-group--s",
+      emblemCls: "tier-s",
+      title: "S TIER — Thống trị Meta",
+      desc: "Lựa chọn leo rank ổn định và mạnh nhất hiện tại",
+    },
+    A: {
+      cls: "tier-group--a",
+      emblemCls: "tier-a",
+      title: "A TIER — Mạnh & Ổn định",
+      desc: "Khả năng vào Top 4 cao khi có khung tướng hoặc đồ phù hợp",
+    },
+    B: {
+      cls: "tier-group--b",
+      emblemCls: "tier-b",
+      title: "B TIER — Tình huống",
+      desc: "Hiệu quả khi có lõi công nghệ đặc thù hoặc ít bị tranh bài",
+    },
+    C: {
+      cls: "tier-group--c",
+      emblemCls: "tier-c",
+      title: "C TIER — Đội hình phụ",
+      desc: "Nên chơi khi ra bài sớm hoặc cần xoay bài giữ máu",
+    },
+  };
+
+  function normalizeCompTier(rawTier) {
+    const t = String(rawTier || "C").trim().toUpperCase();
+    if (t === "S+" || t === "S" || t === "A" || t === "B" || t === "C") return t;
+    return "C";
+  }
+
+  function inferCompPlaystyle(comp) {
+    const planText = (comp?.level_up_plan || [])
+      .map((s) => `${s.level || ""} ${s.gold_plan || ""} ${s.notes || ""}`)
+      .join(" ");
+    const blob = normalizeText(`${comp?.early_game || ""} ${planText}`);
+    const coreKeys = Object.keys(comp?.core_items || {});
+    const coreSet = new Set(coreKeys.map((cid) => resolveChamp(cid)?.id || cid));
+    const champIds = (comp?.champions || []).map((cid) => resolveChamp(cid)?.id || cid);
+    const tempo = computeStaticCompTempoProfile(champIds, coreSet);
+
+    if (blob.includes("fast 9") || blob.includes("cap 9") || tempo.idealLevel >= 9) {
+      return { key: "fast9", label: "Fast 9", badgeCls: "ps-fast9" };
+    }
+    if (blob.includes("reroll") || blob.includes("slow roll") || blob.includes("hyper roll") || tempo.idealLevel <= 6) {
+      if (blob.includes("1 vang") || tempo.idealLevel <= 5) {
+        return { key: "reroll", label: "Reroll Lv 5", badgeCls: "ps-reroll" };
+      }
+      if (blob.includes("cap 7") || blob.includes("3 vang") || tempo.idealLevel === 7) {
+        return { key: "reroll", label: "Reroll Lv 7", badgeCls: "ps-reroll" };
+      }
+      return { key: "reroll", label: "Reroll Lv 6", badgeCls: "ps-reroll" };
+    }
+    if (blob.includes("fast 8") || tempo.idealLevel === 8) {
+      return { key: "fast8", label: "Fast 8", badgeCls: "ps-fast8" };
+    }
+    if (tempo.idealLevel === 7) {
+      return { key: "reroll", label: "Reroll Lv 7", badgeCls: "ps-reroll" };
+    }
+    return { key: "flex", label: "Linh hoạt", badgeCls: "ps-flex" };
+  }
+
+  function sortCompsInTier(list, sortMode) {
+    const copy = list.slice();
+    if (sortMode === "win_rate") {
+      copy.sort(
+        (a, b) =>
+          (b.win_rate || 0) - (a.win_rate || 0) ||
+          (a.avg_placement || 9) - (b.avg_placement || 9) ||
+          (b.top4_rate || 0) - (a.top4_rate || 0)
+      );
+    } else if (sortMode === "top4_rate") {
+      copy.sort(
+        (a, b) =>
+          (b.top4_rate || 0) - (a.top4_rate || 0) ||
+          (a.avg_placement || 9) - (b.avg_placement || 9) ||
+          (b.win_rate || 0) - (a.win_rate || 0)
+      );
+    } else if (sortMode === "pick_rate") {
+      copy.sort(
+        (a, b) =>
+          (b.pick_rate || 0) - (a.pick_rate || 0) ||
+          (a.avg_placement || 9) - (b.avg_placement || 9)
+      );
+    } else {
+      // TFT Academy default rating order: avg_placement ascending -> top4 desc -> win_rate desc
+      copy.sort(
+        (a, b) =>
+          (a.avg_placement || 9) - (b.avg_placement || 9) ||
+          (b.top4_rate || 0) - (a.top4_rate || 0) ||
+          (b.win_rate || 0) - (a.win_rate || 0)
+      );
+    }
+    return copy;
+  }
+
+  function buildCompAugmentChipsHtml(comp, limit = 12) {
+    const augs = Array.isArray(comp?.augments_suggested) ? comp.augments_suggested.slice(0, limit) : [];
+    if (!augs.length) {
+      return '<span class="panel-meta">Chọn lõi chiến đấu hoặc kinh tế phù hợp.</span>';
+    }
+    return augs
+      .map((rawAug) => {
+        const augObj = resolveAugment(rawAug);
+        const displayName = augObj ? augmentDisplayName(augObj) : String(rawAug || "");
+        const owned =
+          state.ownedAugments.has(rawAug) ||
+          state.ownedAugments.has(displayName) ||
+          (augObj && state.ownedAugments.has(augObj.id));
+        const icons = augObj
+          ? getEntityIcons(augObj, "augments", augObj.id)
+          : { src: "", onlineSrc: "", altOnlineSrc: "" };
+        const tierCls = augmentTierClass(augObj?.tier);
+        const badgeMeta = augmentTierBadgeMeta(augObj?.tier);
+        const descText = augObj?.desc_vi || augObj?.desc || augObj?.desc_en || "";
+        const tooltip = [
+          displayName + (augObj?.name_en && augObj.name_en !== displayName ? ` (${augObj.name_en})` : ""),
+          badgeMeta ? `Bậc ${badgeMeta.label}` : "",
+          descText,
+        ]
+          .filter(Boolean)
+          .join(" — ");
+        const imgTag = icons.src
+          ? `<img
+              class="modal-augment-icon"
+              src="${escapeHtml(icons.src)}"
+              alt="${escapeHtml(displayName)}"
+              width="24"
+              height="24"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(icons)}
+            >`
+          : "";
+        return `
+          <span class="modal-augment-chip ${tierCls}${owned ? " is-owned" : ""}" title="${escapeHtml(tooltip)}">
+            ${imgTag}
+            <span>${owned ? "✓ " : ""}${escapeHtml(displayName)}</span>
+            ${badgeMeta ? `<span class="aug-tier-badge ${badgeMeta.cls}">${escapeHtml(badgeMeta.shortLabel)}</span>` : ""}
+          </span>
+        `;
+      })
+      .join("");
+  }
+
+  function renderTierList() {
+    if (!dom.tierListContainer) return;
+
+    if (state.isLoadingInitial) {
+      dom.tierListContainer.innerHTML = Array.from({ length: 4 })
+        .map(() => '<div class="skeleton-card" aria-hidden="true"></div>')
+        .join("");
+      if (dom.tierListCount) dom.tierListCount.textContent = "Đang tải…";
+      return;
+    }
+
+    const allComps = state.baseComps || [];
+    const tierCounts = { all: allComps.length, S: 0, A: 0, B: 0, C: 0 };
+    for (const c of allComps) {
+      const t = normalizeCompTier(c.tier);
+      if (t === "S+" || t === "S") tierCounts.S += 1;
+      else if (tierCounts[t] !== undefined) tierCounts[t] += 1;
+    }
+
+    for (const btn of dom.tierFilterBtns) {
+      const tf = btn.dataset.tierFilter || "all";
+      const baseText = tf === "all" ? "Tất cả" : `${tf} Tier`;
+      btn.textContent = `${baseText} (${tierCounts[tf] ?? 0})`;
+      btn.setAttribute("aria-pressed", state.tierFilter === tf ? "true" : "false");
+    }
+
+    for (const btn of dom.playstyleFilterBtns) {
+      const ps = btn.dataset.playstyle || "all";
+      btn.setAttribute("aria-pressed", state.playstyleFilter === ps ? "true" : "false");
+    }
+
+    const qNorm = normalizeText(state.tierSearch);
+    const filtered = allComps.filter((comp) => {
+      const t = normalizeCompTier(comp.tier);
+      if (state.tierFilter !== "all") {
+        if (state.tierFilter === "S") {
+          if (t !== "S" && t !== "S+") return false;
+        } else if (t !== state.tierFilter) {
+          return false;
+        }
+      }
+
+      const ps = inferCompPlaystyle(comp);
+      if (state.playstyleFilter !== "all" && ps.key !== state.playstyleFilter) {
+        return false;
+      }
+
+      if (qNorm) {
+        const champText = (comp.champions || [])
+          .map((cid) => {
+            const c = resolveChamp(cid);
+            return c ? `${c.name_vi} ${c.name_en} ${c.name} ${c.id}` : cid;
+          })
+          .join(" ");
+        const traitText = (comp.traits || []).map((tr) => `${tr.name} ${tr.id}`).join(" ");
+        const hay = normalizeText(`${comp.name} ${comp.id} ${ps.label} ${champText} ${traitText}`);
+        if (!hay.includes(qNorm)) return false;
+      }
+      return true;
+    });
+
+    if (dom.tierListCount) {
+      dom.tierListCount.textContent = `Hiển thị ${filtered.length} / ${allComps.length} bài đấu`;
+    }
+
+    if (!filtered.length) {
+      dom.tierListContainer.innerHTML = `
+        <div class="empty-state">
+          <span>Không tìm thấy bài đấu nào khớp bộ lọc Tier List hiện tại.</span>
+          <button type="button" class="btn btn-sm" id="resetTierFiltersBtn" aria-label="Đặt lại toàn bộ bộ lọc Tier List">
+            Đặt lại bộ lọc
+          </button>
+        </div>
+      `;
+      const resetBtn = document.getElementById("resetTierFiltersBtn");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          state.tierFilter = "all";
+          state.playstyleFilter = "all";
+          state.tierSearch = "";
+          if (dom.tierSearch) dom.tierSearch.value = "";
+          if (dom.clearTierSearchBtn) dom.clearTierSearchBtn.hidden = true;
+          renderTierList();
+        });
+      }
+      return;
+    }
+
+    const grouped = new Map();
+    for (const tierKey of TIER_GROUP_ORDER) grouped.set(tierKey, []);
+    for (const comp of filtered) {
+      const t = normalizeCompTier(comp.tier);
+      grouped.get(t).push(comp);
+    }
+
+    const fallbackPatch = getCurrentPatchLabel();
+    const groupsHtml = [];
+
+    for (const tierKey of TIER_GROUP_ORDER) {
+      const tierComps = sortCompsInTier(grouped.get(tierKey) || [], state.tierSort);
+      if (!tierComps.length) continue;
+
+      const meta = TIER_GROUP_META[tierKey] || TIER_GROUP_META.C;
+      const rowsHtml = tierComps
+        .map((comp) => {
+          const ps = inferCompPlaystyle(comp);
+          const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
+          const isExpanded = state.expandedTierCompIds.has(comp.id);
+          const coreMap = comp.core_items || {};
+
+          // Order units: carries with most core items first, then higher cost
+          const orderedChamps = (comp.champions || []).slice().sort((a, b) => {
+            const ca = resolveChamp(a);
+            const cb = resolveChamp(b);
+            const itemsA = (coreMap[a] || (ca && coreMap[ca.id]) || []).length;
+            const itemsB = (coreMap[b] || (cb && coreMap[cb.id]) || []).length;
+            if (itemsB !== itemsA) return itemsB - itemsA;
+            return (cb?.cost || 1) - (ca?.cost || 1);
+          });
+
+          const unitsHtml = orderedChamps
+            .map((cid) => {
+              const champ = resolveChamp(cid);
+              const cName = champ ? champDisplayName(champ) : cid;
+              const cost = champ?.cost || 1;
+              const cIcons = getEntityIcons(champ, "champions", cid);
+              const cItems = coreMap[cid] || (champ && coreMap[champ.id]) || [];
+              const isCarry = cItems.length >= 2;
+              const showThreeStar = ps.key === "reroll" && cost <= 3 && cItems.length >= 2;
+
+              const itemImgs = cItems
+                .slice(0, 3)
+                .map((iid) => {
+                  const it = resolveItem(iid);
+                  const iName = it ? itemDisplayName(it) : iid;
+                  const iIcons = getEntityIcons(it, "items", iid);
+                  return `
+                    <img
+                      src="${escapeHtml(iIcons.src)}"
+                      alt="${escapeHtml(iName)}"
+                      title="${escapeHtml(iName)}"
+                      width="17"
+                      height="17"
+                      loading="lazy"
+                      draggable="false"
+                      ${onlineAttrs(iIcons)}
+                    >
+                  `;
+                })
+                .join("");
+
+              return `
+                <div class="ta-unit-tile${isCarry ? " is-carry" : ""}" data-champ-id="${escapeHtml(champ?.id || cid)}">
+                  <div class="ta-unit-avatar-wrap ${costClass(cost)}" title="${escapeHtml(cName)} (${cost} vàng)">
+                    <img
+                      src="${escapeHtml(cIcons.src)}"
+                      alt="${escapeHtml(cName)}"
+                      width="48"
+                      height="48"
+                      loading="lazy"
+                      draggable="false"
+                      ${onlineAttrs(cIcons)}
+                    >
+                    ${showThreeStar ? '<span class="ta-carry-stars" aria-label="3 sao">★★★</span>' : ""}
+                  </div>
+                  ${itemImgs ? `<div class="ta-unit-items">${itemImgs}</div>` : ""}
+                  <span class="ta-unit-name">${escapeHtml(cName)}</span>
+                </div>
+              `;
+            })
+            .join("");
+
+          const traitsMiniHtml = (comp.traits || [])
+            .filter((tr) => tr.active_breakpoint != null || (tr.count || 0) >= 2)
+            .slice(0, 3)
+            .map((tr) => {
+              const tMeta = resolveTrait(tr.id);
+              const tIcons = getEntityIcons(
+                {
+                  id: tr.id || tMeta?.id,
+                  icon_url: tr.icon_url || tMeta?.icon_url,
+                  online_icon_url: tr.online_icon_url || tMeta?.online_icon_url,
+                },
+                "traits",
+                tr.id
+              );
+              return `
+                <span class="ta-trait-chip">
+                  <img
+                    src="${escapeHtml(tIcons.src)}"
+                    alt="${escapeHtml(tr.name)}"
+                    width="14"
+                    height="14"
+                    loading="lazy"
+                    draggable="false"
+                    ${onlineAttrs(tIcons)}
+                  >
+                  <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
+                </span>
+              `;
+            })
+            .join("");
+
+          const avgVal = Number(comp.avg_placement);
+          const avgCls = Number.isFinite(avgVal) && avgVal <= 4.25 ? "ta-stat-v is-good" : "ta-stat-v";
+
+          const expandHtml = isExpanded
+            ? `
+              <div class="ta-expand-body">
+                <div class="ta-expand-box">
+                  <h4 class="ta-expand-title">Cách đánh &amp; Đầu trận</h4>
+                  <p class="ta-expand-text">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
+                </div>
+                <div class="ta-expand-box">
+                  <h4 class="ta-expand-title">Lõi nâng cấp gợi ý</h4>
+                  <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 6)}</div>
+                </div>
+              </div>
+            `
+            : "";
+
+          return `
+            <article class="ta-comp-row" data-tier-comp-id="${escapeHtml(comp.id)}">
+              <div class="ta-comp-row-main">
+                <div class="ta-row-identity">
+                  <div class="ta-comp-title-line">
+                    <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(tierKey)}</span>
+                    <a
+                      href="${escapeHtml(routeHref(compRoute))}"
+                      data-route="${escapeHtml(compRoute)}"
+                      class="ta-comp-link"
+                    >
+                      ${escapeHtml(comp.name)}
+                    </a>
+                  </div>
+                  <div class="ta-tags-row">
+                    <span class="ta-playstyle-pill ${escapeHtml(ps.badgeCls)}">${escapeHtml(ps.label)}</span>
+                    <span class="patch-pill">Patch ${escapeHtml(comp.patch || fallbackPatch)}</span>
+                  </div>
+                  ${traitsMiniHtml ? `<div class="ta-traits-mini">${traitsMiniHtml}</div>` : ""}
+                </div>
+
+                <div class="ta-roster-strip" aria-label="Đội hình tướng và trang bị chuẩn của ${escapeHtml(comp.name)}">
+                  ${unitsHtml}
+                </div>
+
+                <div class="ta-row-right">
+                  <div class="ta-stats-grid" aria-label="Chỉ số đánh giá bài đấu">
+                    <div class="ta-stat-item">
+                      <span class="ta-stat-k">Hạng TB</span>
+                      <span class="${avgCls}">${formatNumber(comp.avg_placement, 2)}</span>
+                    </div>
+                    <div class="ta-stat-item">
+                      <span class="ta-stat-k">Top 4</span>
+                      <span class="ta-stat-v">${formatPercent(comp.top4_rate, 1)}</span>
+                    </div>
+                    <div class="ta-stat-item">
+                      <span class="ta-stat-k">Win</span>
+                      <span class="ta-stat-v is-win">${formatPercent(comp.win_rate, 1)}</span>
+                    </div>
+                    <div class="ta-stat-item">
+                      <span class="ta-stat-k">Chọn</span>
+                      <span class="ta-stat-v">${formatPercent(comp.pick_rate, 1)}</span>
+                    </div>
+                  </div>
+                  <div class="ta-row-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-expand-tier-comp="${escapeHtml(comp.id)}"
+                      aria-expanded="${isExpanded ? "true" : "false"}"
+                      aria-label="${isExpanded ? "Thu gọn tóm tắt nhanh" : "Xem nhanh cách đánh và lõi gợi ý"} ${escapeHtml(comp.name)}"
+                    >
+                      ${isExpanded ? "Thu gọn ▲" : "Xem nhanh ▼"}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      data-tier-preview-comp="${escapeHtml(comp.id)}"
+                      aria-label="Mở bàn cờ 4x7 và lắp thử đội hình ${escapeHtml(comp.name)}"
+                    >
+                      Lắp thử
+                    </button>
+                    <a
+                      href="${escapeHtml(routeHref(compRoute))}"
+                      data-route="${escapeHtml(compRoute)}"
+                      class="btn btn-sm btn-primary"
+                      aria-label="Mở trang hướng dẫn chi tiết ${escapeHtml(comp.name)}"
+                    >
+                      Chi tiết →
+                    </a>
+                  </div>
+                </div>
+              </div>
+              ${expandHtml}
+            </article>
+          `;
+        })
+        .join("");
+
+      groupsHtml.push(`
+        <section class="tier-group ${meta.cls}" aria-label="${escapeHtml(meta.title)}">
+          <div class="tier-group-head">
+            <div class="tier-group-head-left">
+              <span class="tier-emblem ${meta.emblemCls}" aria-hidden="true">${escapeHtml(tierKey)}</span>
+              <div class="tier-group-titles">
+                <h3 class="tier-group-name">${escapeHtml(meta.title)}</h3>
+                <p class="tier-group-desc">${escapeHtml(meta.desc)}</p>
+              </div>
+            </div>
+            <span class="tier-group-count">${tierComps.length} bài đấu</span>
+          </div>
+          <div class="tier-group-rows">${rowsHtml}</div>
+        </section>
+      `);
+    }
+
+    dom.tierListContainer.innerHTML = groupsHtml.join("");
+  }
+
+  function renderStaticHexBoardHtml(comp) {
+    const slots = buildCompPreviewPositions(comp);
+    const rowsHtml = [];
+    for (let r = 0; r < BOARD_ROWS; r += 1) {
+      const rowRoleClass = r <= 1 ? "hex-cell--front" : "hex-cell--back";
+      const rowCls = r % 2 === 1 ? "hex-row hex-row--offset" : "hex-row";
+      const cellsHtml = [];
+      for (let c = 0; c < BOARD_COLS; c += 1) {
+        const idx = r * BOARD_COLS + c;
+        const cid = slots[idx];
+        const champ = cid ? resolveChamp(cid) : null;
+        const cellClasses = ["hex-cell", rowRoleClass];
+        let inner = "";
+        if (champ) {
+          cellClasses.push("is-occupied", costClass(champ.cost));
+          const name = champDisplayName(champ);
+          const icons = getEntityIcons(champ, "champions", champ.id);
+          inner = `
+            <div class="static-hex-unit" data-champ-id="${escapeHtml(champ.id)}" title="${escapeHtml(name)} (${champ.cost} vàng)">
+              <img
+                src="${escapeHtml(icons.src)}"
+                alt="${escapeHtml(name)}"
+                width="64"
+                height="64"
+                loading="lazy"
+                draggable="false"
+                ${onlineAttrs(icons)}
+              >
+              <span class="hex-unit-name">${escapeHtml(name)}</span>
+            </div>
+          `;
+        }
+        cellsHtml.push(`
+          <div class="${cellClasses.join(" ")}">
+            <div class="hex-outer">
+              <div class="hex-inner">${inner}</div>
+            </div>
+          </div>
+        `);
+      }
+      rowsHtml.push(`<div class="${rowCls}">${cellsHtml.join("")}</div>`);
+    }
+    return `<div class="comp-detail-hex-wrap"><div class="hex-board" aria-label="Sơ đồ xếp vị trí 4x7 đề xuất cho ${escapeHtml(comp.name)}">${rowsHtml.join("")}</div></div>`;
+  }
+
+  function renderCompDetailPage(compId) {
+    if (!dom.compDetailContent) return;
+
+    if (state.isLoadingInitial) {
+      dom.compDetailContent.innerHTML = '<div class="skeleton-card" aria-hidden="true"></div>';
+      return;
+    }
+
     const comp = findCompById(compId);
-    if (!comp) return;
+    if (!comp) {
+      if (dom.compBreadcrumbName) dom.compBreadcrumbName.textContent = "Không tìm thấy bài đấu";
+      dom.compDetailContent.innerHTML = `
+        <div class="empty-state">
+          <span>Không tìm thấy bài đấu với đường dẫn "${escapeHtml(compId || "")}". Bài đấu có thể đã đổi tên ở phiên bản mới.</span>
+          <a href="${escapeHtml(routeHref("/tier-list"))}" data-route="/tier-list" class="btn btn-sm btn-primary">
+            ← Quay lại Tier List
+          </a>
+        </div>
+      `;
+      return;
+    }
 
-    state.modalCompId = comp.id;
-    state.modalOpener = openerEl || document.activeElement;
+    state.routeCompId = comp.id;
+    updateDocumentTitle();
+    if (dom.compBreadcrumbName) {
+      dom.compBreadcrumbName.textContent = comp.name;
+    }
 
-    dom.modalTierBadge.className = `tier-badge ${tierClass(comp.tier)}`;
-    dom.modalTierBadge.textContent = comp.tier || "A";
-    dom.modalTitle.textContent = comp.name;
+    const playstyle = inferCompPlaystyle(comp);
+    const compPatch = comp.patch || getCurrentPatchLabel();
+    const tierKey = normalizeCompTier(comp.tier);
 
-    const matchScore = Math.round(comp.match_score ?? 0);
-    const matchLevel = comp.match_level || "none";
-    dom.modalMatchPill.className = `match-pill ${matchLevel}`;
-    dom.modalMatchPill.textContent = `Khớp ${matchScore}%`;
-
-    const isPreviewing = state.previewCompId === comp.id;
-    dom.modalPreviewBtn.textContent = isPreviewing ? "Đang lắp thử · Tắt" : "Lắp thử";
-    dom.modalPreviewBtn.setAttribute("aria-pressed", isPreviewing ? "true" : "false");
-
-    const modalTraitsHtml = (comp.traits || [])
+    const traitsHtml = (comp.traits || [])
       .map((tr) => {
         const meta = resolveTrait(tr.id);
         const tIcons = getEntityIcons(
@@ -1989,154 +2614,101 @@
           .join("")
       : '<tr><td colspan="4">Lên cấp theo nhịp chuẩn của lobby.</td></tr>';
 
-    const augmentsHtml = (comp.augments_suggested || []).length
-      ? comp.augments_suggested
-          .map((rawAug) => {
-            const augObj = resolveAugment(rawAug);
-            const displayName = augObj ? augmentDisplayName(augObj) : String(rawAug || "");
-            const owned =
-              state.ownedAugments.has(rawAug) ||
-              state.ownedAugments.has(displayName) ||
-              (augObj && state.ownedAugments.has(augObj.id));
-            const icons = augObj ? getEntityIcons(augObj, "augments", augObj.id) : { src: "", onlineSrc: "", altOnlineSrc: "" };
-            const tierCls = augmentTierClass(augObj?.tier);
-            const badgeMeta = augmentTierBadgeMeta(augObj?.tier);
-            const descText = augObj?.desc_vi || augObj?.desc || augObj?.desc_en || "";
-            const tooltip = [
-              displayName + (augObj?.name_en && augObj.name_en !== displayName ? ` (${augObj.name_en})` : ""),
-              badgeMeta ? `Bậc ${badgeMeta.label}` : "",
-              descText,
-            ]
-              .filter(Boolean)
-              .join(" — ");
-            const imgTag = icons.src
-              ? `<img
-                  class="modal-augment-icon"
-                  src="${escapeHtml(icons.src)}"
-                  alt="${escapeHtml(displayName)}"
-                  width="24"
-                  height="24"
-                  loading="lazy"
-                  draggable="false"
-                  ${onlineAttrs(icons)}
-                >`
-              : "";
-            return `
-              <span class="modal-augment-chip ${tierCls}${owned ? " is-owned" : ""}" title="${escapeHtml(tooltip)}">
-                ${imgTag}
-                <span>${owned ? "✓ " : ""}${escapeHtml(displayName)}</span>
-                ${badgeMeta ? `<span class="aug-tier-badge ${badgeMeta.cls}">${escapeHtml(badgeMeta.shortLabel)}</span>` : ""}
-              </span>
-            `;
-          })
-          .join("")
-      : '<span class="panel-meta">Chọn lõi chiến đấu hoặc kinh tế phù hợp.</span>';
+    const relatedComps = sortCompsInTier(
+      (state.baseComps || []).filter((other) => other.id !== comp.id && normalizeCompTier(other.tier) === tierKey),
+      "rating"
+    ).slice(0, 6);
 
-    const breakdownEntries = Object.entries(comp.match_breakdown || {});
-    const breakdownMeta = {
-      champions: { label: "Tướng cốt lõi", max: 45 },
-      core_champions: { label: "Tướng cốt lõi", max: 45 },
-      traits: { label: "Tộc / Hệ", max: 20 },
-      synergy: { label: "Tộc / Hệ", max: 20 },
-      level_fit: { label: "Nhịp cấp độ", max: 15 },
-      level: { label: "Nhịp cấp độ", max: 15 },
-      items_augments_pivot: { label: "Trang bị & Lõi", max: 20 },
-      items_augments: { label: "Trang bị & Lõi", max: 20 },
-    };
+    const relatedHtml = relatedComps.length
+      ? `
+        <section class="comp-detail-card" aria-label="Các đội hình cùng bậc Tier">
+          <h3 class="modal-section-title">Bài đấu khác cùng bậc ${escapeHtml(tierKey)} Tier</h3>
+          <div class="related-comps-grid">
+            ${relatedComps
+              .map((other) => {
+                const rPath = `/comp/${encodeURIComponent(other.id)}`;
+                return `
+                  <a href="${escapeHtml(routeHref(rPath))}" data-route="${escapeHtml(rPath)}" class="related-comp-link">
+                    <span>${escapeHtml(other.name)}</span>
+                    <span class="panel-meta">TB ${formatNumber(other.avg_placement, 2)}</span>
+                  </a>
+                `;
+              })
+              .join("")}
+          </div>
+        </section>
+      `
+      : "";
 
-    const breakdownHtml = breakdownEntries.length
-      ? breakdownEntries
-          .map(([key, val]) => {
-            const num = Math.max(0, Number(val) || 0);
-            const info = breakdownMeta[key] || { label: key, max: 100 };
-            const pct = Math.min(100, Math.round((num / info.max) * 100));
-            return `
-              <div class="breakdown-row">
-                <span>${escapeHtml(info.label)}</span>
-                <div class="breakdown-bar">
-                  <div class="breakdown-fill" style="width: ${pct}%"></div>
-                </div>
-                <strong>${num.toFixed(1)}/${info.max}</strong>
-              </div>
-            `;
-          })
-          .join("")
-      : '<span class="panel-meta">Đặt tướng lên bàn cờ để xem phân tích độ khớp chi tiết.</span>';
-
-    const sources = (comp.sources_contributing && comp.sources_contributing.length
-      ? comp.sources_contributing
-      : [comp.source || "Meta"]
-    ).join(", ");
-    const compPatch = comp.patch || getCurrentPatchLabel();
-
-    dom.modalBody.innerHTML = `
-      <div class="comp-stats">
-        <div class="stat-cell"><span class="stat-label">Win Rate</span><span class="stat-value is-winrate">${formatPercent(comp.win_rate, 1)}</span></div>
-        <div class="stat-cell"><span class="stat-label">Top 4</span><span class="stat-value">${formatPercent(comp.top4_rate, 1)}</span></div>
-        <div class="stat-cell"><span class="stat-label">Hạng TB</span><span class="stat-value">${formatNumber(comp.avg_placement, 2)}</span></div>
-        <div class="stat-cell"><span class="stat-label">Tỷ lệ chọn</span><span class="stat-value">${formatPercent(comp.pick_rate, 2)}</span></div>
+    dom.compDetailContent.innerHTML = `
+      <div class="comp-detail-hero">
+        <div class="comp-detail-hero-left">
+          <span class="tier-emblem ${tierClass(comp.tier)}">${escapeHtml(tierKey)}</span>
+          <div>
+            <h2 class="comp-detail-title">${escapeHtml(comp.name)}</h2>
+            <div class="comp-detail-meta">
+              <span class="ta-playstyle-pill ${escapeHtml(playstyle.badgeCls)}">${escapeHtml(playstyle.label)}</span>
+              <span class="patch-pill">Patch ${escapeHtml(compPatch)}</span>
+              ${traitsHtml}
+            </div>
+          </div>
+        </div>
+        <div class="comp-detail-stats-bar">
+          <div class="comp-stats">
+            <div class="stat-cell"><span class="stat-label">Hạng TB</span><span class="stat-value">${formatNumber(comp.avg_placement, 2)}</span></div>
+            <div class="stat-cell"><span class="stat-label">Top 4</span><span class="stat-value">${formatPercent(comp.top4_rate, 1)}</span></div>
+            <div class="stat-cell"><span class="stat-label">Win Rate</span><span class="stat-value is-winrate">${formatPercent(comp.win_rate, 1)}</span></div>
+            <div class="stat-cell"><span class="stat-label">Tỷ lệ chọn</span><span class="stat-value">${formatPercent(comp.pick_rate, 2)}</span></div>
+          </div>
+        </div>
       </div>
 
-      ${modalTraitsHtml ? `<div class="comp-traits">${modalTraitsHtml}</div>` : ""}
+      <div class="comp-detail-grid">
+        <div class="comp-detail-col">
+          <section class="comp-detail-card" aria-label="Sơ đồ xếp vị trí đội hình 4x7">
+            <h3 class="modal-section-title">Sơ đồ xếp vị trí (Positioning 4×7)</h3>
+            ${renderStaticHexBoardHtml(comp)}
+          </section>
 
-      <section aria-label="Trang bị chuẩn theo tướng">
-        <h3 class="modal-section-title">Trang bị cốt lõi (Core Items)</h3>
-        <div class="core-items-grid">${coreItemsHtml}</div>
-      </section>
-
-      <section class="modal-box" aria-label="Hướng dẫn đầu trận">
-        <h3 class="modal-section-title">Đầu trận &amp; Giữ máu (Early Game)</h3>
-        <p style="margin: 0; font-size: 13px;">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
-        ${earlyUnitsHtml ? `<div class="early-units-row">${earlyUnitsHtml}</div>` : ""}
-      </section>
-
-      <section class="modal-box" aria-label="Lộ trình lên cấp theo vòng đấu">
-        <h3 class="modal-section-title">Lộ trình lên cấp (Level-up Plan)</h3>
-        <div class="plan-table-wrap">
-          <table class="plan-table">
-            <thead>
-              <tr>
-                <th>Cấp</th>
-                <th>Vòng</th>
-                <th>Kinh tế / Roll</th>
-                <th>Ghi chú</th>
-              </tr>
-            </thead>
-            <tbody>${levelRowsHtml}</tbody>
-          </table>
+          <section class="comp-detail-card" aria-label="Lộ trình lên cấp theo vòng đấu">
+            <h3 class="modal-section-title">Lộ trình lên cấp (Level-up Plan)</h3>
+            <div class="plan-table-wrap">
+              <table class="plan-table">
+                <thead>
+                  <tr>
+                    <th>Cấp</th>
+                    <th>Vòng</th>
+                    <th>Kinh tế / Roll</th>
+                    <th>Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody>${levelRowsHtml}</tbody>
+              </table>
+            </div>
+          </section>
         </div>
-      </section>
 
-      <section class="modal-box" aria-label="Lõi nâng cấp đề xuất">
-        <h3 class="modal-section-title">Lõi nâng cấp gợi ý</h3>
-        <div class="modal-augments-grid">${augmentsHtml}</div>
-      </section>
+        <div class="comp-detail-col">
+          <section class="comp-detail-card" aria-label="Trang bị chuẩn theo tướng">
+            <h3 class="modal-section-title">Trang bị cốt lõi (Core Items)</h3>
+            <div class="core-items-grid">${coreItemsHtml}</div>
+          </section>
 
-      <section class="modal-box" aria-label="Phân tích điểm khớp">
-        <h3 class="modal-section-title">Chi tiết điểm khớp</h3>
-        <div class="breakdown-grid">${breakdownHtml}</div>
-        ${(comp.reasons || []).length ? `<div class="comp-reasons" style="margin-top:10px">${comp.reasons.map((r) => `<span class="reason-pill">${escapeHtml(r)}</span>`).join("")}</div>` : ""}
-      </section>
+          <section class="comp-detail-card" aria-label="Hướng dẫn đầu trận">
+            <h3 class="modal-section-title">Đầu trận &amp; Giữ máu (Early Game)</h3>
+            <p style="margin: 0; font-size: 13px; line-height: 1.5;">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
+            ${earlyUnitsHtml ? `<div class="early-units-row">${earlyUnitsHtml}</div>` : ""}
+          </section>
 
-      <section class="modal-box formula-box" aria-label="Nguồn dữ liệu và công thức tổng hợp">
-        <h3 class="modal-section-title">Nguồn dữ liệu &amp; Công thức</h3>
-        <div><strong>Nguồn đóng góp:</strong> ${escapeHtml(sources)} · <strong>Patch:</strong> ${escapeHtml(compPatch)} · <strong>Cập nhật:</strong> ${escapeHtml(formatDateTime(comp.fetched_at))}</div>
-        <div style="margin-top: 4px;"><strong>Công thức tổng hợp:</strong> ${escapeHtml(comp.stats_formula || "Tổng hợp theo trọng số pick_rate từ các nguồn dữ liệu trực tiếp.")}</div>
-      </section>
+          <section class="comp-detail-card" aria-label="Lõi nâng cấp đề xuất">
+            <h3 class="modal-section-title">Lõi nâng cấp gợi ý</h3>
+            <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 16)}</div>
+          </section>
+        </div>
+      </div>
+
+      ${relatedHtml}
     `;
-
-    dom.compModal.hidden = false;
-    dom.closeModalBtn.focus();
-  }
-
-  function closeCompModal() {
-    if (dom.compModal.hidden) return;
-    dom.compModal.hidden = true;
-    state.modalCompId = null;
-    if (state.modalOpener && typeof state.modalOpener.focus === "function") {
-      state.modalOpener.focus();
-    }
-    state.modalOpener = null;
   }
 
   // Static-Mode Client Suggestion Engine & Bundle Loader (GitHub Pages / offline fallback)
@@ -2529,13 +3101,13 @@
   async function loadStaticDataBundle(cacheBust = false) {
     const suffix = cacheBust ? `?v=${Date.now()}` : "";
     const [champions, traits, items, compsRaw, augments, healthRaw, pbeChangesRaw] = await Promise.all([
-      fetchJson(`./data/champions.json${suffix}`),
-      fetchJson(`./data/traits.json${suffix}`),
-      fetchJson(`./data/items.json${suffix}`),
-      fetchJson(`./data/comps.json${suffix}`),
-      fetchJson(`./data/augments.json${suffix}`).catch(() => []),
-      fetchJson(`./data/health.json${suffix}`).catch(() => null),
-      fetchJson(`./data/pbe_changes.json${suffix}`).catch(() => null),
+      fetchJson(dataUrl(`data/champions.json${suffix}`)),
+      fetchJson(dataUrl(`data/traits.json${suffix}`)),
+      fetchJson(dataUrl(`data/items.json${suffix}`)),
+      fetchJson(dataUrl(`data/comps.json${suffix}`)),
+      fetchJson(dataUrl(`data/augments.json${suffix}`)).catch(() => []),
+      fetchJson(dataUrl(`data/health.json${suffix}`)).catch(() => null),
+      fetchJson(dataUrl(`data/pbe_changes.json${suffix}`)).catch(() => null),
     ]);
 
     const compsList = Array.isArray(compsRaw) ? compsRaw : Array.isArray(compsRaw?.comps) ? compsRaw.comps : [];
@@ -3492,7 +4064,7 @@
             change_type: "added",
             cost: null,
             tier: null,
-            notes_vi: ["Trang bị mới thêm trong Data Dragon."],
+            notes_vi: ["Trang bị mới thêm trong phiên bản cập nhật."],
             notes_en: [],
             diffs: [{ field: "item", label: "Trạng thái", before: "—", after: "Mới", direction: "added" }],
           });
@@ -3602,8 +4174,8 @@
 
     return {
       patch: liveCatalog?.patch || getCurrentPatchLabel(),
-      title_vi: `Cập nhật Data Dragon ${prevVer} → ${latestVer}`,
-      title_en: `Data Dragon Diff ${prevVer} → ${latestVer}`,
+      title_vi: `Ghi chú bản cập nhật ${liveCatalog?.patch || getCurrentPatchLabel()}`,
+      title_en: `Patch ${liveCatalog?.patch || getCurrentPatchLabel()} Changes`,
       url_vi: "",
       url_en: "",
       published_at: new Date().toISOString(),
@@ -3630,7 +4202,7 @@
   async function syncOnlineDirectStatic({ silent = false } = {}) {
     const versions = await fetchJson(DDRAGON_VERSIONS_URL);
     if (!Array.isArray(versions) || !versions.length) {
-      throw new Error("Không lấy được danh sách phiên bản Data Dragon.");
+      throw new Error("Không lấy được danh sách phiên bản mới nhất.");
     }
     const ddVer = String(versions[0]);
     const ddPrev = String(versions[1] || "");
@@ -3690,7 +4262,6 @@
       liveRelease: liveCatalog.release,
       pbeRelease: pbeCatalog.release,
       lastSyncedAt: nowIso,
-      sourceLabel: "1:1 Online",
     };
 
     if (state.health) {
@@ -3710,7 +4281,7 @@
     applyActiveCatalogAndRender();
     if (!silent) {
       showSyncToast(
-        `Đã đồng bộ 1:1 trực tiếp · Live ${liveCatalog.patch} (DD ${ddVer}) · PBE ${pbeCatalog.version || "—"}`
+        `Đã đồng bộ 1:1 trực tiếp · Live ${liveCatalog.patch} · PBE ${pbeCatalog.version || "—"}`
       );
     }
   }
@@ -3740,7 +4311,6 @@
           state.isSyncing = false;
         }
       } else {
-        // Update version badges cleanly if static JSON didn't store live/pbe release strings yet
         const parsedLive = parseReleaseVersion(upLiveRel);
         const parsedPbe = parseReleaseVersion(upPbeRel);
         if (latestDd && !state.syncMeta.ddragonVersion) state.syncMeta.ddragonVersion = latestDd;
@@ -3752,7 +4322,7 @@
         renderHeaderHealth();
       }
     } catch {
-      // Non-fatal background check failure (e.g. offline mode); static JSON remains active
+      // Non-fatal background check failure; bundled data remains active
     }
   }
 
@@ -3763,6 +4333,10 @@
     }
     populateTraitFilter();
     renderHeaderHealth();
+    renderTierList();
+    if (state.activeRoute === "comp-detail" && state.routeCompId) {
+      renderCompDetailPage(state.routeCompId);
+    }
     renderChampionGrid();
     renderOwnedPickers();
     renderActiveTraits();
@@ -3775,7 +4349,7 @@
     if (state.catalogs.pbe) return state.catalogs.pbe;
     if (state.staticMode) {
       try {
-        const staticPbe = await fetchJson("./data/pbe_catalog.json");
+        const staticPbe = await fetchJson(dataUrl("data/pbe_catalog.json"));
         if (staticPbe && Array.isArray(staticPbe.champions) && staticPbe.champions.length) {
           state.catalogs.pbe = staticPbe;
           return staticPbe;
@@ -3941,6 +4515,7 @@
     state.isLoadingInitial = true;
     state.lastError = null;
     renderErrorBanner();
+    renderTierList();
     renderChampionGrid();
     renderCompsList();
     renderSyncBar();
@@ -3977,7 +4552,6 @@
       if (bundle.pbeCatalog) {
         state.catalogs.pbe = bundle.pbeCatalog;
       }
-      state.syncMeta.sourceLabel = state.staticMode ? "Static JSON" : "Live API";
       state.syncMeta.lastSyncedAt =
         bundle.health?.synced_at || bundle.health?.updated_at || bundle.pbeChanges?.updated_at || new Date().toISOString();
 
@@ -3986,6 +4560,7 @@
 
       populateTraitFilter();
       renderHeaderHealth();
+      renderTierList();
       renderChampionGrid();
       renderOwnedPickers();
       renderActiveTraits();
@@ -3993,6 +4568,7 @@
       renderChangesPanel();
 
       await requestSuggest();
+      syncRouteAfterDataReady();
 
       // Start Auto-Sync watcher & run non-blocking background 1:1 check in static mode
       startAutoSyncTimer();
@@ -4001,9 +4577,10 @@
       }
     } catch (err) {
       state.isLoadingInitial = false;
-      state.lastError = `Không thể tải dữ liệu Set 19 từ máy chủ: ${err.message}`;
+      state.lastError = `Không thể tải dữ liệu Set 19: ${err.message}`;
       renderHeaderHealth();
       renderErrorBanner();
+      renderTierList();
       renderChampionGrid();
       renderCompsList();
       renderChangesPanel();
@@ -4027,7 +4604,6 @@
     setSyncButtonsBusy(true);
     try {
       if (state.staticMode) {
-        // Reload static comps + patch notes bundle AND run direct 1:1 online sync from DDragon + MetaTFT
         const staticBundle = await loadStaticDataBundle(true).catch(() => null);
         if (staticBundle) {
           state.health = staticBundle.health;
@@ -4048,7 +4624,7 @@
               augments: staticBundle.augments,
             };
             applyActiveCatalogAndRender();
-            showSyncToast(`Đã tải lại dữ liệu tĩnh (không kết nối được CDN online: ${onlineErr.message})`);
+            showSyncToast(`Đã tải lại dữ liệu mới nhất (${onlineErr.message})`);
           } else {
             throw onlineErr;
           }
@@ -4073,7 +4649,6 @@
           state.catalogs.pbe = bundle.pbeCatalog;
         }
         state.syncMeta.lastSyncedAt = bundle.health?.synced_at || new Date().toISOString();
-        state.syncMeta.sourceLabel = "Live API";
         applyActiveCatalogAndRender();
         showSyncToast(
           `Đã đồng bộ 1:1 toàn bộ dữ liệu · Live ${getCurrentPatchLabel()} · PBE ${state.syncMeta.pbeVersion || "—"}`
@@ -4266,23 +4841,25 @@
       dom.subtabPbeCount.textContent = String(pbeEntries.length);
     }
     if (dom.subtabPatchNotes) {
-      dom.subtabPatchNotes.setAttribute("aria-selected", state.changesTab === "patch" ? "true" : "false");
+      if (state.changesTab === "patch") dom.subtabPatchNotes.setAttribute("aria-current", "page");
+      else dom.subtabPatchNotes.removeAttribute("aria-current");
     }
     if (dom.subtabPbeDiff) {
-      dom.subtabPbeDiff.setAttribute("aria-selected", state.changesTab === "pbe" ? "true" : "false");
+      if (state.changesTab === "pbe") dom.subtabPbeDiff.setAttribute("aria-current", "page");
+      else dom.subtabPbeDiff.removeAttribute("aria-current");
     }
 
     if (dom.changesMainTitle) {
-      dom.changesMainTitle.textContent = `Bản cập nhật ${livePatchLabel} & Thay đổi PBE ${pbeVer}`;
+      dom.changesMainTitle.textContent =
+        state.changesTab === "patch"
+          ? `Bản cập nhật ${livePatchLabel}`
+          : `Thay đổi mới trên PBE (${liveVer} → ${pbeVer})`;
     }
     if (dom.changesSubtitle) {
-      const ddFrom = patchBucket?.ddragon_from || state.syncMeta.ddragonPrevVersion || "";
-      const ddTo = patchBucket?.ddragon_to || state.syncMeta.ddragonVersion || "";
-      const ddSpan = ddFrom && ddTo ? ` · Data Dragon ${ddFrom} → ${ddTo}` : ddTo ? ` · Data Dragon ${ddTo}` : "";
       const upd = formatDateTime(pc?.updated_at || state.syncMeta.lastSyncedAt);
       dom.changesSubtitle.textContent =
         state.changesTab === "patch"
-          ? `${patchBucket?.title_vi || `Ghi chú chính thức bản cập nhật ${livePatchLabel}`}${ddSpan} · Cập nhật: ${upd}`
+          ? `${patchBucket?.title_vi || `Ghi chú chính thức bản cập nhật ${livePatchLabel}`} · Cập nhật: ${upd}`
           : `So sánh tự động 1:1 giữa Live ${liveVer} và PBE ${pbeVer} (chỉ số tướng, kỹ năng, tộc/hệ, trang bị, lõi công nghệ) · Cập nhật: ${upd}`;
     }
 
@@ -4544,20 +5121,23 @@
     scheduleSuggest(true);
   }
 
-  function togglePreviewComp(compId) {
+  function togglePreviewComp(compId, { jumpToBuilder = false } = {}) {
+    if (jumpToBuilder) {
+      state.previewCompId = compId;
+      navigateTo(`/builder?preview=${encodeURIComponent(compId)}`);
+      if (window.innerWidth < 768) {
+        switchMobileTab("panelBoard");
+      }
+      return;
+    }
+
     state.previewCompId = state.previewCompId === compId ? null : compId;
     renderHexBoard();
     renderCompsList();
 
-    if (state.modalCompId === compId) {
-      const active = state.previewCompId === compId;
-      dom.modalPreviewBtn.textContent = active ? "Đang lắp thử · Tắt" : "Lắp thử";
-      dom.modalPreviewBtn.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-
     if (state.previewCompId) {
-      if (state.activeView === "changes") {
-        switchActiveView("workspace");
+      if (state.activeRoute !== "builder") {
+        navigateTo(`/builder?preview=${encodeURIComponent(state.previewCompId)}`);
       }
       if (window.innerWidth < 768) {
         switchMobileTab("panelBoard");
@@ -4565,63 +5145,239 @@
     }
   }
 
-  function switchActiveView(view) {
-    const target = view === "changes" ? "changes" : "workspace";
-    state.activeView = target;
-    const isChanges = target === "changes";
+  // ==========================================================================
+  // Multi-Route Navigation (/tier-list, /comp/<id>, /builder, /patch-notes, /pbe, /player)
+  // ==========================================================================
+  let pendingPlayerRoute = null;
 
-    if (dom.viewTabWorkspace) {
-      dom.viewTabWorkspace.setAttribute("aria-selected", isChanges ? "false" : "true");
+  function extractRelativeRoutePath() {
+    if (IS_FILE_PROTOCOL) {
+      const rawHash = (window.location.hash || "").replace(/^#/, "");
+      return rawHash || "/tier-list";
     }
-    if (dom.viewTabChanges) {
-      dom.viewTabChanges.setAttribute("aria-selected", isChanges ? "true" : "false");
+    let path = window.location.pathname || "/";
+    if (APP_BASE !== "/" && path.startsWith(APP_BASE)) {
+      path = "/" + path.slice(APP_BASE.length);
+    } else if (APP_BASE !== "/" && `${path}/` === APP_BASE) {
+      path = "/";
     }
-    if (dom.mainWorkspace) {
-      dom.mainWorkspace.classList.toggle("is-changes-view", isChanges);
-    }
-    if (dom.panels.panelChanges) {
-      dom.panels.panelChanges.hidden = !isChanges;
-    }
+    return `${path}${window.location.search || ""}`;
+  }
 
-    if (isChanges) {
-      state.activeMobileTab = "panelChanges";
-      for (const btn of dom.mobileTabBtns) {
-        btn.setAttribute("aria-selected", btn.dataset.panel === "panelChanges" ? "true" : "false");
+  function parseRouteFromPath(rawPathAndSearch) {
+    const raw = String(rawPathAndSearch || "/tier-list").trim();
+    const qIdx = raw.indexOf("?");
+    const pathOnly = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).replace(/\/+$/, "") || "/";
+    const searchStr = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
+    const params = new URLSearchParams(searchStr);
+
+    if (pathOnly === "/" || pathOnly === "/index.html" || pathOnly === "/tft-live-guide.html" || pathOnly === "/tier-list") {
+      return { name: "tier-list", workspaceCls: "route-tier-list", navRoute: "/tier-list", canonical: "/tier-list" };
+    }
+    if (pathOnly === "/builder") {
+      const preview = (params.get("preview") || "").trim();
+      return {
+        name: "builder",
+        workspaceCls: "route-builder",
+        navRoute: "/builder",
+        previewCompId: preview || null,
+        canonical: preview ? `/builder?preview=${encodeURIComponent(preview)}` : "/builder",
+      };
+    }
+    if (pathOnly.startsWith("/comp/")) {
+      const rawSlug = pathOnly.slice("/comp/".length).split("/")[0] || "";
+      const compId = rawSlug ? decodeURIComponent(rawSlug) : "";
+      if (compId) {
+        return {
+          name: "comp-detail",
+          workspaceCls: "route-comp-detail",
+          navRoute: "/tier-list",
+          compId,
+          canonical: `/comp/${encodeURIComponent(compId)}`,
+        };
       }
-      for (const [id, el] of Object.entries(dom.panels)) {
-        if (el) el.classList.toggle("is-mobile-active", id === "panelChanges");
+    }
+    if (pathOnly === "/patch-notes") {
+      return { name: "patch-notes", workspaceCls: "route-changes", navRoute: "/patch-notes", canonical: "/patch-notes" };
+    }
+    if (pathOnly === "/pbe") {
+      return { name: "pbe", workspaceCls: "route-changes", navRoute: "/pbe", canonical: "/pbe" };
+    }
+    if (pathOnly === "/player" || pathOnly.startsWith("/player/")) {
+      const rest = pathOnly.startsWith("/player/") ? pathOnly.slice("/player/".length) : "";
+      const parts = rest.split("/").filter(Boolean);
+      let region = "vn";
+      let riotId = "";
+      if (parts.length >= 2) {
+        region = decodeURIComponent(parts[0]).toLowerCase() || "vn";
+        riotId = parsePlayerRouteSlug(parts.slice(1).join("/"));
+      } else if (parts.length === 1) {
+        riotId = parsePlayerRouteSlug(parts[0]);
       }
-      renderChangesPanel();
-    } else {
-      const mobilePanel = state.activeMobileTab === "panelChanges" ? "panelCatalog" : state.activeMobileTab;
-      state.activeMobileTab = mobilePanel;
-      for (const btn of dom.mobileTabBtns) {
-        btn.setAttribute("aria-selected", btn.dataset.panel === mobilePanel ? "true" : "false");
-      }
-      for (const [id, el] of Object.entries(dom.panels)) {
-        if (el) el.classList.toggle("is-mobile-active", id === mobilePanel);
-      }
+      return {
+        name: "player",
+        workspaceCls: "route-player",
+        navRoute: "/player",
+        region,
+        riotId,
+        canonical: riotId ? buildPlayerRoute(region, riotId) : "/player",
+      };
+    }
+    return { name: "tier-list", workspaceCls: "route-tier-list", navRoute: "/tier-list", canonical: "/tier-list" };
+  }
+
+  function syncStaticRouteLinks() {
+    for (const el of document.querySelectorAll("a[data-route]")) {
+      const r = el.dataset.route;
+      if (r) el.setAttribute("href", routeHref(r));
     }
   }
 
+  function updateActiveNavLinks(navRoute) {
+    for (const link of dom.navLinks) {
+      if (link.dataset.route === navRoute) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    for (const link of dom.mobileRouteLinks) {
+      if (link.dataset.route === navRoute) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+  }
+
+  function applyRoute(info) {
+    hideChampionTooltip();
+    state.activeRoute = info.name;
+
+    if (dom.mainWorkspace) {
+      dom.mainWorkspace.className = `workspace ${info.workspaceCls}`;
+    }
+    if (dom.panels.panelTierList) dom.panels.panelTierList.hidden = info.name !== "tier-list";
+    if (dom.panels.panelCompDetail) dom.panels.panelCompDetail.hidden = info.name !== "comp-detail";
+    if (dom.panels.panelChanges) dom.panels.panelChanges.hidden = info.name !== "patch-notes" && info.name !== "pbe";
+    if (dom.panels.panelPlayer) dom.panels.panelPlayer.hidden = info.name !== "player";
+    if (dom.builderMobileTabs) dom.builderMobileTabs.hidden = info.name !== "builder";
+
+    updateActiveNavLinks(info.navRoute);
+
+    if (info.name === "tier-list") {
+      state.routeCompId = null;
+      renderTierList();
+    } else if (info.name === "comp-detail") {
+      state.routeCompId = info.compId;
+      renderCompDetailPage(info.compId);
+    } else if (info.name === "builder") {
+      state.routeCompId = null;
+      if (info.previewCompId) {
+        state.previewCompId = info.previewCompId;
+      }
+      renderHexBoard();
+      renderCompsList();
+      switchMobileTab(state.activeMobileTab || "panelCatalog");
+    } else if (info.name === "patch-notes") {
+      state.routeCompId = null;
+      state.changesTab = "patch";
+      renderChangesPanel();
+    } else if (info.name === "pbe") {
+      state.routeCompId = null;
+      state.changesTab = "pbe";
+      renderChangesPanel();
+    } else if (info.name === "player") {
+      state.routeCompId = null;
+      if (info.riotId) {
+        if (dom.playerRegion && info.region) dom.playerRegion.value = info.region;
+        if (dom.playerPageRegion && info.region) dom.playerPageRegion.value = info.region;
+        if (dom.riotIdInput) dom.riotIdInput.value = info.riotId;
+        if (dom.playerPageRiotInput) dom.playerPageRiotInput.value = info.riotId;
+        if (state.isLoadingInitial) {
+          pendingPlayerRoute = { region: info.region, riotId: info.riotId };
+        } else if (
+          state.lastSearchedRiotId !== info.riotId ||
+          state.lastSearchedRegion !== info.region ||
+          (!state.playerAnalysis && !state.isPlayerLoading)
+        ) {
+          handlePlayerLookup(false, { rawId: info.riotId, region: info.region, skipNav: true });
+        }
+      }
+      renderPlayerCoach();
+    }
+
+    updateDocumentTitle();
+  }
+
+  function navigateTo(routePath, { replace = false, scrollTop = true } = {}) {
+    const info = parseRouteFromPath(routePath);
+    const targetHref = routeHref(info.canonical);
+    if (IS_FILE_PROTOCOL) {
+      if (window.location.hash !== targetHref) {
+        if (replace) window.location.replace(targetHref);
+        else window.location.hash = targetHref;
+      }
+    } else {
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (currentFull !== targetHref) {
+        try {
+          if (replace) window.history.replaceState({ route: info.canonical }, "", targetHref);
+          else window.history.pushState({ route: info.canonical }, "", targetHref);
+        } catch {
+          // Ignore pushState restrictions
+        }
+      }
+    }
+    applyRoute(info);
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }
+
+  function syncRouteAfterDataReady() {
+    if (state.activeRoute === "comp-detail" && state.routeCompId) {
+      renderCompDetailPage(state.routeCompId);
+    } else if (state.activeRoute === "tier-list") {
+      renderTierList();
+    } else if (state.activeRoute === "builder") {
+      renderHexBoard();
+      renderCompsList();
+    } else if (state.activeRoute === "patch-notes" || state.activeRoute === "pbe") {
+      renderChangesPanel();
+    } else if (state.activeRoute === "player" && pendingPlayerRoute) {
+      const req = pendingPlayerRoute;
+      pendingPlayerRoute = null;
+      handlePlayerLookup(false, { rawId: req.riotId, region: req.region, skipNav: true });
+    }
+    updateDocumentTitle();
+  }
+
   function switchMobileTab(panelId) {
-    if (panelId === "panelChanges") {
-      switchActiveView("changes");
-      return;
-    }
-    state.activeMobileTab = panelId;
-    if (state.activeView === "changes") {
-      state.activeView = "workspace";
-      if (dom.mainWorkspace) dom.mainWorkspace.classList.remove("is-changes-view");
-      if (dom.panels.panelChanges) dom.panels.panelChanges.hidden = true;
-      if (dom.viewTabWorkspace) dom.viewTabWorkspace.setAttribute("aria-selected", "true");
-      if (dom.viewTabChanges) dom.viewTabChanges.setAttribute("aria-selected", "false");
-    }
+    const valid = panelId === "panelBoard" || panelId === "panelComps" ? panelId : "panelCatalog";
+    state.activeMobileTab = valid;
     for (const btn of dom.mobileTabBtns) {
-      btn.setAttribute("aria-selected", btn.dataset.panel === panelId ? "true" : "false");
+      btn.setAttribute("aria-selected", btn.dataset.panel === valid ? "true" : "false");
     }
-    for (const [id, el] of Object.entries(dom.panels)) {
-      if (el) el.classList.toggle("is-mobile-active", id === panelId);
+    for (const key of ["panelCatalog", "panelBoard", "panelComps"]) {
+      const el = dom.panels[key];
+      if (el) el.classList.toggle("is-mobile-active", key === valid);
+    }
+  }
+
+  async function copyCurrentUrlToClipboard(successMsg) {
+    const url = window.location.href;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const tmp = document.createElement("textarea");
+        tmp.value = url;
+        tmp.setAttribute("readonly", "");
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        tmp.remove();
+      }
+      showSyncToast(successMsg || "Đã sao chép đường dẫn!");
+    } catch {
+      showSyncToast(`Đường dẫn hiện tại: ${url}`);
     }
   }
 
@@ -4760,32 +5516,31 @@
     }
   });
 
-  // Event Bindings
-  dom.healthBtn.addEventListener("click", () => {
-    const nextHidden = !dom.healthPopover.hidden;
-    dom.healthPopover.hidden = nextHidden;
-    dom.healthBtn.setAttribute("aria-expanded", nextHidden ? "false" : "true");
-  });
-
-  dom.closeHealthBtn.addEventListener("click", () => {
-    dom.healthPopover.hidden = true;
-    dom.healthBtn.setAttribute("aria-expanded", "false");
-    dom.healthBtn.focus();
-  });
-
+  // Global SPA route link delegation (keeps Ctrl/Cmd/Middle-click opening new tabs natively!)
   document.addEventListener("click", (e) => {
-    if (
-      !dom.healthPopover.hidden &&
-      !dom.healthPopover.contains(e.target) &&
-      !dom.healthBtn.contains(e.target)
-    ) {
-      dom.healthPopover.hidden = true;
-      dom.healthBtn.setAttribute("aria-expanded", "false");
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target.closest("a[data-route]");
+    if (!link) return;
+    if (link.target && link.target !== "_self") return;
+    const targetRoute = link.dataset.route;
+    if (!targetRoute) return;
+    e.preventDefault();
+    navigateTo(targetRoute);
+  });
+
+  window.addEventListener("popstate", () => {
+    applyRoute(parseRouteFromPath(extractRelativeRoutePath()));
+  });
+
+  window.addEventListener("hashchange", () => {
+    if (IS_FILE_PROTOCOL) {
+      applyRoute(parseRouteFromPath(extractRelativeRoutePath()));
     }
   });
 
-  dom.refreshBtn.addEventListener("click", handleRefreshData);
-  dom.retryBtn.addEventListener("click", loadInitialData);
+  // Event Bindings
+  if (dom.refreshBtn) dom.refreshBtn.addEventListener("click", handleRefreshData);
+  if (dom.retryBtn) dom.retryBtn.addEventListener("click", loadInitialData);
 
   if (dom.syncNowBtn) {
     dom.syncNowBtn.addEventListener("click", handleRefreshData);
@@ -4802,24 +5557,94 @@
   if (dom.switchBackLiveBtn) {
     dom.switchBackLiveBtn.addEventListener("click", () => switchCatalogEnv("live"));
   }
-  if (dom.viewTabWorkspace) {
-    dom.viewTabWorkspace.addEventListener("click", () => switchActiveView("workspace"));
-  }
-  if (dom.viewTabChanges) {
-    dom.viewTabChanges.addEventListener("click", () => switchActiveView("changes"));
-  }
-  if (dom.subtabPatchNotes) {
-    dom.subtabPatchNotes.addEventListener("click", () => {
-      state.changesTab = "patch";
-      renderChangesPanel();
+
+  // Tier List filter, search, sort & row interactions
+  for (const btn of dom.tierFilterBtns) {
+    btn.addEventListener("click", () => {
+      state.tierFilter = btn.dataset.tierFilter || "all";
+      renderTierList();
     });
   }
-  if (dom.subtabPbeDiff) {
-    dom.subtabPbeDiff.addEventListener("click", () => {
-      state.changesTab = "pbe";
-      renderChangesPanel();
+  for (const btn of dom.playstyleFilterBtns) {
+    btn.addEventListener("click", () => {
+      state.playstyleFilter = btn.dataset.playstyle || "all";
+      renderTierList();
     });
   }
+  if (dom.tierSearch) {
+    dom.tierSearch.addEventListener("input", () => {
+      state.tierSearch = dom.tierSearch.value;
+      if (dom.clearTierSearchBtn) dom.clearTierSearchBtn.hidden = !state.tierSearch;
+      renderTierList();
+    });
+  }
+  if (dom.clearTierSearchBtn) {
+    dom.clearTierSearchBtn.addEventListener("click", () => {
+      state.tierSearch = "";
+      if (dom.tierSearch) {
+        dom.tierSearch.value = "";
+        dom.tierSearch.focus();
+      }
+      dom.clearTierSearchBtn.hidden = true;
+      renderTierList();
+    });
+  }
+  if (dom.tierSortSelect) {
+    dom.tierSortSelect.addEventListener("change", () => {
+      state.tierSort = dom.tierSortSelect.value || "rating";
+      renderTierList();
+    });
+  }
+  if (dom.tierListContainer) {
+    dom.tierListContainer.addEventListener("click", (e) => {
+      const expandBtn = e.target.closest("[data-expand-tier-comp]");
+      if (expandBtn) {
+        const cid = expandBtn.dataset.expandTierComp;
+        if (state.expandedTierCompIds.has(cid)) state.expandedTierCompIds.delete(cid);
+        else state.expandedTierCompIds.add(cid);
+        renderTierList();
+        return;
+      }
+      const prevBtn = e.target.closest("[data-tier-preview-comp]");
+      if (prevBtn) {
+        togglePreviewComp(prevBtn.dataset.tierPreviewComp, { jumpToBuilder: true });
+      }
+    });
+    dom.tierListContainer.addEventListener("mouseover", (e) => {
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      if (unitTile) showChampionTooltip(unitTile.dataset.champId, unitTile);
+    });
+    dom.tierListContainer.addEventListener("mouseout", (e) => {
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      if (unitTile && !unitTile.contains(e.relatedTarget)) hideChampionTooltip();
+    });
+  }
+
+  // Dedicated Comp Detail Page controls
+  if (dom.compCopyLinkBtn) {
+    dom.compCopyLinkBtn.addEventListener("click", () => {
+      copyCurrentUrlToClipboard("Đã sao chép đường dẫn bài đấu!");
+    });
+  }
+  if (dom.compDetailPreviewBtn) {
+    dom.compDetailPreviewBtn.addEventListener("click", () => {
+      if (state.routeCompId) {
+        togglePreviewComp(state.routeCompId, { jumpToBuilder: true });
+      }
+    });
+  }
+  if (dom.compDetailContent) {
+    dom.compDetailContent.addEventListener("mouseover", (e) => {
+      const unit = e.target.closest(".static-hex-unit[data-champ-id]");
+      if (unit) showChampionTooltip(unit.dataset.champId, unit);
+    });
+    dom.compDetailContent.addEventListener("mouseout", (e) => {
+      const unit = e.target.closest(".static-hex-unit[data-champ-id]");
+      if (unit && !unit.contains(e.relatedTarget)) hideChampionTooltip();
+    });
+  }
+
+  // Changes Panel filter controls
   if (dom.changesSearch) {
     dom.changesSearch.addEventListener("input", () => {
       state.changesSearch = dom.changesSearch.value;
@@ -5085,51 +5910,15 @@
     const previewBtn = e.target.closest("[data-preview-comp]");
     if (previewBtn) {
       togglePreviewComp(previewBtn.dataset.previewComp);
-      return;
     }
-    const detailBtn = e.target.closest("[data-detail-comp]");
-    if (detailBtn) {
-      openCompModal(detailBtn.dataset.detailComp, detailBtn);
-    }
-  });
-
-  // Modal controls & focus trap
-  dom.closeModalBtn.addEventListener("click", closeCompModal);
-  dom.modalPreviewBtn.addEventListener("click", () => {
-    if (state.modalCompId) togglePreviewComp(state.modalCompId);
-  });
-
-  dom.compModal.addEventListener("click", (e) => {
-    if (e.target === dom.compModal) closeCompModal();
   });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       hideChampionTooltip();
-      if (!dom.healthPopover.hidden) {
-        dom.healthPopover.hidden = true;
-        dom.healthBtn.setAttribute("aria-expanded", "false");
-        dom.healthBtn.focus();
-      }
-      if (!dom.compModal.hidden) {
-        closeCompModal();
-      }
-      return;
-    }
-
-    if (e.key === "Tab" && !dom.compModal.hidden) {
-      const focusables = Array.from(
-        dom.compModal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
-      ).filter((el) => !el.disabled && el.offsetParent !== null);
-      if (!focusables.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
+      if (state.selectedHex !== null) {
+        state.selectedHex = null;
+        renderHexBoard();
       }
     }
   });
@@ -5388,13 +6177,17 @@
       coaching_tips: tips,
       recommended_comps: starterComps,
       matches,
-      coach_method: "Phân tích định lượng phía trình duyệt (MetaTFT Profile API)",
+      coach_method: "Phân tích định lượng Mùa 19",
     };
   }
 
   function renderPlayerCoach() {
     if (!dom.playerCoachSection) return;
-    if (!state.isPlayerLoading && !state.playerError && !state.playerAnalysis) {
+    const hasContent = Boolean(state.isPlayerLoading || state.playerError || state.playerAnalysis);
+    if (dom.playerLandingCard) {
+      dom.playerLandingCard.hidden = hasContent;
+    }
+    if (!hasContent) {
       dom.playerCoachSection.hidden = true;
       return;
     }
@@ -5406,7 +6199,7 @@
         <div class="player-avatar-badge">…</div>
         <div>
           <h2 class="player-id-title">Đang phân tích ${escapeHtml(state.lastSearchedRiotId)}…</h2>
-          <p class="player-id-sub">Đang đối chiếu hồ sơ & lịch sử đấu Mùa 19 từ OP.GG và MetaTFT…</p>
+          <p class="player-id-sub">Đang đối chiếu hồ sơ &amp; lịch sử đấu Mùa 19…</p>
         </div>
       `;
       dom.playerCoachStatus.className = "player-coach-status";
@@ -5438,7 +6231,6 @@
     dom.playerCoachBody.hidden = false;
 
     const initials = (p.game_name || "TT").slice(0, 2).toUpperCase();
-    const sourcesLabel = (p.sources_used || []).join(" + ").toUpperCase() || "API";
     dom.playerIdentity.innerHTML = `
       <div class="player-avatar-badge" aria-hidden="true">${escapeHtml(initials)}</div>
       <div>
@@ -5448,7 +6240,6 @@
           <span class="player-tag-pill">${escapeHtml(p.playstyle_tag)}</span>
         </h2>
         <p class="player-id-sub">${escapeHtml(p.playstyle_summary)}</p>
-        <p class="player-id-sub">Nguồn: ${escapeHtml(sourcesLabel)} · Phương pháp: ${escapeHtml(p.coach_method)}</p>
       </div>
     `;
 
@@ -5546,12 +6337,13 @@
     const recsHtml = (p.recommended_comps || [])
       .map((rec) => {
         const comp = rec.comp;
+        const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
         return `
           <div class="player-rec-item">
             <div class="player-rec-top">
               <div class="comp-title-wrap">
                 <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(comp.tier)}</span>
-                <strong>${escapeHtml(comp.name)}</strong>
+                <a href="${escapeHtml(routeHref(compRoute))}" data-route="${escapeHtml(compRoute)}" class="ta-comp-link">${escapeHtml(comp.name)}</a>
               </div>
               <span class="rec-cat-pill">${escapeHtml(rec.category_label)} · ${Math.round(rec.fit_score)}%</span>
             </div>
@@ -5565,14 +6357,14 @@
               >
                 Lắp thử lên bàn cờ
               </button>
-              <button
-                type="button"
+              <a
+                href="${escapeHtml(routeHref(compRoute))}"
+                data-route="${escapeHtml(compRoute)}"
                 class="btn btn-sm btn-primary"
-                data-coach-detail="${escapeHtml(comp.id)}"
-                aria-label="Xem chi tiết đội hình ${escapeHtml(comp.name)}"
+                aria-label="Mở trang hướng dẫn chi tiết đội hình ${escapeHtml(comp.name)}"
               >
-                Xem chi tiết
-              </button>
+                Chi tiết →
+              </a>
             </div>
           </div>
         `;
@@ -5726,9 +6518,15 @@
     `;
   }
 
-  async function handlePlayerLookup(forceRefresh = false) {
-    const rawId = dom.riotIdInput ? dom.riotIdInput.value : "";
-    const region = dom.playerRegion ? dom.playerRegion.value : "vn";
+  async function handlePlayerLookup(forceRefresh = false, opts = {}) {
+    const rawId = opts.rawId != null ? opts.rawId : dom.riotIdInput ? dom.riotIdInput.value : "";
+    const region = opts.region != null ? opts.region : dom.playerRegion ? dom.playerRegion.value : "vn";
+
+    if (dom.riotIdInput) dom.riotIdInput.value = rawId;
+    if (dom.playerPageRiotInput) dom.playerPageRiotInput.value = rawId;
+    if (dom.playerRegion) dom.playerRegion.value = region;
+    if (dom.playerPageRegion) dom.playerPageRegion.value = region;
+
     let parsed;
     try {
       parsed = parseRiotIdClient(rawId);
@@ -5736,7 +6534,11 @@
       state.lastSearchedRiotId = rawId.trim();
       state.playerError = err.message;
       state.isPlayerLoading = false;
-      renderPlayerCoach();
+      if (!opts.skipNav && state.activeRoute !== "player") {
+        navigateTo("/player", { scrollTop: true });
+      } else {
+        renderPlayerCoach();
+      }
       return;
     }
 
@@ -5746,7 +6548,34 @@
     state.isPlayerLoading = true;
     state.playerError = null;
     if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = true;
+    if (dom.playerPageSubmitBtn) dom.playerPageSubmitBtn.disabled = true;
     if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = true;
+
+    if (!opts.skipNav) {
+      const targetRoute = buildPlayerRoute(region, formattedId);
+      const targetHref = routeHref(targetRoute);
+      if (!IS_FILE_PROTOCOL) {
+        try {
+          window.history.pushState({ route: targetRoute }, "", targetHref);
+        } catch {
+          // Ignore pushState restrictions
+        }
+      } else {
+        window.location.hash = targetHref;
+      }
+      state.activeRoute = "player";
+      state.routeCompId = null;
+      if (dom.mainWorkspace) dom.mainWorkspace.className = "workspace route-player";
+      if (dom.panels.panelTierList) dom.panels.panelTierList.hidden = true;
+      if (dom.panels.panelCompDetail) dom.panels.panelCompDetail.hidden = true;
+      if (dom.panels.panelChanges) dom.panels.panelChanges.hidden = true;
+      if (dom.panels.panelPlayer) dom.panels.panelPlayer.hidden = false;
+      if (dom.builderMobileTabs) dom.builderMobileTabs.hidden = true;
+      updateActiveNavLinks("/player");
+      updateDocumentTitle();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+
     renderPlayerCoach();
 
     try {
@@ -5768,8 +6597,10 @@
     } finally {
       state.isPlayerLoading = false;
       if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = false;
+      if (dom.playerPageSubmitBtn) dom.playerPageSubmitBtn.disabled = false;
       if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = false;
       renderPlayerCoach();
+      updateDocumentTitle();
     }
   }
 
@@ -5777,10 +6608,6 @@
     const matches = state.playerAnalysis?.matches || [];
     const match = matches[Number(matchIdx)];
     if (!match) return;
-
-    if (state.activeView === "changes") {
-      switchActiveView("workspace");
-    }
 
     state.board.fill(null);
     state.selectedHex = null;
@@ -5802,10 +6629,9 @@
     if (dom.levelSelect) dom.levelSelect.value = String(state.level);
     onBoardChanged();
 
+    navigateTo("/builder");
     if (window.innerWidth < 768) {
       switchMobileTab("panelBoard");
-    } else if (dom.hexBoard) {
-      dom.hexBoard.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }
 
@@ -5813,15 +6639,33 @@
   if (dom.playerSearchForm) {
     dom.playerSearchForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      handlePlayerLookup(false);
+      handlePlayerLookup(false, {
+        rawId: dom.riotIdInput ? dom.riotIdInput.value : "",
+        region: dom.playerRegion ? dom.playerRegion.value : "vn",
+      });
+    });
+  }
+  if (dom.playerPageSearchForm) {
+    dom.playerPageSearchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      handlePlayerLookup(false, {
+        rawId: dom.playerPageRiotInput ? dom.playerPageRiotInput.value : "",
+        region: dom.playerPageRegion ? dom.playerPageRegion.value : "vn",
+      });
+    });
+  }
+  if (dom.copyPlayerLinkBtn) {
+    dom.copyPlayerLinkBtn.addEventListener("click", () => {
+      copyCurrentUrlToClipboard("Đã sao chép đường dẫn hồ sơ người chơi!");
     });
   }
   if (dom.refreshPlayerBtn) {
     dom.refreshPlayerBtn.addEventListener("click", () => {
-      if (state.lastSearchedRiotId && dom.riotIdInput) {
-        dom.riotIdInput.value = state.lastSearchedRiotId;
-      }
-      handlePlayerLookup(true);
+      handlePlayerLookup(true, {
+        rawId: state.lastSearchedRiotId || (dom.riotIdInput ? dom.riotIdInput.value : ""),
+        region: state.lastSearchedRegion || (dom.playerRegion ? dom.playerRegion.value : "vn"),
+        skipNav: true,
+      });
     });
   }
   if (dom.closePlayerBtn) {
@@ -5829,22 +6673,15 @@
       state.playerAnalysis = null;
       state.playerError = null;
       state.isPlayerLoading = false;
-      renderPlayerCoach();
+      state.lastSearchedRiotId = "";
+      navigateTo("/player");
     });
   }
   if (dom.playerRecsCard) {
     dom.playerRecsCard.addEventListener("click", (e) => {
       const prevBtn = e.target.closest("[data-coach-preview]");
       if (prevBtn) {
-        togglePreviewComp(prevBtn.dataset.coachPreview);
-        if (window.innerWidth >= 768 && dom.hexBoard) {
-          dom.hexBoard.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
-        return;
-      }
-      const detBtn = e.target.closest("[data-coach-detail]");
-      if (detBtn) {
-        openCompModal(detBtn.dataset.coachDetail, detBtn);
+        togglePreviewComp(prevBtn.dataset.coachPreview, { jumpToBuilder: true });
       }
     });
   }
@@ -5857,5 +6694,9 @@
     });
   }
 
+  syncStaticRouteLinks();
+  const initialRoute = parseRouteFromPath(extractRelativeRoutePath());
+  // Normalize root "/" cleanly to "/tier-list" in address bar without adding an extra history entry
+  navigateTo(initialRoute.canonical, { replace: true, scrollTop: false });
   loadInitialData();
 })();

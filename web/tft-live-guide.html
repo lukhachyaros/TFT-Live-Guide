@@ -3,16 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="TFT Live Guide Set 19 Prismatic Tour — Bàn cờ 4x7 kéo thả mượt, tra cứu tướng tiếng Việt không dấu, gợi ý đội hình theo Win Rate đa nguồn, đồng bộ 1:1 Live và PBE.">
-  <title>TFT Live Guide — Set 19 Prismatic Tour · Live &amp; PBE</title>
+  <meta name="description" content="TFT Live Guide Set 19 Prismatic Tour — Tier List đội hình theo đánh giá S/A/B/C, bàn cờ 4x7 kéo thả, hướng dẫn chi tiết từng bài đấu, cập nhật Live 1:1 và PBE.">
+  <title>TFT Live Guide — Tier List &amp; Bàn Cờ Set 19</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%236857EE'/%3E%3Cpath d='M12 3.5L19.4 7.75V16.25L12 20.5L4.6 16.25V7.75L12 3.5Z' stroke='%23FFFFFF' stroke-width='2' fill='none'/%3E%3Cpath d='M12 7.5L15.9 9.75V14.25L12 16.5L8.1 14.25V9.75L12 7.5Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      if (window.location.protocol === "file:") return;
+      var qs = new URLSearchParams(window.location.search);
+      var route = qs.get("__route");
+      if (!route) return;
+      var base = window.location.pathname;
+      if (!base.endsWith("/")) base += "/";
+      var clean = route.replace(/^\/+/, "");
+      try {
+        window.history.replaceState(null, "", base + clean);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <a class="skip-link" href="#mainWorkspace">Bỏ qua đến nội dung chính</a>
 
   <header class="app-header">
-    <div class="brand-group">
+    <a class="brand-group brand-link" href="./tier-list" data-route="/tier-list" aria-label="Trang chủ TFT Live Guide — Tier List Đội Hình">
       <div class="brand-icon" aria-hidden="true">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
           <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" stroke="currentColor" stroke-width="2.2" fill="none"/>
@@ -23,7 +37,7 @@
         <h1 class="brand-title">TFT Live Guide</h1>
         <p class="brand-subtitle" id="headerSubtitle">Set 19 · Prismatic Tour · Đang đồng bộ phiên bản…</p>
       </div>
-    </div>
+    </a>
 
     <form class="player-search-form" id="playerSearchForm" role="search" aria-label="Tra cứu hồ sơ người chơi theo Riot ID">
       <label for="playerRegion" class="sr-only">Chọn máy chủ</label>
@@ -58,83 +72,77 @@
     </form>
 
     <div class="header-actions">
-      <button
-        type="button"
-        class="status-btn"
-        id="healthBtn"
-        aria-label="Xem trạng thái các nguồn dữ liệu"
-        aria-haspopup="dialog"
-        aria-expanded="false"
-        aria-controls="healthPopover"
-      >
+      <span class="status-pill-clean is-ok" id="liveStatusPill" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="healthLabel">Đang kết nối…</span>
-      </button>
+        <span id="liveStatusLabel">Đang đồng bộ…</span>
+      </span>
 
       <button
         type="button"
         class="btn btn-sm"
         id="refreshBtn"
-        aria-label="Đồng bộ 1:1 toàn bộ dữ liệu Live, PBE và đội hình"
+        aria-label="Đồng bộ 1:1 toàn bộ dữ liệu Live và PBE mới nhất"
       >
         Sync 1:1
       </button>
-
-      <div
-        id="healthPopover"
-        class="health-popover"
-        role="dialog"
-        aria-label="Chi tiết trạng thái nguồn dữ liệu"
-        hidden
-      >
-        <div class="popover-head">
-          <h2 class="popover-title">Trạng thái nguồn dữ liệu</h2>
-          <button
-            type="button"
-            class="btn btn-sm btn-icon"
-            id="closeHealthBtn"
-            aria-label="Đóng bảng trạng thái nguồn dữ liệu"
-          >
-            ✕
-          </button>
-        </div>
-        <div class="popover-meta" id="healthMeta"></div>
-        <div class="source-status-list" id="healthSourcesList"></div>
-      </div>
     </div>
   </header>
 
-  <nav class="sync-nav-bar" aria-label="Điều hướng chính và thanh đồng bộ phiên bản Live PBE">
-    <div class="view-tabs" role="tablist" aria-label="Chuyển đổi giữa Bàn cờ Meta và Cập nhật phiên bản">
-      <button
-        type="button"
+  <nav class="sync-nav-bar" aria-label="Điều hướng chính theo trang và thanh đồng bộ phiên bản Live PBE">
+    <div class="view-tabs" role="navigation" aria-label="Các trang chính của TFT Live Guide">
+      <a
+        href="./tier-list"
         class="view-tab-btn"
-        role="tab"
-        id="viewTabWorkspace"
-        data-view="workspace"
-        aria-selected="true"
-        aria-controls="mainWorkspace"
-        aria-label="Mở không gian Bàn cờ 4x7 và Gợi ý đội hình Meta"
+        id="navLinkTierList"
+        data-route="/tier-list"
+        aria-current="page"
+        aria-label="Mở bảng xếp hạng Tier List đội hình theo bậc S A B C"
       >
-        <span>Bàn cờ &amp; Meta</span>
-      </button>
-      <button
-        type="button"
+        <span>Tier List</span>
+        <span class="view-tab-badge" id="tierListTabBadge">0</span>
+      </a>
+      <a
+        href="./builder"
         class="view-tab-btn"
-        role="tab"
-        id="viewTabChanges"
-        data-view="changes"
-        aria-selected="false"
-        aria-controls="panelChanges"
-        aria-label="Mở bảng chi tiết bản cập nhật mới nhất và thay đổi trên máy chủ PBE"
+        id="navLinkBuilder"
+        data-route="/builder"
+        aria-label="Mở bàn cờ 4x7 kéo thả và gợi ý đội hình theo tướng đang có"
       >
-        <span id="changesTabLabel">Cập nhật &amp; PBE</span>
-        <span class="view-tab-badge" id="changesTabBadge">0</span>
-      </button>
+        <span>Bàn Cờ &amp; Gợi Ý</span>
+      </a>
+      <a
+        href="./patch-notes"
+        class="view-tab-btn"
+        id="navLinkPatchNotes"
+        data-route="/patch-notes"
+        aria-label="Mở chi tiết chỉnh sửa bản cập nhật chính thức mới nhất"
+      >
+        <span id="patchTabLabel">Bản Cập Nhật</span>
+        <span class="view-tab-badge" id="patchTabBadge">0</span>
+      </a>
+      <a
+        href="./pbe"
+        class="view-tab-btn"
+        id="navLinkPbe"
+        data-route="/pbe"
+        aria-label="Mở bảng so sánh thay đổi mới nhất trên máy chủ thử nghiệm PBE"
+      >
+        <span id="pbeTabLabel">PBE</span>
+        <span class="view-tab-badge" id="pbeTabBadge">0</span>
+      </a>
+      <a
+        href="./player"
+        class="view-tab-btn"
+        id="navLinkPlayer"
+        data-route="/player"
+        aria-label="Mở trang tra cứu hồ sơ Riot ID, lịch sử đấu và AI Coach"
+      >
+        <span>Tra Cứu Acc</span>
+      </a>
     </div>
 
     <div class="sync-toolbar">
-      <div class="env-switcher" role="group" aria-label="Chuyển đổi nguồn dữ liệu giữa Live và PBE">
+      <div class="env-switcher" role="group" aria-label="Chuyển đổi giữa dữ liệu máy chủ Live và PBE">
         <button
           type="button"
           class="env-btn"
@@ -160,7 +168,7 @@
       <div class="sync-meta-pills" aria-live="polite">
         <span class="sync-version-pill is-live" id="syncLiveBadge">Live: —</span>
         <span class="sync-version-pill is-pbe" id="syncPbeBadge">PBE: —</span>
-        <span class="sync-time-text" id="syncLastTime">Đồng bộ: —</span>
+        <span class="sync-time-text" id="syncLastTime">Cập nhật: —</span>
       </div>
 
       <div class="sync-controls">
@@ -179,12 +187,20 @@
           type="button"
           class="btn btn-sm btn-primary"
           id="syncNowBtn"
-          aria-label="Đồng bộ 1:1 ngay với Riot Data Dragon và MetaTFT"
+          aria-label="Đồng bộ 1:1 ngay dữ liệu phiên bản mới nhất"
         >
           Sync 1:1 ngay
         </button>
       </div>
     </div>
+  </nav>
+
+  <nav class="mobile-route-nav" aria-label="Chuyển trang nhanh trên di động">
+    <a href="./tier-list" class="mobile-route-link" data-route="/tier-list" aria-current="page">Tier List</a>
+    <a href="./builder" class="mobile-route-link" data-route="/builder">Bàn cờ</a>
+    <a href="./patch-notes" class="mobile-route-link" data-route="/patch-notes">Patch</a>
+    <a href="./pbe" class="mobile-route-link" data-route="/pbe">PBE</a>
+    <a href="./player" class="mobile-route-link" data-route="/player">Acc</a>
   </nav>
 
   <div class="pbe-mode-banner" id="pbeActiveBanner" role="status" aria-live="polite" hidden>
@@ -210,58 +226,13 @@
       type="button"
       class="btn btn-sm btn-danger-outline"
       id="retryBtn"
-      aria-label="Thử tải lại dữ liệu từ máy chủ"
+      aria-label="Thử tải lại dữ liệu"
     >
       Thử lại
     </button>
   </div>
 
-  <section
-    id="playerCoachSection"
-    class="player-coach-section"
-    aria-label="Phân tích thông số tài khoản, lịch sử đấu và gợi ý cải thiện"
-    hidden
-  >
-    <div class="player-coach-header">
-      <div class="player-identity" id="playerIdentity"></div>
-      <div class="player-coach-actions">
-        <button
-          type="button"
-          class="btn btn-sm"
-          id="refreshPlayerBtn"
-          aria-label="Cập nhật lại dữ liệu tài khoản này"
-        >
-          Cập nhật lại
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm"
-          id="closePlayerBtn"
-          aria-label="Đóng bảng phân tích tài khoản"
-        >
-          Đóng ✕
-        </button>
-      </div>
-    </div>
-
-    <div id="playerCoachStatus" class="player-coach-status" role="status" aria-live="polite" hidden></div>
-
-    <div class="player-coach-grid" id="playerCoachBody">
-      <div class="coach-col">
-        <div class="coach-card" id="playerRanksCard"></div>
-        <div class="coach-card" id="playerMetricsCard"></div>
-      </div>
-      <div class="coach-col">
-        <div class="coach-card" id="playerTipsCard"></div>
-        <div class="coach-card" id="playerRecsCard"></div>
-      </div>
-      <div class="coach-col coach-col-matches">
-        <div class="coach-card" id="playerMatchesCard"></div>
-      </div>
-    </div>
-  </section>
-
-  <nav class="mobile-tabs" role="tablist" aria-label="Chuyển bảng điều khiển trên di động">
+  <nav class="mobile-tabs" id="builderMobileTabs" role="tablist" aria-label="Chuyển bảng điều khiển Bàn cờ trên di động" hidden>
     <button
       type="button"
       class="mobile-tab-btn"
@@ -298,26 +269,130 @@
       aria-controls="panelComps"
       aria-label="Mở bảng Đội hình gợi ý"
     >
-      <span>Đội hình</span>
+      <span>Gợi ý</span>
       <span class="mobile-tab-badge" id="mobileBadgeComps">0</span>
-    </button>
-    <button
-      type="button"
-      class="mobile-tab-btn"
-      role="tab"
-      id="tabBtnChanges"
-      data-panel="panelChanges"
-      aria-selected="false"
-      aria-controls="panelChanges"
-      aria-label="Mở bảng Cập nhật phiên bản và thay đổi PBE"
-    >
-      <span>Patch/PBE</span>
-      <span class="mobile-tab-badge" id="mobileBadgeChanges">0</span>
     </button>
   </nav>
 
-  <main id="mainWorkspace" class="workspace">
-    <!-- Panel 1: Tìm tướng, Trang bị & Tộc/Hệ -->
+  <main id="mainWorkspace" class="workspace route-tier-list">
+    <!-- Route /tier-list: TFT Academy-Style Tier List -->
+    <section
+      id="panelTierList"
+      class="panel panel-tier-list"
+      aria-label="Bảng xếp hạng đội hình Meta theo bậc đánh giá S A B C"
+    >
+      <div class="tier-list-hero">
+        <div class="tier-list-hero-text">
+          <h2 class="tier-list-title" id="tierListTitle">Tier List Đội Hình Meta</h2>
+          <p class="tier-list-subtitle" id="tierListSubtitle">Xếp hạng theo bậc đánh giá S · A · B · C · Sắp xếp theo hiệu quả leo rank</p>
+        </div>
+        <div class="tier-list-hero-actions">
+          <span class="panel-meta" id="tierListCount">Đang tải…</span>
+          <a href="./builder" data-route="/builder" class="btn btn-sm btn-primary" aria-label="Mở Bàn cờ 4x7 để ghép đội hình theo tướng đang có">
+            Mở Bàn Cờ 4×7 →
+          </a>
+        </div>
+      </div>
+
+      <div class="tier-list-controls">
+        <div class="tier-controls-top">
+          <div class="tier-filter-group" id="tierFilterChips" role="group" aria-label="Lọc đội hình theo bậc Tier">
+            <button type="button" class="tier-chip-btn" data-tier-filter="all" aria-pressed="true" aria-label="Hiện tất cả các bậc Tier">Tất cả</button>
+            <button type="button" class="tier-chip-btn tier-chip-s" data-tier-filter="S" aria-pressed="false" aria-label="Chỉ hiện đội hình bậc S">S Tier</button>
+            <button type="button" class="tier-chip-btn tier-chip-a" data-tier-filter="A" aria-pressed="false" aria-label="Chỉ hiện đội hình bậc A">A Tier</button>
+            <button type="button" class="tier-chip-btn tier-chip-b" data-tier-filter="B" aria-pressed="false" aria-label="Chỉ hiện đội hình bậc B">B Tier</button>
+            <button type="button" class="tier-chip-btn tier-chip-c" data-tier-filter="C" aria-pressed="false" aria-label="Chỉ hiện đội hình bậc C">C Tier</button>
+          </div>
+
+          <div class="tier-search-sort">
+            <div class="search-box tier-search-box">
+              <label for="tierSearch" class="sr-only">Tìm đội hình, tướng hoặc tộc hệ trong Tier List</label>
+              <input
+                type="search"
+                id="tierSearch"
+                class="search-input"
+                placeholder="Tìm bài đấu, tướng, tộc/hệ (vd: Xayah, Vệ Sĩ, Ahri)…"
+                autocomplete="off"
+                aria-label="Tìm đội hình, tướng hoặc tộc hệ trong Tier List"
+              >
+              <button
+                type="button"
+                id="clearTierSearchBtn"
+                class="search-clear"
+                aria-label="Xoá từ khoá tìm kiếm Tier List"
+                hidden
+              >
+                ✕
+              </button>
+            </div>
+
+            <div class="tier-sort-wrap">
+              <label for="tierSortSelect" class="sr-only">Sắp xếp đội hình trong từng bậc Tier</label>
+              <select id="tierSortSelect" class="tier-sort-select" aria-label="Sắp xếp đội hình trong từng bậc Tier">
+                <option value="rating" selected>Đánh giá Meta (Hạng TB)</option>
+                <option value="win_rate">Win Rate cao nhất</option>
+                <option value="top4_rate">Top 4 cao nhất</option>
+                <option value="pick_rate">Tỷ lệ chọn cao nhất</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="tier-playstyle-row" id="playstyleFilterChips" role="group" aria-label="Lọc đội hình theo lối chơi">
+          <button type="button" class="chip-btn" data-playstyle="all" aria-pressed="true" aria-label="Hiện tất cả lối chơi">Mọi lối chơi</button>
+          <button type="button" class="chip-btn" data-playstyle="fast9" aria-pressed="false" aria-label="Lọc đội hình Fast 9">Fast 9</button>
+          <button type="button" class="chip-btn" data-playstyle="fast8" aria-pressed="false" aria-label="Lọc đội hình Fast 8">Fast 8</button>
+          <button type="button" class="chip-btn" data-playstyle="reroll" aria-pressed="false" aria-label="Lọc đội hình Reroll">Reroll</button>
+          <button type="button" class="chip-btn" data-playstyle="flex" aria-pressed="false" aria-label="Lọc đội hình Linh hoạt">Linh hoạt</button>
+        </div>
+      </div>
+
+      <div
+        id="tierListContainer"
+        class="tier-list-container"
+        role="region"
+        aria-label="Danh sách bài đấu phân chia theo từng bậc S A B C"
+      ></div>
+    </section>
+
+    <!-- Route /comp/<id>: Dedicated Full-Page Comp Guide -->
+    <section
+      id="panelCompDetail"
+      class="panel panel-comp-detail"
+      aria-label="Trang hướng dẫn chi tiết đội hình"
+      hidden
+    >
+      <div class="comp-detail-topbar">
+        <div class="comp-breadcrumb">
+          <a href="./tier-list" data-route="/tier-list" class="btn btn-sm" aria-label="Quay lại bảng xếp hạng Tier List">
+            ← Tier List
+          </a>
+          <span class="breadcrumb-sep" aria-hidden="true">/</span>
+          <span class="breadcrumb-current" id="compBreadcrumbName">Chi tiết bài đấu</span>
+        </div>
+        <div class="comp-actions">
+          <button
+            type="button"
+            id="compCopyLinkBtn"
+            class="btn btn-sm"
+            aria-label="Sao chép đường dẫn bài đấu này"
+          >
+            Sao chép link
+          </button>
+          <button
+            type="button"
+            id="compDetailPreviewBtn"
+            class="btn btn-sm btn-primary"
+            aria-label="Lắp thử đội hình này lên bàn cờ 4x7"
+          >
+            Lắp thử lên bàn cờ
+          </button>
+        </div>
+      </div>
+      <div id="compDetailContent" class="comp-detail-content"></div>
+    </section>
+
+    <!-- Route /builder — Panel 1: Tìm tướng, Trang bị & Tộc/Hệ -->
     <section
       id="panelCatalog"
       class="panel panel-catalog is-mobile-active"
@@ -455,7 +530,7 @@
       </div>
     </section>
 
-    <!-- Panel 2: Bàn cờ 4x7 & Vị trí -->
+    <!-- Route /builder — Panel 2: Bàn cờ 4x7 & Vị trí -->
     <section
       id="panelBoard"
       class="panel panel-board"
@@ -558,11 +633,11 @@
       <ul id="positioningTips" class="tips-list" aria-label="Gợi ý xếp vị trí tướng"></ul>
     </section>
 
-    <!-- Panel 3: Đội hình gợi ý -->
+    <!-- Route /builder — Panel 3: Đội hình gợi ý -->
     <section
       id="panelComps"
       class="panel panel-comps"
-      aria-label="Danh sách đội hình gợi ý theo tỷ lệ thắng"
+      aria-label="Danh sách đội hình gợi ý theo bàn cờ hiện tại"
     >
       <div class="panel-head">
         <h2 class="panel-title">Đội hình gợi ý</h2>
@@ -602,7 +677,7 @@
         </button>
       </div>
 
-      <p class="sort-note" id="compsSortNote">Sắp xếp theo Win Rate (tỷ lệ thắng) giảm dần</p>
+      <p class="sort-note" id="compsSortNote">Sắp xếp theo đánh giá &amp; Win Rate</p>
 
       <div
         id="compsList"
@@ -612,7 +687,7 @@
       ></div>
     </section>
 
-    <!-- Panel 4: Bản cập nhật mới nhất & Thay đổi trên PBE -->
+    <!-- Routes /patch-notes & /pbe: Bản cập nhật mới nhất & Thay đổi trên PBE -->
     <section
       id="panelChanges"
       class="panel panel-changes"
@@ -628,33 +703,30 @@
       </div>
 
       <div class="changes-subtabs-row">
-        <div class="changes-subtabs" role="tablist" aria-label="Chọn bảng thay đổi bản cập nhật chính thức hoặc PBE">
-          <button
-            type="button"
+        <div class="changes-subtabs" role="navigation" aria-label="Chuyển đổi giữa nhánh Bản cập nhật chính thức và nhánh PBE">
+          <a
+            href="./patch-notes"
             class="changes-subtab-btn"
-            role="tab"
             id="subtabPatchNotes"
+            data-route="/patch-notes"
             data-changes-tab="patch"
-            aria-selected="true"
-            aria-controls="changesGrid"
+            aria-current="page"
             aria-label="Xem ghi chú bản cập nhật chính thức mới nhất"
           >
             <span id="subtabPatchLabel">Bản cập nhật mới nhất</span>
             <span class="changes-tab-count" id="subtabPatchCount">0</span>
-          </button>
-          <button
-            type="button"
+          </a>
+          <a
+            href="./pbe"
             class="changes-subtab-btn"
-            role="tab"
             id="subtabPbeDiff"
+            data-route="/pbe"
             data-changes-tab="pbe"
-            aria-selected="false"
-            aria-controls="changesGrid"
             aria-label="Xem so sánh tự động 1:1 thay đổi trên máy chủ PBE"
           >
             <span id="subtabPbeLabel">Thay đổi trên PBE</span>
             <span class="changes-tab-count" id="subtabPbeCount">0</span>
-          </button>
+          </a>
         </div>
 
         <div class="changes-search-wrap">
@@ -697,49 +769,109 @@
         aria-label="Danh sách chi tiết các thay đổi phiên bản"
       ></div>
     </section>
+
+    <!-- Routes /player & /player/<region>/<name>-<tag>: Player Profile & AI Coach -->
+    <section
+      id="panelPlayer"
+      class="panel panel-player"
+      aria-label="Tra cứu tài khoản Riot ID, lịch sử đấu và phân tích AI Coach"
+      hidden
+    >
+      <div id="playerLandingCard" class="player-landing-card">
+        <div class="player-landing-head">
+          <h2 class="tier-list-title">Tra Cứu Hồ Sơ Riot#ID &amp; AI Coach</h2>
+          <p class="tier-list-subtitle">Nhập Riot ID để xem hạng hiện tại, phân bố thứ hạng, lịch sử đấu kèm lõi công nghệ, và đề xuất đội hình phù hợp lối chơi.</p>
+        </div>
+        <form class="player-page-form" id="playerPageSearchForm" role="search" aria-label="Tra cứu hồ sơ Riot ID trên trang Tra Cứu Acc">
+          <label for="playerPageRegion" class="sr-only">Chọn khu vực máy chủ</label>
+          <select id="playerPageRegion" class="player-region-select" aria-label="Chọn khu vực máy chủ">
+            <option value="vn" selected>VN</option>
+            <option value="auto">Tự động</option>
+            <option value="sg">SG</option>
+            <option value="kr">KR</option>
+            <option value="na">NA</option>
+            <option value="euw">EUW</option>
+            <option value="tw">TW</option>
+            <option value="jp">JP</option>
+            <option value="oce">OCE</option>
+          </select>
+          <label for="playerPageRiotInput" class="sr-only">Nhập Riot ID dạng Tên#Tag</label>
+          <input
+            type="search"
+            id="playerPageRiotInput"
+            class="search-input"
+            placeholder="Nhập Riot ID (vd: baokho#2811)…"
+            aria-label="Nhập Riot ID định dạng Tên#Tag"
+            autocomplete="off"
+          >
+          <button
+            type="submit"
+            class="btn btn-primary"
+            id="playerPageSubmitBtn"
+            aria-label="Bắt đầu tra cứu hồ sơ người chơi"
+          >
+            Phân tích ngay
+          </button>
+        </form>
+      </div>
+
+      <section
+        id="playerCoachSection"
+        class="player-coach-section"
+        aria-label="Kết quả phân tích thông số tài khoản, lịch sử đấu và gợi ý cải thiện"
+        hidden
+      >
+        <div class="player-coach-header">
+          <div class="player-identity" id="playerIdentity"></div>
+          <div class="player-coach-actions">
+            <button
+              type="button"
+              class="btn btn-sm"
+              id="copyPlayerLinkBtn"
+              aria-label="Sao chép đường dẫn hồ sơ người chơi này"
+            >
+              Sao chép link
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              id="refreshPlayerBtn"
+              aria-label="Cập nhật lại dữ liệu tài khoản này"
+            >
+              Cập nhật lại
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              id="closePlayerBtn"
+              aria-label="Xóa kết quả tài khoản hiện tại"
+            >
+              Tra cứu khác
+            </button>
+          </div>
+        </div>
+
+        <div id="playerCoachStatus" class="player-coach-status" role="status" aria-live="polite" hidden></div>
+
+        <div class="player-coach-grid" id="playerCoachBody">
+          <div class="coach-col">
+            <div class="coach-card" id="playerRanksCard"></div>
+            <div class="coach-card" id="playerMetricsCard"></div>
+          </div>
+          <div class="coach-col">
+            <div class="coach-card" id="playerTipsCard"></div>
+            <div class="coach-card" id="playerRecsCard"></div>
+          </div>
+          <div class="coach-col coach-col-matches">
+            <div class="coach-card" id="playerMatchesCard"></div>
+          </div>
+        </div>
+      </section>
+    </section>
   </main>
 
   <!-- Rich Champion Tooltip -->
   <div id="champTooltip" class="champ-tooltip" role="tooltip" hidden></div>
-
-  <!-- Accessible Comp Detail Modal -->
-  <div
-    id="compModal"
-    class="modal-backdrop"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="modalTitle"
-    hidden
-  >
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span id="modalTierBadge" class="tier-badge">S</span>
-          <h2 id="modalTitle" class="modal-title">Chi tiết đội hình</h2>
-          <span id="modalMatchPill" class="match-pill"></span>
-        </div>
-        <div class="comp-actions">
-          <button
-            type="button"
-            id="modalPreviewBtn"
-            class="btn btn-sm btn-primary"
-            aria-label="Lắp thử đội hình này lên bàn cờ"
-          >
-            Lắp thử
-          </button>
-          <button
-            type="button"
-            id="closeModalBtn"
-            class="btn btn-sm"
-            aria-label="Đóng cửa sổ chi tiết đội hình"
-          >
-            Đóng ✕
-          </button>
-        </div>
-      </div>
-      <div id="modalBody" class="modal-body"></div>
-    </div>
-  </div>
 
   <script defer src="./app.js"></script>
 </body>

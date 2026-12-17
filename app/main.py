@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from scripts.verify_assets import verify_assets_integrity
@@ -450,14 +450,40 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         )
 
     web_dir: Path = cfg.web_dir
+    index_html = web_dir / "index.html"
     guide_html = web_dir / "tft-live-guide.html"
     static_dir = web_dir / "static"
+
+    def _serve_spa_html() -> HTMLResponse:
+        if not index_html.is_file():
+            raise HTTPException(404, "index.html not found")
+        raw = index_html.read_text(encoding="utf-8")
+        if "<base " not in raw.lower() and "<head>" in raw:
+            raw = raw.replace("<head>", '<head>\n  <base href="/">', 1)
+        return HTMLResponse(content=raw, media_type="text/html; charset=utf-8")
 
     @application.get("/tft-live-guide.html", include_in_schema=False)
     async def serve_guide_html() -> FileResponse:
         if not guide_html.is_file():
             raise HTTPException(404, "tft-live-guide.html not found")
         return FileResponse(guide_html, media_type="text/html; charset=utf-8")
+
+    @application.get("/tier-list", include_in_schema=False)
+    @application.get("/tier-list/", include_in_schema=False)
+    @application.get("/builder", include_in_schema=False)
+    @application.get("/builder/", include_in_schema=False)
+    @application.get("/patch-notes", include_in_schema=False)
+    @application.get("/patch-notes/", include_in_schema=False)
+    @application.get("/pbe", include_in_schema=False)
+    @application.get("/pbe/", include_in_schema=False)
+    @application.get("/player", include_in_schema=False)
+    @application.get("/player/", include_in_schema=False)
+    @application.get("/player/{rest:path}", include_in_schema=False)
+    @application.get("/comp/{comp_id}", include_in_schema=False)
+    @application.get("/comp/{comp_id}/", include_in_schema=False)
+    async def serve_spa_route(comp_id: str | None = None, rest: str | None = None) -> HTMLResponse:
+        _ = (comp_id, rest)
+        return _serve_spa_html()
 
     if static_dir.is_dir():
         application.mount("/static", StaticFiles(directory=static_dir), name="static")

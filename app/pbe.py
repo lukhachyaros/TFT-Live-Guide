@@ -745,8 +745,8 @@ async def _compute_ddragon_prev_to_latest_diff(
                 id=iid, category=eff_cat, name=name_vi, name_en=name_en, name_vi=name_vi,
                 icon_url=icon, online_icon_url=online, change_type="removed",
                 tier=cat_obj.category if cat_obj else None,
-                notes_vi=[f"Đã bị loại bỏ khỏi DDragon {dd_latest}"],
-                notes_en=[f"Removed in DDragon {dd_latest}"],
+                notes_vi=["Đã bị loại bỏ trong bản cập nhật mới"],
+                notes_en=["Removed in this patch"],
                 diffs=[DiffField(field="status", label="Trạng thái", before=name_vi, after=None, direction="removed")],
             )
         elif p_en is not None and c_en is not None:

@@ -5,3 +5,10 @@ __pycache__/
 data/snapshots/
 .DS_Store
 web/data/
+web/tier-list/
+web/builder/
+web/patch-notes/
+web/pbe/
+web/player/
+web/comp/
+

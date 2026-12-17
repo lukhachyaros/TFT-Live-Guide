@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TFT Live Guide — Đang chuyển hướng…</title>
+  <script>
+    (function () {
+      var loc = window.location;
+      var host = (loc.hostname || "").toLowerCase();
+      var segs = loc.pathname.split("/").filter(Boolean);
+      var base = host.endsWith(".github.io") && segs.length > 0 ? "/" + segs[0] + "/" : "/";
+      var rel = loc.pathname.startsWith(base) ? loc.pathname.slice(base.length) : loc.pathname.replace(/^\/+/, "");
+      var fullRoute = "/" + rel + (loc.search || "") + (loc.hash || "");
+      loc.replace(base + "?__route=" + encodeURIComponent(fullRoute));
+    })();
+  </script>
+</head>
+<body>
+  <main>
+    <p>Đang chuyển hướng đến TFT Live Guide…</p>
+  </main>
+</body>
+</html>

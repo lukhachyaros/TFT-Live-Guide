@@ -307,10 +307,12 @@ def main() -> int:
     if force_live:
         _write_json(cfg.comps_file, comps_payload, pretty=True)
 
+    generated_routes = _generate_static_route_pages(cfg.web_dir, comps_list, patch)
+
     pn_total = pbe_changes.patch_notes.summary.get("total", 0) if pbe_changes else 0
     pbe_total = pbe_changes.pbe_diff.summary.get("total", 0) if pbe_changes else 0
     print(
-        f"Generated web/data/ for Set {catalog.set} ({catalog.set_name}, Live Patch {patch} / "
+        f"Generated web/data/ + {generated_routes} static route pages for Set {catalog.set} ({catalog.set_name}, Live Patch {patch} / "
         f"{catalog.live_version}, PBE {health_payload['pbe_version']}, DD {catalog.ddragon_version}): "
         f"{len(catalog.champions)} champions, {len(catalog.traits)} traits, "
         f"{len(catalog.items)} items, {len(catalog.augments)} augments, "
@@ -318,6 +320,75 @@ def main() -> int:
         f"(assets_verified={assets_ok})"
     )
     return 0
+
+
+def _rewrite_relative_assets(html_text: str, depth: int) -> str:
+    """Adjust relative asset and top-route paths for nested static route entry pages."""
+    prefix = "../" * depth
+    out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css"')
+    out = out.replace('src="./app.js"', f'src="{prefix}app.js"')
+    for slug in ("tier-list", "builder", "patch-notes", "pbe", "player"):
+        out = out.replace(f'href="./{slug}"', f'href="{prefix}{slug}"')
+    return out
+
+
+def _replace_title(html_text: str, title: str) -> str:
+    import html as html_lib
+    import re
+
+    safe_title = html_lib.escape(title, quote=False)
+    return re.sub(r"<title>.*?</title>", f"<title>{safe_title}</title>", html_text, count=1, flags=re.DOTALL)
+
+
+def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]], patch: str) -> int:
+    """Materialize real HTTP 200 entry HTML pages for GitHub Pages multi-route navigation."""
+    index_path = web_dir / "index.html"
+    if not index_path.is_file():
+        return 0
+    base_html = index_path.read_text(encoding="utf-8")
+
+    top_routes: list[tuple[str, str]] = [
+        ("tier-list", f"Tier List Đội Hình TFT Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("builder", f"Bàn Cờ 4x7 & Gợi Ý Đội Hình Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("patch-notes", f"Bản Cập Nhật TFT {patch} — TFT Live Guide"),
+        ("pbe", "Cập Nhật PBE TFT Set 19 — TFT Live Guide"),
+        ("player", "Tra Cứu Riot#ID & AI Coach TFT Set 19 — TFT Live Guide"),
+    ]
+    count = 0
+    for route_slug, title in top_routes:
+        out_file = web_dir / route_slug / "index.html"
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_html = _replace_title(_rewrite_relative_assets(base_html, depth=1), title)
+        out_file.write_text(out_html, encoding="utf-8")
+        count += 1
+
+    # Generate direct HTTP 200 guide pages for every comp (/comp/<id>/)
+    comp_root = web_dir / "comp"
+    comp_root.mkdir(parents=True, exist_ok=True)
+    valid_slugs: set[str] = set()
+    for comp in comps_list:
+        raw_id = str(comp.get("id") or "").strip()
+        if not raw_id or "/" in raw_id or "\\" in raw_id or ".." in raw_id:
+            continue
+        valid_slugs.add(raw_id)
+        comp_name = str(comp.get("name") or raw_id).strip()
+        comp_tier = str(comp.get("tier") or "").strip().upper()
+        tier_prefix = f"[Tier {comp_tier}] " if comp_tier else ""
+        comp_title = f"{tier_prefix}{comp_name} — Hướng Dẫn Đội Hình TFT Patch {patch}"
+        out_file = comp_root / raw_id / "index.html"
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_html = _replace_title(_rewrite_relative_assets(base_html, depth=2), comp_title)
+        out_file.write_text(out_html, encoding="utf-8")
+        count += 1
+
+    # Prune stale comp folders if a comp was removed in a newer patch
+    for child in comp_root.iterdir():
+        if child.is_dir() and child.name not in valid_slugs:
+            import shutil
+
+            shutil.rmtree(child, ignore_errors=True)
+
+    return count
 
 
 if __name__ == "__main__":

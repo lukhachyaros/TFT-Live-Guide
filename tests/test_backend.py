@@ -1889,6 +1889,61 @@ class StaticCodeHygieneTests(unittest.TestCase):
         self.assertEqual(violations, [], "Static hygiene violations:\n" + "\n".join(violations))
 
 
+class MultiRouteAndTierListTests(unittest.TestCase):
+    """Verify multi-branch SPA routing, hidden data source UI, and TFT Academy Tier List structure."""
+
+    def test_spa_routes_serve_html_with_root_base_href(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            for route in (
+                "/tier-list",
+                "/tier-list/",
+                "/builder",
+                "/patch-notes",
+                "/pbe",
+                "/player",
+                "/player/vn/baokho~2811",
+                "/comp/ve-si-kennen",
+                "/comp/ve-si-kennen/",
+            ):
+                resp = client.get(route)
+                self.assertEqual(resp.status_code, 200, f"Route {route} failed")
+                self.assertIn("text/html", resp.headers.get("content-type", ""))
+                self.assertIn('<base href="/">', resp.text, f"Route {route} missing <base href='/'>")
+                self.assertIn('id="panelTierList"', resp.text)
+                self.assertIn('id="panelCompDetail"', resp.text)
+
+    def test_ui_hides_data_source_panels_and_tags(self) -> None:
+        index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for forbidden in (
+            "healthPopover",
+            "healthSourcesList",
+            "Trạng thái nguồn dữ liệu",
+            "Nguồn dữ liệu &amp; Công thức",
+            "Nguồn đóng góp:",
+            'class="source-tag"',
+            "OP.GG và MetaTFT",
+        ):
+            self.assertNotIn(forbidden, index_html, f"Found visible source UI {forbidden!r} in index.html")
+            self.assertNotIn(forbidden, app_js, f"Found visible source UI {forbidden!r} in app.js")
+
+    def test_static_404_and_generated_route_pages(self) -> None:
+        fallback_404 = ROOT / "web" / "404.html"
+        self.assertTrue(fallback_404.is_file(), "Missing web/404.html GitHub Pages SPA redirector")
+        text_404 = fallback_404.read_text(encoding="utf-8")
+        self.assertIn("__route=", text_404)
+        self.assertNotIn("http://", text_404)
+        self.assertNotIn("https://", text_404)
+
+        for slug in ("tier-list", "builder", "patch-notes", "pbe", "player"):
+            page = ROOT / "web" / slug / "index.html"
+            if page.is_file():
+                body = page.read_text(encoding="utf-8")
+                self.assertIn('href="../styles.css"', body)
+                self.assertIn('src="../app.js"', body)
+
+
 class PlayerProfileAndCoachTests(unittest.TestCase):
     """Verify Riot#ID validation, live baokho#2811 lookup, and multi-match coaching analysis."""
 

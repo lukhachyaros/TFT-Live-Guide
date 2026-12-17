@@ -617,6 +617,12 @@ def main() -> int:
     errors.extend(audit_html_file(index_path))
     errors.extend(audit_html_file(guide_path))
     errors.extend(audit_js_file(js_path, css_path))
+    fallback_404 = WEB_DIR / "404.html"
+    if fallback_404.exists():
+        content_404 = fallback_404.read_text(encoding="utf-8")
+        for url in EXTERNAL_URL_RE.findall(content_404):
+            if not url.startswith(SVG_NS_URL):
+                errors.append(f"404.html: external URL disallowed: {url}")
 
     if index_path.exists() and guide_path.exists():
         if index_path.read_text(encoding="utf-8") != guide_path.read_text(encoding="utf-8"):
