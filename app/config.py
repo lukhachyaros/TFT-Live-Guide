@@ -67,6 +67,8 @@ class Settings:
     pbe_ttl_seconds: int = field(default_factory=lambda: _env_int("PBE_TTL_SECONDS", 3600))
     auto_sync_interval_sec: int = field(default_factory=lambda: _env_int("AUTO_SYNC_INTERVAL_SEC", 900))
     player_cache_ttl_seconds: int = field(default_factory=lambda: _env_int("PLAYER_CACHE_TTL_SECONDS", 300))
+    live_match_cache_ttl_seconds: int = field(default_factory=lambda: _env_int("LIVE_MATCH_CACHE_TTL_SECONDS", 25))
+    riot_api_key: str | None = field(default_factory=lambda: _env_optional_str("RIOT_API_KEY"))
     gemini_api_key: str | None = field(default_factory=lambda: _env_optional_str("GEMINI_API_KEY"))
     source_timeout_seconds: float = field(default_factory=lambda: _env_float("SOURCE_TIMEOUT_SECONDS", 15.0))
     rate_limit_seconds: float = field(default_factory=lambda: _env_float("RATE_LIMIT_SECONDS", 1.0))

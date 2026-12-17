@@ -2250,6 +2250,102 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                 for online_icon in u.item_online_icons:
                     self.assertTrue(online_icon.startswith(TRUSTED_ONLINE_CDN_PREFIXES))
 
+    def test_live_match_scout_endpoint_and_lobby_builder(self) -> None:
+        from app.player import build_live_match_response, estimate_tft_stage
+
+        # 1. Stage estimation pacing
+        self.assertIn("1-1", estimate_tft_stage(30))
+        self.assertIn("2-1", estimate_tft_stage(180))
+        self.assertIn("4-1", estimate_tft_stage(900))
+        self.assertIn("6-1", estimate_tft_stage(1650))
+
+        # 2. Endpoint gracefully reports riot_key_required when RIOT_API_KEY is unset
+        cfg = Settings.from_env()
+        cfg.riot_api_key = None
+        application = create_app(cfg)
+        with TestClient(application) as client:
+            resp = client.get("/api/player/live", params={"riot_id": "Iplay2134#1737", "region": "vn"})
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            self.assertEqual(body["status"], "riot_key_required")
+            self.assertFalse(body["in_game"])
+            self.assertFalse(body["riot_api_configured"])
+
+        # 3. Deterministic 8-player Spectator v5 lobby scout builder (incl. Streamer Mode + contention)
+        catalog = load_static_snapshot()
+        comp_kda = Comp(
+            id="kda-ahri",
+            name="K/DA Ahri",
+            tier="S",
+            avg_placement=3.7,
+            top4_rate=60.0,
+            win_rate=16.0,
+            pick_rate=1.2,
+            champions=["DA_19_Ahri", "DA_Neeko19", "DA_Lillia19", "DA_Seraphine19_Indie"],
+            core_items={"DA_19_Ahri": ["DA_SpearOfShojin"]},
+            augments_suggested=[],
+            early_game="K/DA opener",
+            level_up_plan=[],
+            traits=[],
+            source="test",
+            sources=["test"],
+            fetched_at="2026-12-17T00:00:00Z",
+        )
+        active_game = {
+            "gameId": 9988776655,
+            "gameQueueConfigId": 1100,
+            "gameStartTime": 1_760_000_000_000,
+            "gameLength": 870,
+            "participants": [
+                {"puuid": "p-focus", "riotId": "Iplay2134#1737", "profileIconId": 4860, "teamId": 100},
+                {"puuid": "p-opp1", "riotId": "ChallengerOne#VN2", "profileIconId": 29, "teamId": 100},
+                {"puuid": "p-opp2", "riotId": "FlexPlayer#VN2", "profileIconId": 29, "teamId": 100},
+                {"puuid": "", "riotId": "", "profileIconId": 29, "teamId": 100},
+            ],
+        }
+        kda_mt_profile = {
+            "ranked": {"rating_text": "DIAMOND II 45 LP", "rating_numeric": 2645},
+            "matches": [
+                {
+                    "placement": 2,
+                    "summary": {
+                        "units": [
+                            {"character_id": "DA_19_Ahri", "tier": 2, "itemNames": ["DA_SpearOfShojin", "DA_JeweledGauntlet"]},
+                            {"character_id": "DA_Neeko19", "tier": 2, "itemNames": ["DA_WarmogsArmor"]},
+                            {"character_id": "DA_Lillia19", "tier": 2, "itemNames": []},
+                        ]
+                    },
+                }
+                for _ in range(5)
+            ],
+        }
+        live_res = build_live_match_response(
+            active_game,
+            participant_profiles={"p-focus": kda_mt_profile, "p-opp1": kda_mt_profile},
+            comps=[comp_kda],
+            catalog=catalog,
+            region="vn",
+            platform="VN2",
+            focus_riot_id="Iplay2134#1737",
+            focus_puuid="p-focus",
+            now_epoch_sec=1_760_000_920.0,
+        )
+        self.assertTrue(live_res.in_game)
+        self.assertEqual(live_res.status, "in_game")
+        self.assertEqual(len(live_res.participants), 4)
+        self.assertTrue(live_res.participants[0].is_focused_player)
+        self.assertEqual(live_res.participants[0].riot_id, "Iplay2134#1737")
+        self.assertTrue(any(pt.is_streamer_mode for pt in live_res.participants))
+        self.assertTrue(any(c.comp_name == "K/DA Ahri" and c.contesters == 2 for c in live_res.contested_comps))
+        self.assertTrue(any(u.champion_id == "DA_19_Ahri" and u.contesters == 2 for u in live_res.contested_units))
+        self.assertIn("4-1", live_res.estimated_stage)
+
+        # 4. Frontend wiring check for Spectator 4x7 & Auto-Watch containers
+        html_body = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="watchPlayerBtn"', html_body)
+        self.assertIn('id="playerLiveMatchCard"', html_body)
+        self.assertIn('id="playerSpectatorCard"', html_body)
+
 
 class EmblemAdvisorTests(unittest.TestCase):
     """Verify unlimited emblem advisor endpoints, TFT holder rules, vertical focus, and Builder integration."""

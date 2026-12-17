@@ -1051,6 +1051,15 @@
           <div class="player-coach-actions">
             <button
               type="button"
+              class="btn btn-sm btn-watch-live"
+              id="watchPlayerBtn"
+              aria-pressed="false"
+              aria-label="Bật hoặc tắt chế độ tự động theo dõi trận đấu của người chơi này"
+            >
+              Theo dõi trận
+            </button>
+            <button
+              type="button"
               class="btn btn-sm"
               id="copyPlayerLinkBtn"
               aria-label="Sao chép đường dẫn hồ sơ người chơi này"
@@ -1082,6 +1091,15 @@
           <div id="playerAlternativesBar" class="player-alternatives-bar" role="region" aria-label="Các tài khoản khác trùng tên" hidden></div>
 
           <div id="playerQueueTabs" class="player-queue-tabs" role="tablist" aria-label="Lọc thống kê theo chế độ chơi"></div>
+
+          <section class="coach-card player-live-card" id="playerLiveMatchCard" aria-label="Trạng thái trận đang đánh và theo dõi lobby"></section>
+
+          <section
+            class="coach-card player-spectator-card"
+            id="playerSpectatorCard"
+            aria-label="Trình xem bàn cờ 4x7 kiểu Spectator cho 8 nhà trong lobby"
+            hidden
+          ></section>
 
           <div class="player-band player-band-top">
             <div class="coach-card player-hero-card" id="playerHeroRankCard"></div>

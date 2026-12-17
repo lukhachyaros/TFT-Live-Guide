@@ -548,6 +548,7 @@ class PlayerAnalysisResponse(BaseModel):
     """Full player profile, match history, playstyle diagnosis, and coaching payload."""
 
     found: bool = True
+    puuid: str = ""
     riot_id: str
     game_name: str
     tag_line: str
@@ -577,6 +578,76 @@ class PlayerAnalysisResponse(BaseModel):
     recommended_comps: list[PlayerCompRecommendation] = Field(default_factory=list)
     matches: list[PlayerMatch] = Field(default_factory=list)
     coach_method: str
+
+
+class LiveLobbyContestedComp(BaseModel):
+    """Composition frequently played by multiple opponents in an active live lobby."""
+
+    comp_id: str = ""
+    comp_name: str
+    tier: str = ""
+    contesters: int = 0
+    players: list[str] = Field(default_factory=list)
+
+
+class LiveLobbyContestedUnit(BaseModel):
+    """Carry/core champion likely contested across the active 8-player lobby."""
+
+    champion_id: str
+    champion_name: str
+    cost: int = 1
+    icon_url: str = ""
+    online_icon_url: str = ""
+    contesters: int = 0
+    players: list[str] = Field(default_factory=list)
+
+
+class LiveLobbyPlayer(BaseModel):
+    """Scouted participant inside an active in-progress TFT match."""
+
+    puuid: str = ""
+    riot_id: str
+    game_name: str
+    tag_line: str = ""
+    region: str = "vn"
+    team_id: int = 0
+    profile_icon_id: int = 29
+    profile_icon_url: str = ""
+    is_focused_player: bool = False
+    is_streamer_mode: bool = False
+    rank_text: str = ""
+    rank_tier: str = ""
+    avg_placement: float | None = None
+    top4_rate: float | None = None
+    recent_games: int = 0
+    playstyle_badge: str = ""
+    likely_comps: list[str] = Field(default_factory=list)
+    favorite_units: list[MatchUnit] = Field(default_factory=list)
+
+
+class LiveMatchResponse(BaseModel):
+    """Live TFT match status and 8-player lobby scout payload from Riot spectator-tft-v5."""
+
+    status: Literal["in_game", "not_in_game", "riot_key_required", "unavailable"] = "not_in_game"
+    in_game: bool = False
+    riot_api_configured: bool = False
+    checked_at: str = ""
+    region: str = "vn"
+    platform: str = "VN2"
+    riot_id: str = ""
+    puuid: str = ""
+    game_id: str = ""
+    queue_id: int = 0
+    queue_name: str = ""
+    game_start_time: int = 0
+    elapsed_seconds: int = 0
+    elapsed_label: str = ""
+    estimated_stage: str = ""
+    lobby_avg_rating: str = ""
+    participants: list[LiveLobbyPlayer] = Field(default_factory=list)
+    contested_comps: list[LiveLobbyContestedComp] = Field(default_factory=list)
+    contested_units: list[LiveLobbyContestedUnit] = Field(default_factory=list)
+    note: str = ""
 
 
 class EmblemInfo(BaseModel):
@@ -707,6 +778,10 @@ __all__ = [
     "HealthResponse",
     "Item",
     "LevelStep",
+    "LiveLobbyContestedComp",
+    "LiveLobbyContestedUnit",
+    "LiveLobbyPlayer",
+    "LiveMatchResponse",
     "MatchDetailResponse",
     "MatchLobbyParticipant",
     "MatchTrait",

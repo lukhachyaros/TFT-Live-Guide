@@ -482,6 +482,16 @@
     expandedMatchIds: new Set(),
     matchDetailLoadingIds: new Set(),
     matchDetailErrors: new Map(),
+    liveMatchData: null,
+    isLiveMatchLoading: false,
+    liveWatchActive: false,
+    liveWatchCountdown: 45,
+    liveWatchChecking: false,
+    liveWatchNewMatchAlert: null,
+    liveMatchElapsedBaseSec: 0,
+    liveMatchFetchedAtMs: 0,
+    spectatorMatchId: null,
+    spectatorPlayerIdx: 0,
   };
 
   let suggestTimer = null;
@@ -489,6 +499,7 @@
   let emblemAbortController = null;
   let playerSuggestTimer = null;
   let playerSuggestReqSeq = 0;
+  let liveWatchTickTimer = null;
   let dragSession = null;
   let suppressNextClickUntil = 0;
   let autoSyncTimer = null;
@@ -650,6 +661,7 @@
     pagePlayerSuggest: document.getElementById("pagePlayerSuggest"),
     playerPageSubmitBtn: document.getElementById("playerPageSubmitBtn"),
     playerQuickExamples: document.getElementById("playerQuickExamples"),
+    watchPlayerBtn: document.getElementById("watchPlayerBtn"),
     copyPlayerLinkBtn: document.getElementById("copyPlayerLinkBtn"),
     playerCoachSection: document.getElementById("playerCoachSection"),
     playerIdentity: document.getElementById("playerIdentity"),
@@ -659,6 +671,8 @@
     playerCoachBody: document.getElementById("playerCoachBody"),
     playerAlternativesBar: document.getElementById("playerAlternativesBar"),
     playerQueueTabs: document.getElementById("playerQueueTabs"),
+    playerLiveMatchCard: document.getElementById("playerLiveMatchCard"),
+    playerSpectatorCard: document.getElementById("playerSpectatorCard"),
     playerHeroRankCard: document.getElementById("playerHeroRankCard"),
     playerRecent20Card: document.getElementById("playerRecent20Card"),
     playerLpChartCard: document.getElementById("playerLpChartCard"),
@@ -14370,6 +14384,7 @@
     const topTier = ranks[0]?.tier || null;
     return {
       found: true,
+      puuid: String(summoner.puuid || ""),
       riot_id: `${gName}#${gTag}`,
       game_name: gName,
       tag_line: gTag,
@@ -15673,6 +15688,10 @@
         .join("");
     }
 
+    syncWatchPlayerButton();
+    renderLiveMatchCard(p);
+    renderSpectatorTheaterCard(p);
+
     // Band 1A: Hero Rank Crest Card + 2x3 KPIs + Top Carry Banner
     if (dom.playerHeroRankCard) {
       const tierEn = primaryRank?.tier ? String(primaryRank.tier).toUpperCase() : "";
@@ -16031,6 +16050,15 @@
                   <div class="comp-actions">
                     <button
                       type="button"
+                      class="btn btn-sm btn-spectate-match ${state.spectatorMatchId === m.id ? "is-active" : ""}"
+                      data-spectate-match="${escapeHtml(m.id)}"
+                      aria-pressed="${state.spectatorMatchId === m.id ? "true" : "false"}"
+                      aria-label="Mở trình xem bàn cờ 4x7 kiểu Spectator đủ 8 nhà cho trận hạng ${escapeHtml(m.placement)}"
+                    >
+                      Ngắm bàn cờ 4×7
+                    </button>
+                    <button
+                      type="button"
                       class="btn btn-sm btn-match-detail-toggle"
                       data-toggle-match-detail="${escapeHtml(m.id)}"
                       aria-expanded="${isExpanded ? "true" : "false"}"
@@ -16210,33 +16238,51 @@
         units.sort((a, b) => b.items.length - a.items.length || b.cost - a.cost || b.star - a.star || a.name.localeCompare(b.name));
         const avgStar = units.length ? Math.round((starSum / units.length) * 100) / 100 : 1.0;
 
-        const unitEmblemCounts = new Map();
-        for (const u of units) {
-          for (const iid of u.items || []) {
-            const it = resolveItem(iid);
-            if (it && isEmblemItemClient(it)) {
-              const tr = resolveEmblemTraitClient(it);
-              if (tr) unitEmblemCounts.set(tr.id, (unitEmblemCounts.get(tr.id) || 0) + 1);
+        const rawActiveTraits = (Array.isArray(rp.traits) ? rp.traits : [])
+          .filter((rt) => rt && typeof rt === "object" && (Number(rt.tier_current || 0) > 0 || Number(rt.style || 0) > 0))
+          .sort((a, b) => Number(b.style || 0) - Number(a.style || 0) || Number(b.num_units || 0) - Number(a.num_units || 0))
+          .map((rt) => {
+            const rawKey = String(rt.name || "");
+            const trMeta = resolveTrait(rawKey);
+            return {
+              id: trMeta ? trMeta.id : rawKey,
+              name: trMeta ? traitDisplayName(trMeta) : rawKey,
+              count: Number(rt.num_units || 1),
+              style: Number(rt.style || rt.tier_current || 1),
+              icon_url: trMeta?.icon_url || "",
+              online_icon_url: trMeta?.online_icon_url || "",
+            };
+          });
+        let computedTraits = rawActiveTraits;
+        if (!computedTraits.length) {
+          const unitEmblemCounts = new Map();
+          for (const u of units) {
+            for (const iid of u.items || []) {
+              const it = resolveItem(iid);
+              if (it && isEmblemItemClient(it)) {
+                const tr = resolveEmblemTraitClient(it);
+                if (tr) unitEmblemCounts.set(tr.id, (unitEmblemCounts.get(tr.id) || 0) + 1);
+              }
             }
           }
+          const computedTraitRows = unitEmblemCounts.size
+            ? computeTraitsWithEmblemsClient(unitIds, unitEmblemCounts)
+            : computeLocalTraits(unitIds, false);
+          computedTraits = computedTraitRows
+            .filter((t) => t.active_breakpoint != null)
+            .map((t) => ({
+              id: t.id,
+              name: t.name,
+              count: t.count,
+              style: t.breakpoints && t.active_breakpoint >= t.breakpoints[t.breakpoints.length - 1] ? 3 : 2,
+              icon_url: t.icon_url || "",
+              online_icon_url: t.online_icon_url || "",
+            }));
         }
-        const computedTraitRows = unitEmblemCounts.size
-          ? computeTraitsWithEmblemsClient(unitIds, unitEmblemCounts)
-          : computeLocalTraits(unitIds, false);
-        const computedTraits = computedTraitRows
-          .filter((t) => t.active_breakpoint != null)
-          .map((t) => ({
-            id: t.id,
-            name: t.name,
-            count: t.count,
-            style: t.breakpoints && t.active_breakpoint >= t.breakpoints[t.breakpoints.length - 1] ? 3 : 2,
-            icon_url: t.icon_url || "",
-            online_icon_url: t.online_icon_url || "",
-          }));
 
         let bestComp = null;
         let bestOverlap = 0;
-        for (const comp of state.comps || []) {
+        for (const comp of state.baseComps || []) {
           const cSet = new Set(comp.champions || []);
           let overlap = 0;
           for (const uid of unitIds) if (cSet.has(uid)) overlap += 1;
@@ -16433,6 +16479,1090 @@
     } else {
       renderPlayerCoach();
     }
+  }
+
+  // ==========================================================================
+  // Live Match Scout (Riot Spectator v5) + Auto-Watch + 8-Player 4x7 Spectator
+  // ==========================================================================
+  const LIVE_WATCH_POLL_SEC = 45;
+
+  function estimateTftStageClient(elapsedSeconds) {
+    const sec = Math.max(0, Math.round(Number(elapsedSeconds) || 0));
+    if (sec < 90) return "Vòng 1-1 ~ 1-3 (Mở màn)";
+    if (sec < 240) return "Vòng 2-1 ~ 2-3 (Lõi 1)";
+    if (sec < 420) return "Vòng 2-4 ~ 2-7 (Chợ & Quái)";
+    if (sec < 630) return "Vòng 3-1 ~ 3-3 (Lõi 2)";
+    if (sec < 810) return "Vòng 3-4 ~ 3-7 (Giữa trận)";
+    if (sec < 1050) return "Vòng 4-1 ~ 4-3 (Lõi 3 · Roll Lv.8)";
+    if (sec < 1260) return "Vòng 4-4 ~ 4-7 (Chốt khung)";
+    if (sec < 1560) return "Vòng 5-1 ~ 5-6 (Cuối trận)";
+    if (sec < 1860) return "Vòng 6-1 ~ 6-6 (Top 4)";
+    return "Vòng 7-1+ (Chung kết)";
+  }
+
+  function formatRelativeTimeAgoClient(isoText) {
+    if (!isoText) return "";
+    const dt = new Date(isoText);
+    if (Number.isNaN(dt.getTime())) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+    if (diffSec < 60) return "vừa xong";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins} phút trước`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} giờ trước`;
+    const days = Math.floor(hours / 24);
+    return `${days} ngày trước`;
+  }
+
+  function currentLiveElapsedSeconds() {
+    if (!state.liveMatchData || !state.liveMatchData.in_game) return 0;
+    const base = Number(state.liveMatchElapsedBaseSec || state.liveMatchData.elapsed_seconds || 0);
+    const delta = state.liveMatchFetchedAtMs ? Math.max(0, Math.floor((Date.now() - state.liveMatchFetchedAtMs) / 1000)) : 0;
+    return base + delta;
+  }
+
+  function syncWatchPlayerButton() {
+    const btn = dom.watchPlayerBtn;
+    if (!btn) return;
+    if (state.liveWatchActive) {
+      btn.classList.add("is-watching");
+      btn.setAttribute("aria-pressed", "true");
+      btn.innerHTML = `<span class="live-pulse-dot" aria-hidden="true"></span><span>${
+        state.liveWatchChecking ? "Đang kiểm tra…" : `Đang theo dõi · ${state.liveWatchCountdown}s`
+      }</span>`;
+    } else {
+      btn.classList.remove("is-watching");
+      btn.setAttribute("aria-pressed", "false");
+      btn.textContent = "Theo dõi trận";
+    }
+  }
+
+  function stopLiveWatch({ keepLiveData = false } = {}) {
+    state.liveWatchActive = false;
+    state.liveWatchChecking = false;
+    state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+    if (!keepLiveData) {
+      state.liveMatchData = null;
+      state.isLiveMatchLoading = false;
+      state.liveWatchNewMatchAlert = null;
+      state.liveMatchElapsedBaseSec = 0;
+      state.liveMatchFetchedAtMs = 0;
+    }
+    if (liveWatchTickTimer && !(state.liveMatchData && state.liveMatchData.in_game)) {
+      window.clearInterval(liveWatchTickTimer);
+      liveWatchTickTimer = null;
+    }
+    syncWatchPlayerButton();
+  }
+
+  function ensureLiveTickerRunning() {
+    if (liveWatchTickTimer) return;
+    liveWatchTickTimer = window.setInterval(() => {
+      if (state.activeRoute !== "player" || !state.playerAnalysis) {
+        if (!state.liveWatchActive) {
+          window.clearInterval(liveWatchTickTimer);
+          liveWatchTickTimer = null;
+        }
+        return;
+      }
+
+      if (state.liveMatchData && state.liveMatchData.in_game) {
+        const elapsed = currentLiveElapsedSeconds();
+        const clockEl = document.getElementById("liveMatchClockVal");
+        if (clockEl) clockEl.textContent = formatDurationMmSs(elapsed);
+        const stageEl = document.getElementById("liveMatchStageVal");
+        if (stageEl) stageEl.textContent = estimateTftStageClient(elapsed);
+      }
+
+      if (state.liveWatchActive && !state.liveWatchChecking) {
+        if (document.hidden) return;
+        state.liveWatchCountdown = Math.max(0, (state.liveWatchCountdown || 1) - 1);
+        syncWatchPlayerButton();
+        const barCd = document.getElementById("liveWatchBarCountdown");
+        if (barCd) barCd.textContent = `${state.liveWatchCountdown}s`;
+        if (state.liveWatchCountdown <= 0) {
+          pollLiveWatchCycle();
+        }
+      } else if (!state.liveWatchActive && !(state.liveMatchData && state.liveMatchData.in_game)) {
+        window.clearInterval(liveWatchTickTimer);
+        liveWatchTickTimer = null;
+      }
+    }, 1000);
+  }
+
+  async function fetchLiveMatchForCurrentPlayer({ refresh = false, silent = false } = {}) {
+    const p = state.playerAnalysis;
+    if (!p || !p.riot_id) return null;
+    const expectedRiotId = p.riot_id;
+
+    if (state.staticMode) {
+      state.liveMatchData = {
+        status: "static_mode",
+        in_game: false,
+        riot_api_configured: false,
+        checked_at: new Date().toISOString(),
+        region: p.region || "vn",
+        riot_id: p.riot_id,
+      };
+      state.isLiveMatchLoading = false;
+      if (!silent) renderLiveMatchCard(p);
+      return state.liveMatchData;
+    }
+
+    if (!silent) {
+      state.isLiveMatchLoading = true;
+      renderLiveMatchCard(p);
+    }
+
+    try {
+      const qs = new URLSearchParams({
+        riot_id: p.riot_id,
+        region: p.region || state.lastSearchedRegion || "vn",
+        refresh: refresh ? "true" : "false",
+      });
+      if (p.puuid) qs.set("puuid", p.puuid);
+      const data = await fetchJson(`/api/player/live?${qs.toString()}`);
+      if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return null;
+      state.liveMatchData = data;
+      if (data && data.in_game) {
+        state.liveMatchElapsedBaseSec = Number(data.elapsed_seconds || 0);
+        state.liveMatchFetchedAtMs = Date.now();
+        ensureLiveTickerRunning();
+      } else {
+        state.liveMatchElapsedBaseSec = 0;
+        state.liveMatchFetchedAtMs = 0;
+      }
+      return data;
+    } catch {
+      if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return null;
+      state.liveMatchData = {
+        status: "static_mode",
+        in_game: false,
+        riot_api_configured: false,
+        checked_at: new Date().toISOString(),
+        region: p.region || "vn",
+        riot_id: p.riot_id,
+      };
+      return state.liveMatchData;
+    } finally {
+      state.isLiveMatchLoading = false;
+      if (state.playerAnalysis && state.playerAnalysis.riot_id === expectedRiotId) {
+        renderLiveMatchCard(state.playerAnalysis);
+      }
+    }
+  }
+
+  async function pollLiveWatchCycle() {
+    const p = state.playerAnalysis;
+    if (!p || !p.riot_id || state.liveWatchChecking) return;
+    const expectedRiotId = p.riot_id;
+    const prevTopId = (p.matches && p.matches[0] && p.matches[0].id) || "";
+    const wasInGame = Boolean(state.liveMatchData && state.liveMatchData.in_game);
+
+    state.liveWatchChecking = true;
+    syncWatchPlayerButton();
+    renderLiveMatchCard(p);
+
+    try {
+      const liveResp = await fetchLiveMatchForCurrentPlayer({ refresh: true, silent: true });
+      if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return;
+
+      // Quietly check for a newly completed match so Spectator 4x7 updates automatically
+      let freshAnalysis = null;
+      const parsed = parseRiotIdClient(p.riot_id);
+      if (state.staticMode) {
+        freshAnalysis = await fetchStaticPlayerFromMetaTFT(parsed.name, parsed.tag, p.region || "vn", true).catch(() => null);
+      } else {
+        const params = new URLSearchParams({
+          riot_id: p.riot_id,
+          region: p.region || "vn",
+          refresh: "true",
+        });
+        freshAnalysis = await fetchJson(`/api/player?${params.toString()}`).catch(() => null);
+      }
+
+      if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return;
+      if (freshAnalysis && Array.isArray(freshAnalysis.matches) && freshAnalysis.matches.length) {
+        const newTop = freshAnalysis.matches[0];
+        if (newTop && newTop.id && newTop.id !== prevTopId) {
+          state.playerAnalysis = freshAnalysis;
+          state.liveWatchNewMatchAlert = {
+            matchId: newTop.id,
+            placement: newTop.placement,
+            compName: newTop.matched_comp_name || "Đội hình Flex",
+            detectedAt: new Date().toISOString(),
+          };
+          showSyncToast(`Ván mới vừa kết thúc: Top #${newTop.placement} (${newTop.matched_comp_name || "Set 19"})!`);
+          fetchMatchDetail(newTop);
+        } else if (wasInGame && liveResp && !liveResp.in_game) {
+          showSyncToast("Trận đấu vừa kết thúc — đang chờ Riot đồng bộ kết quả cuối trận…");
+        }
+      }
+    } finally {
+      state.liveWatchChecking = false;
+      state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+      syncWatchPlayerButton();
+      if (state.playerAnalysis && state.playerAnalysis.riot_id === expectedRiotId) {
+        renderPlayerCoach();
+      }
+    }
+  }
+
+  function toggleLiveWatch(forceEnable = null) {
+    if (!state.playerAnalysis) return;
+    const next = forceEnable != null ? Boolean(forceEnable) : !state.liveWatchActive;
+    if (next) {
+      state.liveWatchActive = true;
+      state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+      syncWatchPlayerButton();
+      ensureLiveTickerRunning();
+      renderLiveMatchCard(state.playerAnalysis);
+      pollLiveWatchCycle();
+    } else {
+      stopLiveWatch({ keepLiveData: true });
+      renderLiveMatchCard(state.playerAnalysis);
+    }
+  }
+
+  function classifySpectatorUnitRole(unit, champ) {
+    const baseRole = classifyRole(champ);
+    const itemsLow = (unit.items || []).map((id) => String(id || "").toLowerCase()).join(" ");
+    const hasTankItems =
+      /warmog|bramble|dragonclaw|gargoyle|sunfire|steadfast|protector|evenshroud|crownguard|redemption|ionic|adaptivehelm|spiritvisage/.test(
+        itemsLow
+      );
+    const hasCarryItems =
+      /guinsoo|infinityedge|lastwhisper|shojin|jeweled|rabadon|bluebuff|deathblade|giantslayer|kraken|nashor|archangel|redbuff|voidstaff|statikk|runaan/.test(
+        itemsLow
+      );
+    if (hasTankItems && !hasCarryItems) return 0;
+    if (hasCarryItems && baseRole === 0 && (champ?.range || 1) >= 2) return 2;
+    return baseRole;
+  }
+
+  function buildSpectatorBoardSlots(participant) {
+    const slots = Array(BOARD_SIZE).fill(null);
+    if (!participant || !Array.isArray(participant.units)) return slots;
+
+    const matchedComp = participant.matched_comp_id ? findCompById(participant.matched_comp_id) : null;
+    const compPosMap = new Map();
+    if (matchedComp && matchedComp.positioning) {
+      for (const [rawCid, hexRaw] of Object.entries(matchedComp.positioning)) {
+        const ch = resolveChamp(rawCid);
+        const cid = ch ? ch.id : rawCid;
+        const hexIdx = Number(hexRaw);
+        if (cid && Number.isInteger(hexIdx) && hexIdx >= 0 && hexIdx < BOARD_SIZE) {
+          compPosMap.set(cid, hexIdx);
+        }
+      }
+    }
+
+    const kbPosMap = new Map();
+    const kbChamps = state.knowledgeBase?.champions || {};
+    for (const [k, entry] of Object.entries(kbChamps)) {
+      if (!entry || !entry.positioning) continue;
+      const ch = resolveChamp(k) || resolveChamp(entry.name || "");
+      const cid = ch ? ch.id : k;
+      const m = String(entry.positioning).match(/Hàng\s*([1-4])\s*[-–·,\s]*Cột\s*([1-7])/i);
+      if (m) {
+        const row = Number(m[1]) - 1;
+        const col = Number(m[2]) - 1;
+        const idx = row * BOARD_COLS + col;
+        if (idx >= 0 && idx < BOARD_SIZE) kbPosMap.set(cid, idx);
+      }
+    }
+
+    const unitsSorted = participant.units
+      .slice()
+      .sort((a, b) => (b.items?.length || 0) - (a.items?.length || 0) || (b.cost || 1) - (a.cost || 1) || (b.star || 1) - (a.star || 1));
+
+    const remaining = [];
+    for (const u of unitsSorted) {
+      const ch = resolveChamp(u.id) || resolveChamp(u.name);
+      const cid = ch ? ch.id : u.id;
+      const preferredHex = kbPosMap.has(cid) ? kbPosMap.get(cid) : compPosMap.has(cid) ? compPosMap.get(cid) : null;
+      if (preferredHex != null && !slots[preferredHex]) {
+        slots[preferredHex] = u;
+      } else {
+        remaining.push({ unit: u, champ: ch });
+      }
+    }
+
+    remaining.sort((a, b) => classifySpectatorUnitRole(a.unit, a.champ) - classifySpectatorUnitRole(b.unit, b.champ));
+    for (const { unit, champ } of remaining) {
+      const roleTier = classifySpectatorUnitRole(unit, champ);
+      const order =
+        roleTier === 0
+          ? [3, 2, 4, 1, 5, 0, 6, 10, 9, 11, 8, 12, 7, 13]
+          : roleTier === 1
+          ? [10, 9, 11, 8, 12, 7, 13, 3, 2, 4, 1, 5, 0, 6]
+          : [21, 27, 22, 26, 23, 25, 24, 14, 20, 15, 19, 16, 18, 17];
+      let slot = order.find((idx) => !slots[idx]);
+      if (slot === undefined) slot = slots.indexOf(null);
+      if (slot !== -1) slots[slot] = unit;
+    }
+    return slots;
+  }
+
+  function analyzeLobbyContention(participants) {
+    const compCounts = new Map();
+    const carryCounts = new Map();
+    for (const pt of participants || []) {
+      if (pt.matched_comp_name) {
+        if (!compCounts.has(pt.matched_comp_name)) compCounts.set(pt.matched_comp_name, []);
+        compCounts.get(pt.matched_comp_name).push(`#${pt.placement} ${pt.game_name}`);
+      }
+      const seenU = new Set();
+      for (const u of pt.units || []) {
+        if (!u || !u.id || seenU.has(u.id)) continue;
+        if ((u.items && u.items.length >= 2) || Number(u.cost || 1) >= 4) {
+          seenU.add(u.id);
+          if (!carryCounts.has(u.id)) carryCounts.set(u.id, { unit: u, players: [] });
+          carryCounts.get(u.id).players.push(`#${pt.placement} ${pt.game_name}`);
+        }
+      }
+    }
+    const contestedComps = Array.from(compCounts.entries())
+      .filter(([, pl]) => pl.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length)
+      .slice(0, 3);
+    const contestedUnits = Array.from(carryCounts.values())
+      .filter((entry) => entry.players.length >= 2)
+      .sort((a, b) => b.players.length - a.players.length || (b.unit.cost || 1) - (a.unit.cost || 1))
+      .slice(0, 5);
+    return { contestedComps, contestedUnits };
+  }
+
+  function findFocusedParticipantIdx(detail, playerAnalysis, matchObj = null) {
+    const parts = detail?.participants || [];
+    if (!parts.length) return 0;
+    const focusNorm = String(playerAnalysis?.riot_id || "").trim().toLowerCase();
+    const byFlag = parts.findIndex((pt) => pt.is_focused_player);
+    if (byFlag >= 0) return byFlag;
+    if (focusNorm) {
+      const byId = parts.findIndex((pt) => String(pt.riot_id || "").trim().toLowerCase() === focusNorm);
+      if (byId >= 0) return byId;
+    }
+    if (matchObj && matchObj.placement) {
+      const byPl = parts.findIndex((pt) => pt.placement === matchObj.placement);
+      if (byPl >= 0) return byPl;
+    }
+    return 0;
+  }
+
+  function openSpectatorMatch(matchId, { scroll = true, playerIdx = null } = {}) {
+    const p = state.playerAnalysis;
+    if (!p || !Array.isArray(p.matches) || !p.matches.length) return;
+    const targetMatch = matchId ? p.matches.find((m) => m.id === matchId) : p.matches[0];
+    if (!targetMatch) return;
+
+    state.spectatorMatchId = targetMatch.id;
+    state.liveWatchNewMatchAlert = null;
+    const cached = state.matchDetailCache.get(targetMatch.id);
+    if (cached) {
+      state.spectatorPlayerIdx =
+        playerIdx != null ? Math.max(0, Math.min(cached.participants.length - 1, Number(playerIdx))) : findFocusedParticipantIdx(cached, p, targetMatch);
+      renderPlayerCoach();
+    } else {
+      state.spectatorPlayerIdx = playerIdx != null ? Number(playerIdx) : -1;
+      fetchMatchDetail(targetMatch);
+    }
+
+    if (scroll && dom.playerSpectatorCard) {
+      window.requestAnimationFrame(() => {
+        dom.playerSpectatorCard.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+  }
+
+  function closeSpectatorMatch() {
+    state.spectatorMatchId = null;
+    state.spectatorPlayerIdx = 0;
+    renderPlayerCoach();
+  }
+
+  function renderLiveMatchCard(p) {
+    if (!dom.playerLiveMatchCard) return;
+    const live = state.liveMatchData;
+    const latestMatch = (p.matches || [])[0] || null;
+    const alert = state.liveWatchNewMatchAlert;
+
+    const newMatchBannerHtml = alert
+      ? `
+        <div class="live-new-match-alert" role="status">
+          <div class="live-new-match-copy">
+            <span class="live-new-badge">VÁN MỚI VỪA XONG</span>
+            <strong>Top #${escapeHtml(alert.placement)} · ${escapeHtml(alert.compName)}</strong>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            data-open-spectator-match="${escapeHtml(alert.matchId)}"
+            aria-label="Mở trình xem bàn cờ 4x7 đủ 8 nhà của trận vừa kết thúc"
+          >
+            Ngắm bàn cờ 4×7 ngay
+          </button>
+        </div>
+      `
+      : "";
+
+    // Case 1: Confirmed LIVE IN-GAME via Riot spectator-tft-v5
+    if (live && live.in_game) {
+      const elapsed = currentLiveElapsedSeconds();
+      const stageTxt = estimateTftStageClient(elapsed);
+      const parts = Array.isArray(live.participants) ? live.participants : [];
+
+      const contestedPills = [
+        ...(live.contested_comps || []).map(
+          (c) => `
+            <span class="live-contest-pill is-comp">
+              <strong>${escapeHtml(c.contesters)} nhà</strong> hay đánh ${escapeHtml(c.comp_name)}
+            </span>
+          `
+        ),
+        ...(live.contested_units || []).slice(0, 4).map((u) => {
+          const chMeta = resolveChamp(u.champion_id);
+          const uIcons = getEntityIcons(
+            { id: u.champion_id, icon_url: u.icon_url || chMeta?.icon_url, online_icon_url: u.online_icon_url || chMeta?.online_icon_url },
+            "champions",
+            u.champion_id
+          );
+          return `
+            <span class="live-contest-pill is-unit" title="Hay chơi bởi: ${escapeHtml((u.players || []).join(", "))}">
+              ${
+                uIcons.src
+                  ? `<img src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(u.champion_name)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(uIcons)}>`
+                  : ""
+              }
+              <span>${escapeHtml(u.champion_name)} (${escapeHtml(u.contesters)} nhà)</span>
+            </span>
+          `;
+        }),
+      ].join("");
+
+      const lobbyCardsHtml = parts
+        .map((lp) => {
+          const av = lp.profile_icon_url || profileIconUrlClient(lp.profile_icon_id);
+          const favUnitsHtml = (lp.favorite_units || [])
+            .map((u) => {
+              const chMeta = resolveChamp(u.id);
+              const uIcons = getEntityIcons(
+                { id: u.id, icon_url: u.icon_url || chMeta?.icon_url, online_icon_url: u.online_icon_url || chMeta?.online_icon_url },
+                "champions",
+                u.id
+              );
+              return `
+                <img
+                  class="live-fav-unit ${costClass(u.cost)}"
+                  src="${escapeHtml(uIcons.src)}"
+                  alt="${escapeHtml(u.name)}"
+                  title="Tướng tủ: ${escapeHtml(u.name)}"
+                  width="24"
+                  height="24"
+                  loading="lazy"
+                  draggable="false"
+                  ${onlineAttrs(uIcons)}
+                >
+              `;
+            })
+            .join("");
+
+          return `
+            <div class="live-lobby-player ${lp.is_focused_player ? "is-me" : ""} ${lp.is_streamer_mode ? "is-anon" : ""}">
+              <div class="live-lp-head">
+                <img
+                  class="live-lp-avatar"
+                  src="${escapeHtml(av)}"
+                  alt="${escapeHtml(lp.riot_id)}"
+                  width="28"
+                  height="28"
+                  loading="lazy"
+                  draggable="false"
+                >
+                <div class="live-lp-id">
+                  ${
+                    lp.is_streamer_mode
+                      ? `<span class="live-lp-name">${escapeHtml(lp.game_name)}</span>`
+                      : `<button
+                          type="button"
+                          class="lobby-scout-btn"
+                          data-scout-player="${escapeHtml(lp.riot_id)}"
+                          data-scout-region="${escapeHtml(lp.region || p.region || "vn")}"
+                          aria-label="Tra cứu hồ sơ đối thủ ${escapeHtml(lp.riot_id)}"
+                        >${escapeHtml(lp.riot_id)}</button>`
+                  }
+                  <span class="live-lp-rank">
+                    ${escapeHtml(lp.rank_text || (lp.is_streamer_mode ? "Chế độ Streamer Mode" : "Chưa có hạng"))}
+                  </span>
+                </div>
+                ${lp.is_focused_player ? '<span class="lobby-me-tag">ĐANG XEM</span>' : ""}
+                ${
+                  lp.playstyle_badge && !lp.is_focused_player
+                    ? `<span class="live-style-badge">${escapeHtml(lp.playstyle_badge)}</span>`
+                    : ""
+                }
+              </div>
+              <div class="live-lp-body">
+                <div class="live-lp-metrics">
+                  ${
+                    lp.avg_placement != null
+                      ? `<span>TB <strong>${formatNumber(lp.avg_placement, 2)}</strong></span><span>Top 4 <strong>${formatPercent(lp.top4_rate, 0)}</strong></span>`
+                      : `<span>${lp.is_streamer_mode ? "Ẩn thông tin trong trận" : "Ít dữ liệu mùa 19"}</span>`
+                  }
+                </div>
+                ${
+                  lp.likely_comps && lp.likely_comps.length
+                    ? `<div class="live-lp-comps">${lp.likely_comps.map((c) => `<span class="live-comp-chip">${escapeHtml(c)}</span>`).join("")}</div>`
+                    : ""
+                }
+                ${favUnitsHtml ? `<div class="live-lp-units">${favUnitsHtml}</div>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      dom.playerLiveMatchCard.className = "coach-card player-live-card is-live-active";
+      dom.playerLiveMatchCard.innerHTML = `
+        ${newMatchBannerHtml}
+        <div class="live-card-top">
+          <div class="live-status-lead">
+            <span class="live-pill-badge">
+              <span class="live-pulse-dot" aria-hidden="true"></span>
+              <span>LIVE · ĐANG TRONG TRẬN</span>
+            </span>
+            <span class="live-meta-pill"><strong>${escapeHtml(live.queue_name || "Đấu Trường Chân Lý")}</strong></span>
+            <span class="live-meta-pill">Thời gian <strong id="liveMatchClockVal">${escapeHtml(formatDurationMmSs(elapsed))}</strong></span>
+            <span class="live-meta-pill"><strong id="liveMatchStageVal">${escapeHtml(stageTxt)}</strong></span>
+            ${live.lobby_avg_rating ? `<span class="live-meta-pill">Phòng <strong>${escapeHtml(live.lobby_avg_rating)}</strong></span>` : ""}
+          </div>
+          <div class="live-card-actions">
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-live-check-now="1"
+              aria-label="Cập nhật lại dữ liệu trận đang diễn ra"
+            >
+              Làm mới Live
+            </button>
+            ${
+              latestMatch
+                ? `<button
+                    type="button"
+                    class="btn btn-sm btn-primary"
+                    data-open-spectator-match="${escapeHtml(latestMatch.id)}"
+                    aria-label="Mở trình xem bàn cờ 4x7 trận gần nhất"
+                  >
+                    Bàn cờ 4×7 ván trước
+                  </button>`
+                : ""
+            }
+          </div>
+        </div>
+        ${
+          contestedPills
+            ? `<div class="live-contested-strip"><span class="live-contest-lbl">Soi tranh bài Lobby:</span>${contestedPills}</div>`
+            : ""
+        }
+        <div class="live-lobby-grid">${lobbyCardsHtml}</div>
+        <p class="live-footnote">${escapeHtml(live.note || "")}</p>
+      `;
+      return;
+    }
+
+    // Case 2: Idle / Static GitHub Pages / No Riot Key — Compact 1-row bar with Spectator CTA & Auto-Watch
+    const recencyTxt = latestMatch ? formatRelativeTimeAgoClient(latestMatch.played_at) : "";
+    let statusLabel = "";
+    if (state.isLiveMatchLoading) {
+      statusLabel = "Đang kiểm tra trạng thái trong trận…";
+    } else if (state.liveWatchActive) {
+      statusLabel = `Đang tự động theo dõi · kiểm tra trận mới sau <strong id="liveWatchBarCountdown">${state.liveWatchCountdown}s</strong>`;
+    } else if (live && live.status === "not_in_game") {
+      statusLabel = latestMatch
+        ? `Hiện chưa vào trận · Ván gần nhất ${escapeHtml(recencyTxt)} (Top #${escapeHtml(latestMatch.placement)}${
+            latestMatch.matched_comp_name ? ` · ${escapeHtml(latestMatch.matched_comp_name)}` : ""
+          })`
+        : "Hiện không ở trong trận Đấu Trường Chân Lý nào.";
+    } else if (latestMatch) {
+      statusLabel = `Ván gần nhất ${escapeHtml(recencyTxt || "vừa cập nhật")} · Top #${escapeHtml(latestMatch.placement)}${
+        latestMatch.matched_comp_name ? ` · ${escapeHtml(latestMatch.matched_comp_name)}` : ""
+      }`;
+    } else {
+      statusLabel = "Chưa có trận Mùa 19 nào để hiển thị bàn cờ.";
+    }
+
+    const isSpectatorOpen = Boolean(state.spectatorMatchId);
+    dom.playerLiveMatchCard.className = `coach-card player-live-card ${state.liveWatchActive ? "is-watching-bar" : ""}`;
+    dom.playerLiveMatchCard.innerHTML = `
+      ${newMatchBannerHtml}
+      <div class="live-compact-bar">
+        <div class="live-compact-left">
+          <span class="live-status-dot ${state.liveWatchActive ? "is-watching" : ""}" aria-hidden="true"></span>
+          <div class="live-compact-text">
+            <span class="live-compact-title">Xem Trận &amp; Soi Bàn Cờ 8 Nhà</span>
+            <span class="live-compact-sub">${statusLabel}</span>
+          </div>
+        </div>
+        <div class="live-card-actions">
+          ${
+            latestMatch
+              ? `<button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  data-open-spectator-match="${escapeHtml(latestMatch.id)}"
+                  aria-label="Mở trình xem bàn cờ 4x7 kiểu Spectator đủ 8 nhà cho trận mới nhất"
+                >
+                  ${isSpectatorOpen ? "Đang mở Bàn Cờ 4×7" : "Ngắm Bàn Cờ 4×7 (8 nhà)"}
+                </button>`
+              : ""
+          }
+          <button
+            type="button"
+            class="btn btn-sm ${state.liveWatchActive ? "is-watching-btn" : ""}"
+            data-toggle-live-watch="1"
+            aria-pressed="${state.liveWatchActive ? "true" : "false"}"
+            aria-label="${state.liveWatchActive ? "Tắt chế độ tự động theo dõi trận mới" : "Bật chế độ tự động theo dõi trận mới mỗi 45 giây"}"
+          >
+            ${state.liveWatchActive ? "Tắt theo dõi" : "Bật Theo dõi (45s)"}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm"
+            data-live-check-now="1"
+            ${state.liveWatchChecking ? "disabled" : ""}
+            aria-label="Kiểm tra trận đang đánh hoặc ván mới ngay bây giờ"
+          >
+            ${state.liveWatchChecking ? "Đang quét…" : "Kiểm tra ngay"}
+          </button>
+          <details class="live-limit-details">
+            <summary class="live-limit-trigger" aria-label="Giải thích cơ chế xem trận trực tiếp">Giới hạn Riot?</summary>
+            <div class="live-limit-box">
+              Riot khóa API vị trí bàn cờ &amp; cửa hàng trong lúc trận đang đánh. Bật <strong>Theo dõi (45s)</strong> để tự cập nhật ngay khi xong ván &amp; mở <strong>Bàn Cờ 4×7 đủ 8 nhà</strong>; khi backend cấu hình <code>RIOT_API_KEY</code> sẽ tự động bật thêm <strong>Live Lobby Scout 8 người</strong> ngay trong trận.
+            </div>
+          </details>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSpectatorTheaterCard(p) {
+    if (!dom.playerSpectatorCard) return;
+    if (!state.spectatorMatchId) {
+      dom.playerSpectatorCard.hidden = true;
+      dom.playerSpectatorCard.innerHTML = "";
+      return;
+    }
+
+    const matches = p.matches || [];
+    const matchObj = matches.find((m) => m.id === state.spectatorMatchId) || matches[0];
+    if (!matchObj) {
+      dom.playerSpectatorCard.hidden = true;
+      return;
+    }
+
+    dom.playerSpectatorCard.hidden = false;
+    const mid = matchObj.id;
+
+    const matchOptionsHtml = matches
+      .slice(0, 20)
+      .map((m, idx) => {
+        const compTxt = m.matched_comp_name ? ` · ${m.matched_comp_name}` : "";
+        const timeTxt = formatRelativeTimeAgoClient(m.played_at);
+        return `<option value="${escapeHtml(m.id)}" ${m.id === mid ? "selected" : ""}>Ván #${idx + 1}: Top #${m.placement}${escapeHtml(compTxt)}${timeTxt ? ` (${escapeHtml(timeTxt)})` : ""}</option>`;
+      })
+      .join("");
+
+    const topBarHtml = `
+      <div class="spectator-top-hud">
+        <div class="spectator-hud-left">
+          <span class="spectator-mode-pill">SPECTATOR 4×7 · 8 NHÀ</span>
+          <label for="spectatorMatchSelect" class="sr-only">Chọn trận đấu để xem bàn cờ 8 nhà</label>
+          <select id="spectatorMatchSelect" class="spectator-match-select" aria-label="Chọn trận đấu để ngắm bàn cờ 8 nhà">
+            ${matchOptionsHtml}
+          </select>
+        </div>
+        <div class="spectator-hud-right">
+          <span class="spectator-kbd-hint">Phím 1–8 chuyển nhanh 8 nhà</span>
+          <button
+            type="button"
+            class="btn btn-sm"
+            data-close-spectator="1"
+            aria-label="Đóng trình xem bàn cờ 4x7"
+          >
+            Đóng ✕
+          </button>
+        </div>
+      </div>
+    `;
+
+    if (state.matchDetailLoadingIds.has(mid)) {
+      dom.playerSpectatorCard.innerHTML = `
+        ${topBarHtml}
+        <div class="spectator-loading-box">
+          <span>Đang dựng bàn cờ 4×7 và danh sách 8 nhà trong lobby…</span>
+        </div>
+      `;
+      return;
+    }
+
+    const errMsg = state.matchDetailErrors.get(mid);
+    const detail = state.matchDetailCache.get(mid);
+    if (errMsg || !detail || !Array.isArray(detail.participants) || !detail.participants.length) {
+      dom.playerSpectatorCard.innerHTML = `
+        ${topBarHtml}
+        <div class="spectator-loading-box is-error">
+          <span>${escapeHtml(errMsg || "Chưa tải được dữ liệu đủ 8 nhà cho trận đấu này.")}</span>
+          <button type="button" class="btn btn-sm" data-retry-spectator="${escapeHtml(mid)}" aria-label="Thử tải lại bàn cờ 8 nhà">Thử lại</button>
+        </div>
+      `;
+      return;
+    }
+
+    const parts = detail.participants;
+    let activeIdx = Number(state.spectatorPlayerIdx);
+    if (!Number.isInteger(activeIdx) || activeIdx < 0 || activeIdx >= parts.length) {
+      activeIdx = findFocusedParticipantIdx(detail, p, matchObj);
+      state.spectatorPlayerIdx = activeIdx;
+    }
+    const activePt = parts[activeIdx] || parts[0];
+    const focusNorm = String(p.riot_id || "").trim().toLowerCase();
+
+    // Build 4x7 hex board for active participant
+    const slots = buildSpectatorBoardSlots(activePt);
+    const hexRowsHtml = [];
+    for (let r = 0; r < BOARD_ROWS; r += 1) {
+      const rowRoleClass = r <= 1 ? "hex-cell--front" : "hex-cell--back";
+      const rowCls = r % 2 === 1 ? "hex-row hex-row--offset" : "hex-row";
+      const cellsHtml = [];
+      for (let c = 0; c < BOARD_COLS; c += 1) {
+        const idx = r * BOARD_COLS + c;
+        const unit = slots[idx];
+        const cellClasses = ["hex-cell", rowRoleClass, "spectator-hex-cell"];
+        let inner = "";
+        if (unit) {
+          const chMeta = resolveChamp(unit.id) || resolveChamp(unit.name);
+          const uCost = Number(unit.cost || chMeta?.cost || 1);
+          const uStar = Math.max(1, Math.min(3, Number(unit.star || 1)));
+          const uName = unit.name || (chMeta ? champDisplayName(chMeta) : unit.id);
+          const cIcons = getEntityIcons(
+            { id: unit.id || chMeta?.id, icon_url: unit.icon_url || chMeta?.icon_url, online_icon_url: unit.online_icon_url || chMeta?.online_icon_url },
+            "champions",
+            unit.id
+          );
+          cellClasses.push("is-occupied", costClass(uCost));
+          const starsTxt = "★".repeat(uStar);
+          const starCls = uStar >= 3 ? "star-3" : uStar === 2 ? "star-2" : "star-1";
+
+          const itemImgsHtml = (unit.items || [])
+            .slice(0, 3)
+            .map((iid, iIdx) => {
+              const itMeta = resolveItem(iid);
+              const iName = (unit.item_names && unit.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
+              const iIcons = getEntityIcons(
+                {
+                  id: iid || itMeta?.id,
+                  icon_url: (unit.item_icons && unit.item_icons[iIdx]) || itMeta?.icon_url,
+                  online_icon_url: (unit.item_online_icons && unit.item_online_icons[iIdx]) || itMeta?.online_icon_url,
+                },
+                "items",
+                iid
+              );
+              return `
+                <img
+                  class="spectator-hex-item"
+                  src="${escapeHtml(iIcons.src)}"
+                  alt="${escapeHtml(iName)}"
+                  title="${escapeHtml(iName)}"
+                  width="16"
+                  height="16"
+                  loading="lazy"
+                  draggable="false"
+                  ${onlineAttrs(iIcons)}
+                >
+              `;
+            })
+            .join("");
+
+          const titleItems = (unit.item_names || []).filter(Boolean).join(", ");
+          const fullTitle = `${uName} (${uStar}★ · ${uCost} vàng)${titleItems ? ` · Đồ: ${titleItems}` : ""}`;
+
+          inner = `
+            <div class="static-hex-unit spectator-hex-unit" data-champ-id="${escapeHtml(chMeta?.id || unit.id)}" title="${escapeHtml(fullTitle)}">
+              <img
+                src="${escapeHtml(cIcons.src)}"
+                alt="${escapeHtml(uName)}"
+                width="64"
+                height="64"
+                loading="lazy"
+                draggable="false"
+                ${onlineAttrs(cIcons)}
+              >
+              <span class="hex-unit-name">${escapeHtml(uName)}</span>
+            </div>
+          `;
+          cellsHtml.push(`
+            <div class="${cellClasses.join(" ")}" data-champ-id="${escapeHtml(chMeta?.id || unit.id)}" title="${escapeHtml(fullTitle)}">
+              <div class="hex-outer">
+                <div class="hex-inner">${inner}</div>
+              </div>
+              <span class="spectator-hex-stars ${starCls}" aria-label="${uStar} sao">${starsTxt}</span>
+              ${itemImgsHtml ? `<div class="spectator-hex-items">${itemImgsHtml}</div>` : ""}
+            </div>
+          `);
+          continue;
+        }
+        cellsHtml.push(`
+          <div class="${cellClasses.join(" ")}">
+            <div class="hex-outer">
+              <div class="hex-inner">${inner}</div>
+            </div>
+          </div>
+        `);
+      }
+      hexRowsHtml.push(`<div class="${rowCls}">${cellsHtml.join("")}</div>`);
+    }
+
+    // Active Traits strip
+    const traitsHtml = (activePt.traits || [])
+      .slice(0, 8)
+      .map((tr) => {
+        const trMeta = state.traitById.get(tr.id);
+        const tIcons = getEntityIcons(
+          { id: tr.id, icon_url: tr.icon_url || trMeta?.icon_url, online_icon_url: tr.online_icon_url || trMeta?.online_icon_url },
+          "traits",
+          tr.id
+        );
+        const tierCls = tr.style >= 3 ? "tier-gold" : "";
+        return `
+          <span class="lobby-trait-pill ${tierCls}" title="${escapeHtml(tr.name)} (${tr.count})">
+            ${
+              tIcons.src
+                ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="14" height="14" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                : ""
+            }
+            <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
+          </span>
+        `;
+      })
+      .join("");
+
+    // Augments strip
+    const augsHtml = (activePt.augments || [])
+      .map((aName, aIdx) => {
+        const rawId = (activePt.augment_ids || [])[aIdx] || "";
+        const augMeta = resolveAugment(rawId) || resolveAugment(aName);
+        const aIcons = augMeta ? getEntityIcons(augMeta, "augments", augMeta.id) : { src: "" };
+        return `
+          <span class="spectator-aug-pill">
+            ${
+              aIcons.src
+                ? `<img src="${escapeHtml(aIcons.src)}" alt="${escapeHtml(aName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(aIcons)}>`
+                : ""
+            }
+            <span>${escapeHtml(aName)}</span>
+          </span>
+        `;
+      })
+      .join("");
+
+    // Contention analysis across all 8 boards in this lobby
+    const { contestedComps, contestedUnits } = analyzeLobbyContention(parts);
+    const contestHtml = [
+      ...contestedComps.map(
+        ([cname, plist]) =>
+          `<span class="live-contest-pill is-comp" title="${escapeHtml(plist.join(", "))}"><strong>${plist.length} nhà</strong> đánh ${escapeHtml(cname)}</span>`
+      ),
+      ...contestedUnits.map((entry) => {
+        const u = entry.unit;
+        const chMeta = resolveChamp(u.id);
+        const uIcons = getEntityIcons(
+          { id: u.id, icon_url: u.icon_url || chMeta?.icon_url, online_icon_url: u.online_icon_url || chMeta?.online_icon_url },
+          "champions",
+          u.id
+        );
+        return `
+          <span class="live-contest-pill is-unit" title="Tranh bởi: ${escapeHtml(entry.players.join(", "))}">
+            ${
+              uIcons.src
+                ? `<img src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(u.name)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(uIcons)}>`
+                : ""
+            }
+            <span>${escapeHtml(u.name)} (${entry.players.length} nhà)</span>
+          </span>
+        `;
+      }),
+    ].join("");
+
+    // Right-side 8-player Lobby Scout Rail
+    const railRowsHtml = parts
+      .map((pt, idx) => {
+        const isSelected = idx === activeIdx;
+        const isMe = Boolean(pt.is_focused_player || (focusNorm && String(pt.riot_id || "").trim().toLowerCase() === focusNorm));
+        const av = pt.profile_icon_url || profileIconUrlClient(pt.profile_icon_id);
+        const badgeCls = pt.placement === 1 ? "place-1" : pt.placement <= 4 ? "place-top4" : "";
+        const leadUnit = (pt.units || [])[0] || null;
+        const leadCh = leadUnit ? resolveChamp(leadUnit.id) || resolveChamp(leadUnit.name) : null;
+        const leadIcons = leadUnit
+          ? getEntityIcons(
+              { id: leadUnit.id, icon_url: leadUnit.icon_url || leadCh?.icon_url, online_icon_url: leadUnit.online_icon_url || leadCh?.online_icon_url },
+              "champions",
+              leadUnit.id
+            )
+          : { src: "" };
+        return `
+          <button
+            type="button"
+            class="spectator-rail-row ${isSelected ? "is-selected" : ""} ${isMe ? "is-me" : ""}"
+            data-spectator-player-idx="${idx}"
+            aria-pressed="${isSelected ? "true" : "false"}"
+            aria-label="Xem bàn cờ 4x7 của hạng ${pt.placement} ${escapeHtml(pt.riot_id)}"
+          >
+            <span class="match-place-pill ${badgeCls}">#${escapeHtml(pt.placement)}</span>
+            <img
+              class="spectator-rail-avatar"
+              src="${escapeHtml(av)}"
+              alt="${escapeHtml(pt.game_name)}"
+              width="26"
+              height="26"
+              loading="lazy"
+              draggable="false"
+            >
+            <div class="spectator-rail-info">
+              <div class="spectator-rail-name-line">
+                <span class="spectator-rail-name">${escapeHtml(pt.game_name)}</span>
+                ${isMe ? '<span class="lobby-me-tag">BẠN</span>' : ""}
+              </div>
+              <span class="spectator-rail-sub">
+                Lv.${escapeHtml(pt.level)} · ${escapeHtml(pt.team_cost)}g${pt.matched_comp_name ? ` · ${escapeHtml(pt.matched_comp_name)}` : ""}
+              </span>
+            </div>
+            ${
+              leadIcons.src
+                ? `<img
+                    class="spectator-rail-carry ${costClass(leadUnit.cost)}"
+                    src="${escapeHtml(leadIcons.src)}"
+                    alt="${escapeHtml(leadUnit.name)}"
+                    width="24"
+                    height="24"
+                    loading="lazy"
+                    draggable="false"
+                    ${onlineAttrs(leadIcons)}
+                  >`
+                : ""
+            }
+          </button>
+        `;
+      })
+      .join("");
+
+    const activeAvatar = activePt.profile_icon_url || profileIconUrlClient(activePt.profile_icon_id);
+    const activeBadgeCls = activePt.placement === 1 ? "place-1" : activePt.placement <= 4 ? "place-top4" : "";
+    const activeTeamCode = activePt.team_planner_code || buildTeamPlannerCode(activePt.units || []);
+
+    dom.playerSpectatorCard.innerHTML = `
+      ${topBarHtml}
+      <div class="spectator-meta-bar">
+        <span class="match-lobby-pill">Chế độ: <strong>${escapeHtml(detail.queue_name || matchObj.queue_name)}</strong></span>
+        ${detail.patch ? `<span class="patch-pill">Patch ${escapeHtml(detail.patch)}</span>` : ""}
+        ${detail.lobby_avg_rating ? `<span class="match-lobby-pill">Rank phòng: <strong>${escapeHtml(detail.lobby_avg_rating)}</strong></span>` : ""}
+        <span class="match-lobby-pill">Thời lượng: <strong>${escapeHtml(detail.duration_label || "—")}</strong></span>
+        ${detail.max_round_label ? `<span class="match-lobby-pill">Vòng chốt: <strong>${escapeHtml(detail.max_round_label)}</strong></span>` : ""}
+        <span class="match-lobby-pill">TB giá trị đội: <strong>${escapeHtml(detail.avg_team_cost)}g</strong></span>
+      </div>
+
+      <div class="spectator-arena-grid">
+        <div class="spectator-stage">
+          <div class="spectator-player-banner">
+            <div class="spectator-player-left">
+              <span class="match-place-pill ${activeBadgeCls}">Top #${escapeHtml(activePt.placement)}</span>
+              <img
+                class="spectator-stage-avatar"
+                src="${escapeHtml(activeAvatar)}"
+                alt="${escapeHtml(activePt.riot_id)}"
+                width="34"
+                height="34"
+                loading="lazy"
+                draggable="false"
+              >
+              <div class="spectator-stage-id">
+                <div class="spectator-stage-name-row">
+                  <button
+                    type="button"
+                    class="lobby-scout-btn"
+                    data-scout-player="${escapeHtml(activePt.riot_id)}"
+                    data-scout-region="${escapeHtml(activePt.region || detail.region || "vn")}"
+                    aria-label="Chuyển sang tra cứu hồ sơ ${escapeHtml(activePt.riot_id)}"
+                  >${escapeHtml(activePt.riot_id)}</button>
+                  ${activePt.matched_comp_name ? `<span class="patch-pill">${escapeHtml(activePt.matched_comp_name)}</span>` : ""}
+                  ${activePt.bis_alignment != null ? `<span class="lobby-stat-chip">BIS <strong>${Math.round(activePt.bis_alignment)}%</strong></span>` : ""}
+                </div>
+                <div class="spectator-stage-stats">
+                  <span>${escapeHtml(activePt.rank_text || "Chưa xếp hạng")}</span>
+                  <span>· Lv.<strong>${escapeHtml(activePt.level)}</strong></span>
+                  <span>· Vòng <strong>${escapeHtml(activePt.round_label || "—")}</strong></span>
+                  <span>· Đội <strong>${escapeHtml(activePt.team_cost)}g</strong></span>
+                  <span>· Dư <strong>${escapeHtml(activePt.gold_left)}g</strong></span>
+                  ${activePt.damage_dealt > 0 ? `<span>· DMG <strong>${escapeHtml(activePt.damage_dealt)}</strong></span>` : ""}
+                  ${activePt.players_eliminated > 0 ? `<span>· Loại <strong>${escapeHtml(activePt.players_eliminated)}</strong></span>` : ""}
+                </div>
+              </div>
+            </div>
+            <div class="spectator-stage-actions">
+              ${
+                activeTeamCode
+                  ? `<button
+                      type="button"
+                      class="btn btn-sm btn-team-code"
+                      data-copy-team-code-raw="${escapeHtml(activeTeamCode)}"
+                      data-copy-team-label="Top #${escapeHtml(activePt.placement)} · ${escapeHtml(activePt.game_name)}"
+                      aria-label="Sao chép mã Team Planner của bàn cờ đang xem"
+                    >
+                      Mã Team
+                    </button>`
+                  : ""
+              }
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                data-load-lobby-board="${escapeHtml(mid)}"
+                data-lobby-pidx="${activeIdx}"
+                aria-label="Đưa đội hình này sang Bàn Cờ 4x7 để tự xếp lại vị trí"
+              >
+                Chỉnh ở Bàn Cờ
+              </button>
+            </div>
+          </div>
+
+          ${traitsHtml ? `<div class="spectator-traits-bar">${traitsHtml}</div>` : ""}
+
+          <div class="spectator-hex-wrap">
+            <div class="hex-board spectator-hex-board" aria-label="Bàn cờ 4x7 của ${escapeHtml(activePt.riot_id)}">
+              ${hexRowsHtml.join("")}
+            </div>
+          </div>
+
+          ${augsHtml ? `<div class="spectator-augs-bar"><span class="spectator-sub-lbl">Lõi công nghệ:</span>${augsHtml}</div>` : ""}
+
+          ${
+            contestHtml
+              ? `<div class="spectator-contest-bar"><span class="spectator-sub-lbl">Tranh bài trong phòng:</span>${contestHtml}</div>`
+              : ""
+          }
+
+          <p class="spectator-board-note">
+            Đội hình, số sao, trang bị &amp; lõi lấy 100% từ dữ liệu trận thật; tọa độ ô 4×7 được tự xếp theo chuẩn vị trí Mùa 19 (do API sau trận không lưu tọa độ hex từng round).
+          </p>
+        </div>
+
+        <aside class="spectator-lobby-rail" aria-label="Danh sách 8 nhà trong lobby để chuyển nhanh bàn cờ">
+          <div class="spectator-rail-title">
+            <span>Lobby 8 Nhà (Bấm để soi)</span>
+            <span class="panel-meta">${activeIdx + 1}/${parts.length}</span>
+          </div>
+          <div class="spectator-rail-list">${railRowsHtml}</div>
+        </aside>
+      </div>
+    `;
   }
 
   function renderMatchLobbyDrawer(matchObj, playerAnalysis) {
@@ -16683,6 +17813,15 @@
               }
               <button
                 type="button"
+                class="btn btn-sm btn-spectate-mini"
+                data-spectate-match="${escapeHtml(mid)}"
+                data-spectate-pidx="${pIdx}"
+                aria-label="Ngắm bàn cờ 4x7 của Top #${escapeHtml(pt.placement)} ${escapeHtml(pt.riot_id)}"
+              >
+                Xem 4×7
+              </button>
+              <button
+                type="button"
                 class="btn btn-sm"
                 data-load-lobby-board="${escapeHtml(mid)}"
                 data-lobby-pidx="${pIdx}"
@@ -16889,6 +18028,9 @@
     }
 
     const queryId = parsed.tag ? `${parsed.name}#${parsed.tag}` : parsed.name;
+    const isSamePlayer =
+      state.playerAnalysis &&
+      String(state.playerAnalysis.riot_id || "").toLowerCase() === queryId.toLowerCase();
     state.lastSearchedRiotId = queryId;
     state.lastSearchedRegion = region;
     state.isPlayerLoading = true;
@@ -16899,6 +18041,13 @@
     state.playerHighlightedMatchId = null;
     state.expandedMatchIds.clear();
     state.matchDetailErrors.clear();
+    if (!isSamePlayer) {
+      stopLiveWatch({ keepLiveData: false });
+      state.spectatorMatchId = null;
+      state.spectatorPlayerIdx = 0;
+    } else {
+      state.liveWatchNewMatchAlert = null;
+    }
     if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = true;
     if (dom.playerPageSubmitBtn) dom.playerPageSubmitBtn.disabled = true;
     if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = true;
@@ -16984,6 +18133,9 @@
       if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = false;
       renderPlayerCoach();
       updateDocumentTitle();
+      if (state.playerAnalysis && !state.playerError) {
+        fetchLiveMatchForCurrentPlayer({ refresh: forceRefresh });
+      }
     }
   }
 
@@ -17255,6 +18407,11 @@
       }
     });
   }
+  if (dom.watchPlayerBtn) {
+    dom.watchPlayerBtn.addEventListener("click", () => {
+      toggleLiveWatch();
+    });
+  }
   if (dom.copyPlayerLinkBtn) {
     dom.copyPlayerLinkBtn.addEventListener("click", () => {
       copyCurrentUrlToClipboard("Đã sao chép đường dẫn hồ sơ người chơi!");
@@ -17271,6 +18428,9 @@
   }
   if (dom.closePlayerBtn) {
     dom.closePlayerBtn.addEventListener("click", () => {
+      stopLiveWatch({ keepLiveData: false });
+      state.spectatorMatchId = null;
+      state.spectatorPlayerIdx = 0;
       state.playerAnalysis = null;
       state.playerError = null;
       state.isPlayerLoading = false;
@@ -17278,8 +18438,98 @@
       navigateTo("/player");
     });
   }
+  if (dom.playerLiveMatchCard) {
+    dom.playerLiveMatchCard.addEventListener("click", (e) => {
+      const openSpec = e.target.closest("[data-open-spectator-match]");
+      if (openSpec) {
+        openSpectatorMatch(openSpec.dataset.openSpectatorMatch, { scroll: true });
+        return;
+      }
+      const toggleWatch = e.target.closest("[data-toggle-live-watch]");
+      if (toggleWatch) {
+        toggleLiveWatch();
+        return;
+      }
+      const checkNow = e.target.closest("[data-live-check-now]");
+      if (checkNow) {
+        pollLiveWatchCycle();
+        return;
+      }
+      const scoutBtn = e.target.closest("[data-scout-player]");
+      if (scoutBtn) {
+        const rid = scoutBtn.dataset.scoutPlayer || "";
+        const reg = scoutBtn.dataset.scoutRegion || state.lastSearchedRegion || "vn";
+        if (rid) handlePlayerLookup(false, { rawId: rid, region: reg });
+      }
+    });
+  }
+  if (dom.playerSpectatorCard) {
+    dom.playerSpectatorCard.addEventListener("click", (e) => {
+      const closeBtn = e.target.closest("[data-close-spectator]");
+      if (closeBtn) {
+        closeSpectatorMatch();
+        return;
+      }
+      const retryBtn = e.target.closest("[data-retry-spectator]");
+      if (retryBtn) {
+        const mid = retryBtn.dataset.retrySpectator;
+        const mObj = (state.playerAnalysis?.matches || []).find((m) => m.id === mid);
+        if (mObj) fetchMatchDetail(mObj);
+        return;
+      }
+      const railBtn = e.target.closest("[data-spectator-player-idx]");
+      if (railBtn && state.playerAnalysis) {
+        state.spectatorPlayerIdx = Number(railBtn.dataset.spectatorPlayerIdx) || 0;
+        renderSpectatorTheaterCard(state.playerAnalysis);
+        return;
+      }
+      const loadLobbyBtn = e.target.closest("[data-load-lobby-board]");
+      if (loadLobbyBtn) {
+        loadLobbyParticipantOntoBoard(loadLobbyBtn.dataset.loadLobbyBoard, loadLobbyBtn.dataset.lobbyPidx);
+        return;
+      }
+      const scoutBtn = e.target.closest("[data-scout-player]");
+      if (scoutBtn) {
+        const rid = scoutBtn.dataset.scoutPlayer || "";
+        const reg = scoutBtn.dataset.scoutRegion || state.lastSearchedRegion || "vn";
+        if (rid) handlePlayerLookup(false, { rawId: rid, region: reg });
+      }
+    });
+    dom.playerSpectatorCard.addEventListener("change", (e) => {
+      const sel = e.target.closest("#spectatorMatchSelect");
+      if (sel && sel.value) {
+        openSpectatorMatch(sel.value, { scroll: false });
+      }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (state.activeRoute !== "player" || !state.spectatorMatchId || !state.playerAnalysis) return;
+    const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      closeSpectatorMatch();
+      return;
+    }
+    if (/^[1-8]$/.test(e.key)) {
+      const detail = state.matchDetailCache.get(state.spectatorMatchId);
+      const idx = Number(e.key) - 1;
+      if (detail && Array.isArray(detail.participants) && idx < detail.participants.length) {
+        state.spectatorPlayerIdx = idx;
+        renderSpectatorTheaterCard(state.playerAnalysis);
+      }
+    }
+  });
   if (dom.playerMatchesCard) {
     dom.playerMatchesCard.addEventListener("click", (e) => {
+      const spectateBtn = e.target.closest("[data-spectate-match]");
+      if (spectateBtn) {
+        const pidxAttr = spectateBtn.dataset.spectatePidx;
+        openSpectatorMatch(spectateBtn.dataset.spectateMatch, {
+          scroll: true,
+          playerIdx: pidxAttr != null && pidxAttr !== "" ? Number(pidxAttr) : null,
+        });
+        return;
+      }
       const toggleBtn = e.target.closest("[data-toggle-match-detail]");
       if (toggleBtn) {
         toggleMatchDetail(toggleBtn.dataset.toggleMatchDetail);
