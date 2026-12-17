@@ -86,6 +86,7 @@ class Augment(BaseModel):
     desc: str = ""
     desc_en: str = ""
     desc_vi: str = ""
+    desc_rich: str = ""
     rounds: list[str] = Field(default_factory=list)
     icon_url: str = ""
     online_icon_url: str = ""

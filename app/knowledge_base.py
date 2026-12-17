@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
 from typing import Any, Protocol
 
 from .schemas import (
@@ -1886,12 +1889,747 @@ def _resolve_id_list(
 
 
 # =============================================================================
+# CHAMPION RECOMMENDED GEAR GROUPS (CORE CRAFTABLE + ARTIFACTS + EMBLEMS)
+# =============================================================================
+
+_KB_ROOT = Path(__file__).resolve().parent.parent
+_META_COMPS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+_TACTICIAN_ITEM_IDS: frozenset[str] = frozenset(
+    {"DA_TacticiansCrown", "DA_TacticiansCape", "DA_TacticiansShield"}
+)
+
+_MANA_ARTIFACT_IDS: frozenset[str] = frozenset(
+    {
+        "DA_Artifact_Manazane",
+        "DA_Artifact_Dawncore",
+        "DA_Artifact_EternalPact",
+    }
+)
+
+_AUTO_ATTACK_ARTIFACT_IDS: frozenset[str] = frozenset(
+    {
+        "DA_Artifact_GamblersBlade",
+        "DA_Artifact_NavoriFlickerblade",
+        "DA_Artifact_StatikkShiv",
+        "DA_Artifact_LichBane",
+        "DA_Artifact_WitsEnd",
+        "DA_Artifact_RapidFireCannon",
+        "DA_Artifact_Fishbones",
+        "DA_Artifact_SilvermereDawn",
+        "DA_Artifact_HellfireHatchet",
+        "DA_Artifact_TitanicHydra",
+    }
+)
+
+_MANA_CAST_EMBLEM_TRAITS: frozenset[str] = frozenset(
+    {"DA_Prodigy19", "DA_Manager19", "DA_GlitterBomb19"}
+)
+
+_AD_EMBLEM_TRAITS: frozenset[str] = frozenset(
+    {
+        "DA_Mosher19",
+        "DA_Renegade19",
+        "DA_Swiftstriker19",
+        "DA_Hitmaker19",
+        "DA_DemonVision19",
+        "DA_Pentakill19",
+        "DA_TrueDamage19",
+    }
+)
+
+_AP_EMBLEM_TRAITS: frozenset[str] = frozenset(
+    {
+        "DA_Arcanist19",
+        "DA_Prodigy19",
+        "DA_Manager19",
+        "DA_Virtuosos19",
+        "DA_GlitterBomb19",
+        "DA_IonicSpark19",
+        "DA_KDA19",
+    }
+)
+
+_TANK_EMBLEM_TRAITS: frozenset[str] = frozenset(
+    {
+        "DA_Bodyguard19",
+        "DA_Juggernaut19",
+        "DA_Frontman19",
+        "DA_Heartsteel19",
+        "DA_Prodigy19",
+    }
+)
+
+_ARTIFACT_REASON_VI: dict[str, str] = {
+    "DA_Artifact_LudensTempest": "Lan 100% sát thương kết liễu vượt trội sang 2 mục tiêu kề bên",
+    "DA_Item_Artifact_TalismanOfAscension": "Giao tranh dài bùng nổ +100% Máu tối đa & +120% Khuếch Đại Sát Thương",
+    "DA_Artifact_TheIndomitable": "Tăng +15% Máu tối đa, không thể cản phá và kéo mục tiêu vào tuyến đầu",
+    "DA_Artifact_SilvermereDawn": "Miễn nhiễm Làm Choáng và đánh thường gây choáng 0.8 giây liên tục",
+    "DA_Artifact_StatikkShiv": "Mỗi đòn đánh thứ 3 giật sét sát thương phép lên 6 kẻ địch",
+    "DA_Artifact_ForbiddenIdol": "Chuyển 50% giá trị Lá Chắn thành Máu tối đa cộng dồn",
+    "DA_Artifact_SeekersArmguard": "Cộng dồn +20 SMPT, Giáp và Kháng Phép mỗi lần tham gia hạ gục",
+    "DA_Artifact_MogulsMail": "Tích Giáp, Kháng Phép, Máu khi chịu đòn và sinh vàng ở mốc tối đa",
+    "DA_Artifact_VoidGauntlet": "Tích trữ % Máu tối đa và phát nổ sát thương phép lớn khi hy sinh",
+    "DA_Artifact_Mittens": "Tăng tốc độ đánh/di chuyển và miễn nhiễm Làm Chậm, Thiêu Đốt, Vết Thương Sâu",
+    "DA_Artifact_LightshieldCrest": "Tạo Lá Chắn theo 70% tổng Giáp + Kháng Phép bảo vệ đồng minh thấp máu",
+    "DA_Artifact_AegisOfDusk": "Đánh cắp Kháng Phép quanh 1 ô và gây sát thương phép theo Kháng Phép",
+    "DA_Artifact_AegisOfDawn": "Đánh cắp Giáp quanh 1 ô và hồi máu liên tục theo Giáp cho tuyến đầu",
+    "DA_Artifact_EternalPact": "Liên kết Tank nhiều máu nhất, tạo lá chắn theo SMPT và hồi năng lượng",
+    "DA_Artifact_GamblersBlade": "Tăng tốc độ đánh theo vàng sở hữu và tạo cơ hội in vàng trên mỗi đòn đánh",
+    "DA_Artifact_LichBane": "Cường hóa đòn đánh đầu tiên sau mỗi lần tung chiêu thành sát thương phép lớn",
+    "DA_Artifact_HorizonFocus": "Gọi sấm sét gây sát thương phép bằng 30% Máu tối đa khi làm choáng địch",
+    "DA_Artifact_SnipersFocus": "Nhận +40% Khuếch Đại Sát Thương lên mục tiêu đứng cách từ 4 ô trở lên",
+    "DA_Artifact_Dawncore": "Giảm dần tiêu hao Năng Lượng qua mỗi lần tung chiêu giúp xả kỹ năng liên hoàn",
+    "DA_Artifact_ZhonyasParadox": "Bất tử và không thể chỉ định trong 3 giây ở mốc 40% Máu để giữ nhịp sát thương",
+    "DA_Artifact_CappaJuice": "Tích cộng dồn SMCK và SMPT theo mỗi mạng tham gia hạ gục",
+    "DA_Artifact_Fishbones": "Tăng +2 Tầm Đánh và bắn ngẫu nhiên giúp tỉa thẳng tuyến sau đối thủ",
+    "DA_Artifact_HellfireHatchet": "Đòn đánh gây thêm 3% Máu tối đa STVL và tăng mạnh tốc đánh khi mất máu",
+    "DA_Artifact_TitanicHydra": "Đòn đánh lan STVL theo 2% Máu tối đa + 4% SMCK sang kẻ địch xung quanh",
+    "DA_Artifact_InfinityForce": "Gia tăng toàn diện mọi chỉ số công lẫn thủ cho chủ lực đa năng",
+    "DA_Artifact_Manazane": "Hồi ngay 110 Năng Lượng sau lần tung chiêu đầu để xả kỹ năng liên tiếp",
+    "DA_Artifact_Hullcrusher": "Đứng tách hàng đầu nhận +500 Máu, +15% SMCK và +15% SMPT cực khỏe",
+    "DA_Artifact_DeathsDefiance": "Chuyển 50% sát thương nhận vào sang theo thời gian, chống sốc cực tốt",
+    "DA_Artifact_NavoriFlickerblade": "Cộng dồn +4% Tốc Độ Đánh mỗi đòn đánh cùng SMCK & SMPT mỗi 3 đòn",
+    "DA_Artifact_WitsEnd": "Bổ sung sát thương phép trên đòn đánh và hồi máu 25% sát thương phép gây ra",
+    "DA_Artifact_BlightingJewel": "Giảm Kháng Phép mục tiêu trên mỗi lần gây sát thương phép và hồi thêm Năng Lượng",
+    "DA_Artifact_GoldCollector": "Hành quyết kẻ địch dưới 12% Máu tối đa và có 25% tỉ lệ rơi 1 vàng",
+    "DA_Artifact_RapidFireCannon": "Tăng tầm đánh an toàn và tiếp tục cộng thêm tầm sau mỗi mạng hạ gục",
+}
+
+_CHAMPION_ARTIFACT_OVERRIDES: dict[str, list[tuple[str, str]]] = {
+    "DA_Graves19": [
+        ("DA_Artifact_HellfireHatchet", "5 viên đạn kích hoạt sát thương on-hit theo % Máu tối đa cực lỗi"),
+        ("DA_Artifact_TitanicHydra", "Mỗi phát bắn 5 viên kích lan STVL diện rộng trên đòn đánh"),
+        ("DA_Artifact_WitsEnd", "5 viên đạn kích sát thương phép on-hit và hồi máu liên tục"),
+        ("DA_Artifact_DeathsDefiance", "Chống bị dồn sát thương ngược khi áp sát tuyến trước"),
+    ],
+    "DA_Jax19": [
+        ("DA_Artifact_RapidFireCannon", "Đánh xa an toàn, tránh bị sốc sát thương khi tích tốc đánh"),
+        ("DA_Artifact_LichBane", "Khuếch đại mạnh đòn đánh phép ngay sau mỗi lần kích kỹ năng"),
+        ("DA_Artifact_Dawncore", "Giảm năng lượng tung chiêu giúp Jax xoay vòng kỹ năng liên tục"),
+        ("DA_Artifact_WitsEnd", "Cộng sát thương phép on-hit và hồi phục 25% sát thương phép"),
+    ],
+    "DA_Gnar19": [
+        ("DA_Artifact_GamblersBlade", "Tích tốc đánh cực nhanh nhờ nội tại, in vàng lên cấp sớm"),
+        ("DA_Artifact_NavoriFlickerblade", "Cộng dồn Tốc Độ Đánh cùng SMCK & SMPT theo từng đòn bắn"),
+        ("DA_Artifact_StatikkShiv", "Đòn đánh thứ 3 giật sét SMPT cộng hưởng tốt nội tại tốc đánh"),
+        ("DA_Artifact_GoldCollector", "Hành quyết mục tiêu dưới 12% Máu tối đa và gia tăng kinh tế"),
+    ],
+    "DA_Kaisa19": [
+        ("DA_Artifact_GamblersBlade", "Tốc đánh cao kích tỉ lệ rơi vàng rất nhanh để đẩy cấp 8–9"),
+        ("DA_Artifact_NavoriFlickerblade", "Cộng dồn Tốc Độ Đánh, SMCK và SMPT cực mượt theo giao tranh"),
+        ("DA_Artifact_GoldCollector", "Hành quyết mục tiêu thấp máu bằng mưa đạn và tạo thêm vàng"),
+        ("DA_Artifact_SnipersFocus", "Nhận +40% Khuếch Đại Sát Thương ở tầm bắn xa an toàn"),
+    ],
+    "DA_Sona19": [
+        ("DA_Artifact_Manazane", "Hồi 110 Năng Lượng sau lần tung chiêu đầu rút ngắn mốc 240 mana"),
+        ("DA_Artifact_Dawncore", "Giảm dần năng lượng yêu cầu cho kỹ năng tiêu hao lớn của Sona"),
+        ("DA_Artifact_BlightingJewel", "Giảm Kháng Phép diện rộng và hoàn trả năng lượng cực nhanh"),
+        ("DA_Artifact_HorizonFocus", "Kỹ năng gây choáng kích sấm sét 30% Máu tối đa diện rộng"),
+    ],
+    "DA_Karthus19": [
+        ("DA_Artifact_LudensTempest", "Lan 100% sát thương kết liễu vượt trội sang các mục tiêu còn lại"),
+        ("DA_Artifact_BlightingJewel", "Giảm Kháng Phép đa mục tiêu bằng kỹ năng diện rộng"),
+        ("DA_Artifact_SnipersFocus", "Đứng góc xa ăn trọn +40% Khuếch Đại Sát Thương toàn bàn"),
+        ("DA_Artifact_ZhonyasParadox", "Bất tử 3 giây đảm bảo hoàn tất pha dồn sát thương kết liễu"),
+    ],
+    "DA_Kennen19": [
+        ("DA_Artifact_SeekersArmguard", "Cộng dồn SMPT, Giáp & Kháng Phép cực khỏe cho tuyến đầu"),
+        ("DA_Artifact_AegisOfDusk", "Đánh cắp Kháng Phép quanh 1 ô và gây sát thương phép liên tục"),
+        ("DA_Artifact_VoidGauntlet", "Tích trữ % Máu tối đa gây nổ sát thương phép khi lao vào giữa đội hình"),
+        ("DA_Artifact_TheIndomitable", "Tăng +15% Máu tối đa và không thể cản phá tuyến trước"),
+    ],
+    "DA_Olaf19": [
+        ("DA_Artifact_HellfireHatchet", "Bổ sung STVL theo % Máu tối đa và tốc đánh khi thấp máu"),
+        ("DA_Artifact_TitanicHydra", "Tận dụng lượng Máu lớn gây sát thương lan diện rộng"),
+        ("DA_Artifact_DeathsDefiance", "Giảm sốc sát thương giúp Olaf đứng càn tuyến trước lâu hơn"),
+        ("DA_Artifact_Hullcrusher", "Đứng tách hàng đầu nhận +500 Máu, +15% SMCK & +15% SMPT"),
+    ],
+    "DA_BaronNashor19": [
+        ("DA_Artifact_DeathsDefiance", "Chống sốc sát thương tối đa cho chủ lực cận chiến 7 vàng"),
+        ("DA_Artifact_HellfireHatchet", "Lượng Máu khổng lồ chuyển hóa thành sát thương on-hit cực lớn"),
+        ("DA_Artifact_HorizonFocus", "Kỹ năng gây choáng kích sấm sét 30% Máu tối đa lên kẻ địch"),
+        ("DA_Artifact_TitanicHydra", "Đòn đánh lan STVL tỉ lệ theo Máu tối đa và SMCK vượt trội"),
+    ],
+    "DA_Smeech19": [
+        ("DA_Artifact_DeathsDefiance", "Tránh bị dồn chết khi nhảy sâu vào tuyến sau đối thủ"),
+        ("DA_Artifact_Mittens", "Miễn nhiễm Làm Chậm/Vết Thương Sâu và tăng tốc áp sát mục tiêu"),
+        ("DA_Artifact_SilvermereDawn", "Miễn nhiễm khống chế và làm choáng liên tục mỗi cú đánh"),
+        ("DA_Artifact_InfinityForce", "Cộng toàn diện chỉ số giúp Smeech dọn giao tranh cực nhanh"),
+    ],
+    "DA_Rakan19": [
+        ("DA_Artifact_HorizonFocus", "Kỹ năng làm choáng kích sấm sét 30% Máu tối đa diện rộng"),
+        ("DA_Artifact_ZhonyasParadox", "Bất tử 3 giây giữ mạng sau pha lao vào khống chế tuyến sau"),
+        ("DA_Artifact_SeekersArmguard", "Tăng mạnh SMPT, Giáp và Kháng Phép khi tham gia hạ gục"),
+        ("DA_Artifact_Manazane", "Hồi 110 Năng Lượng giúp Rakan tung liên tiếp hai đợt khống chế"),
+    ],
+    "DA_Zeri19": [
+        ("DA_Artifact_GoldCollector", "Hành quyết mục tiêu dưới 12% Máu tối đa và bổ sung kinh tế"),
+        ("DA_Artifact_SnipersFocus", "Nhận +40% Khuếch Đại Sát Thương ở tầm bắn xa tuyến sau"),
+        ("DA_Artifact_NavoriFlickerblade", "Tích tốc độ đánh cùng SMCK & SMPT theo giao tranh kéo dài"),
+        ("DA_Artifact_Fishbones", "Tăng +2 Tầm Đánh giúp đạn Zeri tỉa thẳng hàng sau đối thủ"),
+    ],
+    "DA_Jhin19": [
+        ("DA_Artifact_SnipersFocus", "Tầm đánh 5 ô tối ưu +40% Khuếch Đại Sát Thương ở góc xa"),
+        ("DA_Artifact_GoldCollector", "Kết liễu mục tiêu dưới 12% Máu tối đa và rơi thêm vàng"),
+        ("DA_Artifact_Fishbones", "Tăng +2 Tầm Đánh giúp những phát bắn chí mạng tỉa thẳng hàng sau"),
+        ("DA_Artifact_InfinityForce", "Khuếch đại toàn diện SMCK và chỉ số phụ cho xạ thủ 4 phát đạn"),
+    ],
+    "DA_Qiyana19": [
+        ("DA_Artifact_DeathsDefiance", "Câu giờ sinh tồn tốt hơn khi giao tranh trực diện tuyến trước"),
+        ("DA_Artifact_GoldCollector", "Hành quyết mục tiêu thấp máu và hỗ trợ farm thêm vàng"),
+        ("DA_Artifact_Mittens", "Tăng tốc áp sát và miễn nhiễm giảm hồi máu/làm chậm"),
+        ("DA_Artifact_InfinityForce", "Tăng toàn diện SMCK, Máu và tốc đánh cho Đấu Sĩ True Damage"),
+    ],
+    "DA_Ekko19": [
+        ("DA_Artifact_ForbiddenIdol", "Chuyển 50% giá trị Lá Chắn lớn thành Máu tối đa cộng dồn"),
+        ("DA_Artifact_LightshieldCrest", "Tạo Lá Chắn theo Giáp + Kháng Phép bảo vệ toàn đội hình"),
+        ("DA_Artifact_AegisOfDusk", "Đánh cắp Kháng Phép quanh 1 ô và gây sát thương phép Solo Tank"),
+        ("DA_Artifact_MogulsMail", "Tích Giáp, Kháng Phép & Máu cực nhanh khi đứng Solo Tank"),
+    ],
+}
+
+_ROLE_ARTIFACT_POOLS: dict[str, list[str]] = {
+    "Magic Tank": [
+        "DA_Artifact_LightshieldCrest",
+        "DA_Artifact_AegisOfDusk",
+        "DA_Artifact_AegisOfDawn",
+        "DA_Artifact_MogulsMail",
+        "DA_Artifact_TheIndomitable",
+        "DA_Artifact_VoidGauntlet",
+        "DA_Artifact_Hullcrusher",
+    ],
+    "Attack Tank": [
+        "DA_Artifact_TheIndomitable",
+        "DA_Artifact_AegisOfDawn",
+        "DA_Artifact_MogulsMail",
+        "DA_Artifact_LightshieldCrest",
+        "DA_Artifact_Hullcrusher",
+        "DA_Artifact_TitanicHydra",
+        "DA_Artifact_HellfireHatchet",
+    ],
+    "Attack Fighter": [
+        "DA_Artifact_DeathsDefiance",
+        "DA_Artifact_HellfireHatchet",
+        "DA_Artifact_TitanicHydra",
+        "DA_Artifact_Mittens",
+        "DA_Artifact_SilvermereDawn",
+        "DA_Artifact_InfinityForce",
+        "DA_Artifact_Hullcrusher",
+    ],
+    "Magic Fighter": [
+        "DA_Artifact_SeekersArmguard",
+        "DA_Artifact_ZhonyasParadox",
+        "DA_Artifact_WitsEnd",
+        "DA_Artifact_LichBane",
+        "DA_Artifact_DeathsDefiance",
+        "DA_Artifact_InfinityForce",
+        "DA_Artifact_RapidFireCannon",
+    ],
+    "Attack Assassin": [
+        "DA_Artifact_DeathsDefiance",
+        "DA_Artifact_GoldCollector",
+        "DA_Artifact_Mittens",
+        "DA_Artifact_InfinityForce",
+        "DA_Artifact_CappaJuice",
+        "DA_Artifact_SilvermereDawn",
+    ],
+    "Magic Assassin": [
+        "DA_Artifact_ZhonyasParadox",
+        "DA_Artifact_SeekersArmguard",
+        "DA_Artifact_LudensTempest",
+        "DA_Artifact_LichBane",
+        "DA_Artifact_CappaJuice",
+        "DA_Artifact_InfinityForce",
+    ],
+    "Attack Marksman": [
+        "DA_Artifact_NavoriFlickerblade",
+        "DA_Artifact_GamblersBlade",
+        "DA_Artifact_SnipersFocus",
+        "DA_Artifact_GoldCollector",
+        "DA_Artifact_Fishbones",
+        "DA_Artifact_RapidFireCannon",
+    ],
+    "Magic Marksman": [
+        "DA_Artifact_NavoriFlickerblade",
+        "DA_Artifact_StatikkShiv",
+        "DA_Artifact_GamblersBlade",
+        "DA_Artifact_WitsEnd",
+        "DA_Artifact_SnipersFocus",
+        "DA_Artifact_LichBane",
+    ],
+    "Attack Caster": [
+        "DA_Artifact_GoldCollector",
+        "DA_Artifact_SnipersFocus",
+        "DA_Artifact_Manazane",
+        "DA_Artifact_Dawncore",
+        "DA_Artifact_CappaJuice",
+        "DA_Artifact_InfinityForce",
+    ],
+    "Magic Caster": [
+        "DA_Artifact_Manazane",
+        "DA_Artifact_Dawncore",
+        "DA_Artifact_BlightingJewel",
+        "DA_Artifact_LudensTempest",
+        "DA_Artifact_SnipersFocus",
+        "DA_Artifact_ZhonyasParadox",
+        "DA_Artifact_EternalPact",
+    ],
+    "Attack Specialist": [
+        "DA_Artifact_DeathsDefiance",
+        "DA_Artifact_GoldCollector",
+        "DA_Artifact_SnipersFocus",
+        "DA_Artifact_InfinityForce",
+        "DA_Artifact_Mittens",
+        "DA_Artifact_Fishbones",
+    ],
+    "Magic Specialist": [
+        "DA_Artifact_SeekersArmguard",
+        "DA_Artifact_ZhonyasParadox",
+        "DA_Artifact_BlightingJewel",
+        "DA_Artifact_Manazane",
+        "DA_Artifact_Dawncore",
+        "DA_Artifact_AegisOfDusk",
+        "DA_Artifact_VoidGauntlet",
+    ],
+    "Hybrid Specialist": [
+        "DA_Artifact_GamblersBlade",
+        "DA_Artifact_NavoriFlickerblade",
+        "DA_Artifact_StatikkShiv",
+        "DA_Artifact_InfinityForce",
+        "DA_Artifact_GoldCollector",
+    ],
+}
+
+_ROLE_CRAFTABLE_FALLBACK: dict[str, list[str]] = {
+    "tank": [
+        "DA_GargoyleStoneplate",
+        "DA_Crownguard",
+        "DA_SpiritVisage",
+        "DA_WarmogsArmor",
+        "DA_SunfireCape",
+        "DA_ProtectorsVow",
+    ],
+    "ad_melee": [
+        "DA_Bloodthirster",
+        "DA_TitansResolve",
+        "DA_SteraksGage",
+        "DA_InfinityEdge",
+        "DA_HandOfJustice",
+        "DA_EdgeOfNight",
+    ],
+    "ap_melee": [
+        "DA_JeweledGauntlet",
+        "DA_HandOfJustice",
+        "DA_Bloodthirster",
+        "DA_TitansResolve",
+        "DA_Crownguard",
+        "DA_IonicSpark",
+    ],
+    "ad_ranged": [
+        "DA_InfinityEdge",
+        "DA_LastWhisper",
+        "DA_GuinsoosRageblade",
+        "DA_StrikersFlail",
+        "DA_RedBuff",
+        "DA_SpearOfShojin",
+    ],
+    "ap_ranged": [
+        "DA_BlueBuff",
+        "DA_JeweledGauntlet",
+        "DA_Morellonomicon",
+        "DA_VoidStaff",
+        "DA_SpearOfShojin",
+        "DA_StrikersFlail",
+    ],
+}
+
+_GLOSSARY_STRIP_RE = re.compile(
+    r"(?:^|\n)\s*(?:Hiệu Ứng Bất Lợi|Cào Xé|Phân Tách|Thiêu Đốt|Vết Thương Sâu|Shred|Sunder|Burn|Wound)\s*:[^\n]*",
+    flags=re.IGNORECASE,
+)
+
+
+def _load_default_meta_comps() -> list[dict[str, Any]]:
+    """Load cached Set 19 meta comps snapshot if present on disk (mtime-cached)."""
+    for candidate in (
+        _KB_ROOT / "data" / "snapshots" / "comps_set19.json",
+        _KB_ROOT / "data" / "comps.json",
+    ):
+        if not candidate.is_file():
+            continue
+        key = str(candidate)
+        try:
+            mtime = candidate.stat().st_mtime
+            cached = _META_COMPS_CACHE.get(key)
+            if cached is not None and cached[0] == mtime:
+                return cached[1]
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
+            rows = payload.get("comps") if isinstance(payload, dict) else payload
+            if isinstance(rows, list) and rows:
+                _META_COMPS_CACHE[key] = (mtime, rows)
+                return rows
+        except Exception:
+            continue
+    return []
+
+
+def _build_meta_comp_signals(
+    catalog: KBCatalogProtocol,
+    comps: list[Any] | None = None,
+) -> tuple[dict[str, Counter[str]], dict[str, Counter[str]], dict[str, Counter[str]]]:
+    """Extract tier-weighted craftable core votes, emblem votes, and active trait co-occurrence per champion."""
+    source_comps = comps if comps is not None else _load_default_meta_comps()
+    core_votes: dict[str, Counter[str]] = defaultdict(Counter)
+    emblem_votes: dict[str, Counter[str]] = defaultdict(Counter)
+    trait_cooccur: dict[str, Counter[str]] = defaultdict(Counter)
+
+    for comp in source_comps:
+        if isinstance(comp, dict):
+            tier = str(comp.get("tier") or "B")
+            champ_refs = comp.get("champions") or []
+            core_items = comp.get("core_items") or {}
+            traits = comp.get("traits") or []
+        else:
+            tier = str(getattr(comp, "tier", "B") or "B")
+            champ_refs = getattr(comp, "champions", None) or []
+            core_items = getattr(comp, "core_items", None) or {}
+            traits = getattr(comp, "traits", None) or []
+
+        tier_w = 3 if tier in {"S+", "S"} else (2 if tier == "A" else 1)
+
+        active_trait_ids: list[str] = []
+        for tr in traits:
+            if isinstance(tr, dict):
+                tid = str(tr.get("id") or "")
+                abp = tr.get("active_breakpoint")
+            else:
+                tid = str(getattr(tr, "id", "") or "")
+                abp = getattr(tr, "active_breakpoint", None)
+            if tid and abp is not None and tid in catalog.traits:
+                active_trait_ids.append(tid)
+
+        for raw_cid in champ_refs:
+            ch = _resolve_champ_obj(catalog, str(raw_cid))
+            if ch is None:
+                continue
+            for tid in active_trait_ids:
+                if tid not in ch.traits:
+                    trait_cooccur[ch.id][tid] += tier_w
+
+        if isinstance(core_items, dict):
+            for raw_cid, raw_items in core_items.items():
+                ch = _resolve_champ_obj(catalog, str(raw_cid))
+                if ch is None or not isinstance(raw_items, list):
+                    continue
+                for raw_iid in raw_items:
+                    it = _resolve_item_obj(catalog, str(raw_iid))
+                    if it is None:
+                        continue
+                    if it.category == "craftable" and it.id not in _TACTICIAN_ITEM_IDS:
+                        core_votes[ch.id][it.id] += tier_w
+                    elif it.category == "emblem":
+                        emblem_votes[ch.id][it.id] += tier_w
+
+    return core_votes, emblem_votes, trait_cooccur
+
+
+def _is_manaless_or_ammo_champ(champ: Champion | None) -> bool:
+    """Return True for manaless (Kennen, Olaf) or fixed-ammo/time units (Gnar, Jhin, Smeech)."""
+    if champ is None:
+        return False
+    mana_max = getattr(champ.skill, "mana_max", None)
+    return mana_max is None or mana_max <= 10
+
+
+def _collect_kb_explicit_artifacts(catalog: KBCatalogProtocol) -> dict[str, list[tuple[str, str]]]:
+    """Collect explicit champion -> [(artifact_id, reason)] synergies from KB tables."""
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+
+    for raw_cid, spec in CHAMPION_BIS_RAW.items():
+        ch = _resolve_champ_obj(catalog, raw_cid)
+        cid = ch.id if ch else raw_cid
+        for raw_iid in spec.get("alt_items") or []:
+            it = _resolve_item_obj(catalog, raw_iid)
+            if it is not None and it.category == "artifact":
+                reason = _ARTIFACT_REASON_VI.get(it.id, "Cộng hưởng tạo tác nổi bật trong Cẩm Nang Mùa 19")
+                out[cid].append((it.id, reason))
+
+    for syn in CHAMPION_ITEM_SYNERGIES_RAW:
+        ch = _resolve_champ_obj(catalog, syn["champion_id"])
+        cid = ch.id if ch else syn["champion_id"]
+        for raw_iid in syn.get("recommended_item_ids") or []:
+            it = _resolve_item_obj(catalog, raw_iid)
+            if it is not None and it.category == "artifact":
+                reason = _ARTIFACT_REASON_VI.get(it.id, syn["mechanic"])
+                out[cid].append((it.id, reason))
+
+    for syn in AUGMENT_ARTIFACT_SYNERGIES_RAW:
+        if syn.get("kind") != "artifact":
+            continue
+        for raw_cid in syn.get("champion_ids") or []:
+            ch = _resolve_champ_obj(catalog, raw_cid)
+            cid = ch.id if ch else raw_cid
+            for raw_iid in syn.get("item_ids") or []:
+                it = _resolve_item_obj(catalog, raw_iid)
+                if it is not None and it.category == "artifact":
+                    reason = _ARTIFACT_REASON_VI.get(it.id, syn["title"])
+                    out[cid].append((it.id, reason))
+
+    return out
+
+
+def _collect_kb_explicit_emblems(catalog: KBCatalogProtocol) -> dict[str, list[str]]:
+    """Collect explicit champion -> [emblem_id] synergies from KB tables."""
+    out: dict[str, list[str]] = defaultdict(list)
+    for raw_cid, spec in CHAMPION_BIS_RAW.items():
+        ch = _resolve_champ_obj(catalog, raw_cid)
+        cid = ch.id if ch else raw_cid
+        for raw_iid in spec.get("alt_items") or []:
+            it = _resolve_item_obj(catalog, raw_iid)
+            if it is not None and it.category == "emblem" and it.id not in out[cid]:
+                out[cid].append(it.id)
+    for syn in CHAMPION_ITEM_SYNERGIES_RAW:
+        ch = _resolve_champ_obj(catalog, syn["champion_id"])
+        cid = ch.id if ch else syn["champion_id"]
+        for raw_iid in syn.get("recommended_item_ids") or []:
+            it = _resolve_item_obj(catalog, raw_iid)
+            if it is not None and it.category == "emblem" and it.id not in out[cid]:
+                out[cid].append(it.id)
+    return out
+
+
+def _build_recommended_items_for_champion(
+    champ: Champion | None,
+    spec: dict[str, Any],
+    catalog: KBCatalogProtocol,
+    *,
+    meta_core_votes: Counter[str],
+    meta_emblem_votes: Counter[str],
+    trait_cooccur: Counter[str],
+    kb_explicit_artifacts: list[tuple[str, str]],
+    kb_explicit_emblems: list[str],
+    emblem_entries: list[tuple[Item, Trait]],
+    emblem_profiles: dict[str, dict[str, Any]],
+) -> dict[str, list[dict[str, str]]]:
+    """Build validated {core, artifacts, emblems} recommendation groups for a single champion."""
+    cid = champ.id if champ is not None else ""
+    avoid_ids: set[str] = set()
+    for raw_iid in spec.get("avoid_items") or []:
+        it = _resolve_item_obj(catalog, raw_iid)
+        avoid_ids.add(it.id if it is not None else raw_iid)
+
+    # ------------------------------------------------------------------
+    # 1. CORE CRAFTABLE ITEMS (4-6 valid craftables, excluding avoid_items)
+    # ------------------------------------------------------------------
+    core_list: list[dict[str, str]] = []
+    seen_core: set[str] = set()
+
+    def _add_core(raw_iid: str, reason: str) -> None:
+        if len(core_list) >= 6:
+            return
+        it = _resolve_item_obj(catalog, raw_iid)
+        if it is None or it.category != "craftable":
+            return
+        if it.id in _TACTICIAN_ITEM_IDS or it.id in avoid_ids or it.id in seen_core:
+            return
+        seen_core.add(it.id)
+        core_list.append({"id": it.id, "reason": reason})
+
+    for raw_iid in spec.get("items") or []:
+        _add_core(raw_iid, "Trang bị chuẩn ưu tiên")
+    for raw_iid in spec.get("alt_items") or []:
+        _add_core(raw_iid, "Thay thế linh hoạt")
+    for iid, _ in meta_core_votes.most_common(6):
+        _add_core(iid, "Phổ biến trong đội hình meta")
+
+    if len(core_list) < 4:
+        role_low = (champ.role if champ is not None else "carry").lower()
+        dmg_type = champ.damage_type if champ is not None else "magic"
+        rng = champ.range if champ is not None else 1
+        if "tank" in role_low:
+            fb_key = "tank"
+        elif rng <= 2:
+            fb_key = "ad_melee" if dmg_type == "physical" else "ap_melee"
+        else:
+            fb_key = "ad_ranged" if dmg_type == "physical" else "ap_ranged"
+        for fb_iid in _ROLE_CRAFTABLE_FALLBACK[fb_key]:
+            _add_core(fb_iid, "Phù hợp vai trò giao tranh")
+            if len(core_list) >= 4:
+                break
+
+    # ------------------------------------------------------------------
+    # 2. ARTIFACTS (3-4 valid Set 19 artifacts respecting mana & auto rules)
+    # ------------------------------------------------------------------
+    artifact_list: list[dict[str, str]] = []
+    seen_art: set[str] = set()
+    skip_mana_art = _is_manaless_or_ammo_champ(champ) or cid == "DA_Karthus19"
+    skip_auto_art = cid == "DA_Sona19"
+
+    def _add_artifact(raw_iid: str, reason: str) -> None:
+        if len(artifact_list) >= 4:
+            return
+        it = _resolve_item_obj(catalog, raw_iid)
+        if it is None or it.category != "artifact":
+            return
+        if it.id in seen_art:
+            return
+        if skip_mana_art and it.id in _MANA_ARTIFACT_IDS:
+            return
+        if skip_auto_art and it.id in _AUTO_ATTACK_ARTIFACT_IDS:
+            return
+        seen_art.add(it.id)
+        artifact_list.append({"id": it.id, "reason": reason})
+
+    # 2a. Curated Set 19 champion artifact overrides
+    for art_id, art_reason in _CHAMPION_ARTIFACT_OVERRIDES.get(cid, ()):
+        _add_artifact(art_id, art_reason)
+
+    # 2b. Explicit KB synergies (alt_items, CHAMPION_ITEM_SYNERGIES_RAW, AUGMENT_ARTIFACT_SYNERGIES_RAW)
+    for art_id, art_reason in kb_explicit_artifacts:
+        _add_artifact(art_id, art_reason)
+
+    # 2c. Skill mechanic triggers (stun -> Horizon Focus, shield -> Forbidden Idol)
+    if champ is not None and len(artifact_list) < 4:
+        skill_body = _GLOSSARY_STRIP_RE.sub("", getattr(champ.skill, "desc", "") or "").lower()
+        role_low = (champ.role or "").lower()
+        if any(tok in skill_body for tok in ("choáng", "hất tung", "stun")):
+            _add_artifact("DA_Artifact_HorizonFocus", _ARTIFACT_REASON_VI["DA_Artifact_HorizonFocus"])
+        if "lá chắn" in skill_body and ("tank" in role_low or "fighter" in role_low or champ.range <= 2):
+            _add_artifact("DA_Artifact_ForbiddenIdol", _ARTIFACT_REASON_VI["DA_Artifact_ForbiddenIdol"])
+
+    # 2d. Role + damage_type + range + mana archetype pool
+    role_key = champ.role if champ is not None else "Magic Caster"
+    pool = _ROLE_ARTIFACT_POOLS.get(role_key)
+    if pool is None:
+        role_low = role_key.lower()
+        if "tank" in role_low:
+            pool = _ROLE_ARTIFACT_POOLS["Attack Tank" if (champ and champ.damage_type == "physical") else "Magic Tank"]
+        elif champ is not None and champ.range >= 3:
+            pool = _ROLE_ARTIFACT_POOLS["Attack Marksman" if champ.damage_type == "physical" else "Magic Caster"]
+        else:
+            pool = _ROLE_ARTIFACT_POOLS["Attack Fighter" if (champ and champ.damage_type == "physical") else "Magic Fighter"]
+
+    # Adjust melee vs ranged specialists cleanly
+    if champ is not None and "Specialist" in role_key and champ.range >= 4 and cid != "DA_Sona19":
+        pool = [
+            "DA_Artifact_SnipersFocus",
+            "DA_Artifact_GoldCollector",
+            "DA_Artifact_GamblersBlade",
+            "DA_Artifact_NavoriFlickerblade",
+            "DA_Artifact_InfinityForce",
+        ]
+
+    for art_id in pool:
+        _add_artifact(art_id, _ARTIFACT_REASON_VI.get(art_id, "Tạo tác tối ưu theo vai trò tướng"))
+        if len(artifact_list) >= 4:
+            break
+
+    # 2e. Safety backfill from any valid catalog artifact if fewer than 3 (e.g. minimal synthetic catalog)
+    if len(artifact_list) < 3:
+        for it in sorted(catalog.items.values(), key=lambda x: x.id):
+            if it.category == "artifact":
+                _add_artifact(it.id, _ARTIFACT_REASON_VI.get(it.id, "Tạo tác bổ trợ giao tranh"))
+                if len(artifact_list) >= 3:
+                    break
+
+    # ------------------------------------------------------------------
+    # 3. EMBLEMS (3 valid non-native emblems scored by KB + meta + role affinity)
+    # ------------------------------------------------------------------
+    native_traits = set(champ.traits) if champ is not None else set()
+    role_str = champ.role if champ is not None else ""
+    role_low = role_str.lower()
+    dmg_type = champ.damage_type if champ is not None else "magic"
+    manaless_or_ammo = _is_manaless_or_ammo_champ(champ)
+    explicit_emb_set = set(kb_explicit_emblems)
+
+    scored_emblems: list[tuple[float, str, str, str]] = []
+    for emb_item, emb_trait in emblem_entries:
+        tid = emb_trait.id
+        if tid in native_traits:
+            continue
+
+        profile = emblem_profiles.get(tid) or {}
+        primary_roles = profile.get("primary") or ()
+        secondary_roles = profile.get("secondary") or ()
+        base_reason = str(profile.get("reason") or f"Mở rộng mốc {emb_trait.name} cho đội hình")
+
+        if role_str in primary_roles:
+            score = 32.0
+            role_fit = True
+        elif role_str in secondary_roles:
+            score = 18.0
+            role_fit = True
+        else:
+            score = 5.0
+            role_fit = False
+
+        reason = base_reason
+
+        # Explicit KB emblem synergy (e.g. Graves + Swiftstriker Emblem)
+        if emb_item.id in explicit_emb_set:
+            score += 60.0
+            if cid == "DA_Graves19" and tid == "DA_Swiftstriker19":
+                reason = "5 viên đạn kích hoạt sát thương chuẩn Tốc Kích liên tục"
+
+        # Meta comp core_items emblem vote (stronger when role aligns)
+        meta_votes = meta_emblem_votes.get(emb_item.id, 0)
+        if meta_votes > 0:
+            score += min(34.0, meta_votes * (16.0 if role_fit else 5.0))
+            if role_fit and meta_votes >= 2 and emb_item.id not in explicit_emb_set:
+                reason = f"Độ tương thích cao trong đội hình thực chiến — {base_reason[0].lower()}{base_reason[1:]}"
+
+        # Co-occurrence with active comp traits alongside this champion
+        co_w = trait_cooccur.get(tid, 0)
+        if co_w > 0:
+            score += min(14.0, co_w * 2.2)
+
+        # Craftable Spatula/Pan emblem accessibility bonus
+        if emb_item.components:
+            score += 3.5
+
+        # Combat damage / tank profile tie-break
+        if "tank" in role_low:
+            if tid in _TANK_EMBLEM_TRAITS:
+                score += 8.0
+        elif dmg_type == "physical":
+            if tid in _AD_EMBLEM_TRAITS:
+                score += 6.0
+        elif dmg_type == "magic":
+            if tid in _AP_EMBLEM_TRAITS:
+                score += 6.0
+
+        # Avoid recommending mana-cast emblems to manaless or fixed-ammo units
+        if manaless_or_ammo and tid in _MANA_CAST_EMBLEM_TRAITS:
+            score -= 22.0
+
+        scored_emblems.append((-score, emb_item.id, tid, reason))
+
+    scored_emblems.sort()
+    emblem_list = [
+        {"id": eid, "reason": rsn}
+        for _, eid, _, rsn in scored_emblems[:3]
+    ]
+
+    return {
+        "core": core_list,
+        "artifacts": artifact_list,
+        "emblems": emblem_list,
+    }
+
+
+# =============================================================================
 # PUBLIC EXPORT PAYLOAD (GET /api/knowledge & web/data/knowledge_base.json)
 # =============================================================================
 
 
-def build_kb_export_payload(catalog: KBCatalogProtocol) -> dict[str, Any]:
+def build_kb_export_payload(
+    catalog: KBCatalogProtocol,
+    comps: list[Any] | None = None,
+) -> dict[str, Any]:
     """Build the complete Set 19 Knowledge Base payload with canonical IDs & authentic icons."""
+    from .emblem_advisor import _EMBLEM_ROLE_PROFILES, resolve_emblem_trait
+
     item_meta_changes: list[dict[str, Any]] = []
     for entry in ITEM_META_CHANGES_RAW:
         base = _item_ref_dict(catalog, entry["item_id"], entry["fallback_name"])
@@ -2088,10 +2826,33 @@ def build_kb_export_payload(catalog: KBCatalogProtocol) -> dict[str, Any]:
             }
         )
 
+    meta_core_votes, meta_emblem_votes, trait_cooccur = _build_meta_comp_signals(catalog, comps=comps)
+    kb_explicit_artifacts = _collect_kb_explicit_artifacts(catalog)
+    kb_explicit_emblems = _collect_kb_explicit_emblems(catalog)
+    emblem_entries: list[tuple[Item, Trait]] = []
+    for it in sorted(catalog.items.values(), key=lambda x: x.id):
+        if it.category != "emblem":
+            continue
+        tr = resolve_emblem_trait(it, catalog)  # type: ignore[arg-type]
+        if tr is not None:
+            emblem_entries.append((it, tr))
+
     champion_bis: dict[str, dict[str, Any]] = {}
     for raw_cid, spec in CHAMPION_BIS_RAW.items():
         ch = _resolve_champ_obj(catalog, raw_cid)
         cid = ch.id if ch else raw_cid
+        recommended_items = _build_recommended_items_for_champion(
+            ch,
+            spec,
+            catalog,
+            meta_core_votes=meta_core_votes.get(cid, Counter()),
+            meta_emblem_votes=meta_emblem_votes.get(cid, Counter()),
+            trait_cooccur=trait_cooccur.get(cid, Counter()),
+            kb_explicit_artifacts=kb_explicit_artifacts.get(cid, []),
+            kb_explicit_emblems=kb_explicit_emblems.get(cid, []),
+            emblem_entries=emblem_entries,
+            emblem_profiles=_EMBLEM_ROLE_PROFILES,
+        )
         champion_bis[cid] = {
             "champion_id": cid,
             "champion_name": ch.name if ch else raw_cid,
@@ -2103,6 +2864,7 @@ def build_kb_export_payload(catalog: KBCatalogProtocol) -> dict[str, Any]:
             "alt_items": [_item_ref_dict(catalog, iid) for iid in spec["alt_items"]],
             "avoid_items": [_item_ref_dict(catalog, iid) for iid in spec["avoid_items"]],
             "note": spec["note"],
+            "recommended_items": recommended_items,
         }
 
     return {

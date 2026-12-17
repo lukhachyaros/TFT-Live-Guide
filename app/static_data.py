@@ -881,7 +881,7 @@ def clean_tft_text(
                 return rendered
         return "0"
 
-    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
     text = _CONDITIONAL_ACTIVE_HIDE_RE.sub("", text)
     text = re.sub(r"<TFTCurveTable\b[^>]*/?>", replace_curve, text, flags=re.IGNORECASE)
     text = re.sub(r"<TFTAttribute\b[^>]*/?>", replace_attr, text, flags=re.IGNORECASE)
@@ -900,6 +900,241 @@ def clean_tft_text(
         if line or (collapsed and collapsed[-1] != ""):
             collapsed.append(line)
     return "\n".join(collapsed).strip()
+
+
+_AUG_RICH_TAGS: tuple[str, ...] = (
+    "gold",
+    "ad",
+    "ap",
+    "hp",
+    "shield",
+    "armor",
+    "mr",
+    "as",
+    "mana",
+    "crit",
+    "true",
+    "kw",
+    "stat",
+)
+
+_AUG_RICH_SPAN_RE = re.compile(
+    r"\[(" + "|".join(_AUG_RICH_TAGS) + r")\][^\[]*?\[/\1\]"
+)
+
+_AUG_NUM_PAT = r"[+\-]?\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)*%?"
+
+_AUG_RICH_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Compound AD + AP (e.g. "4% Sức Mạnh Công Kích và Sức Mạnh Phép Thuật", "30% SMCK & SMPT")
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Sức Mạnh Công Kích|SMCK))(\s+(?:và|&)\s+)(Sức Mạnh Phép Thuật|SMPT)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[ad]\1[/ad]\2[ap]\3[/ap]",
+    ),
+    # Compound Armor + MR (e.g. "10 Giáp và Kháng Phép", "30 Giáp & Kháng Phép")
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*Giáp)(\s+(?:và|&)\s+)(Kháng Phép)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[armor]\1[/armor]\2[mr]\3[/mr]",
+    ),
+    # Gold / XP / Shop rerolls
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:vàng|XP|kinh nghiệm|lượt đổi(?:\s+(?:Cửa Hàng|miễn phí))?))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[gold]\1[/gold]",
+    ),
+    # Critical strike chance & damage
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Tỉ Lệ Chí Mạng|Tỷ Lệ Chí Mạng|Sát Thương Chí Mạng))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[crit]\1[/crit]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Tỉ Lệ Chí Mạng|Tỷ Lệ Chí Mạng|Sát Thương Chí Mạng)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[crit]\1[/crit]",
+    ),
+    # True damage
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*Sát Thương Chuẩn)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[true]\1[/true]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Sát Thương Chuẩn)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[true]\1[/true]",
+    ),
+    # Attack damage / physical damage
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Sức Mạnh Công Kích|SMCK|sát thương vật lý))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[ad]\1[/ad]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Sức Mạnh Công Kích|sát thương vật lý)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[ad]\1[/ad]",
+    ),
+    # Ability power / magic damage
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Sức Mạnh Phép Thuật|SMPT|sát thương phép))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[ap]\1[/ap]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Sức Mạnh Phép Thuật|sát thương phép)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[ap]\1[/ap]",
+    ),
+    # Attack speed
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Tốc Độ Đánh|TĐĐ))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[as]\1[/as]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Tốc Độ Đánh)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[as]\1[/as]",
+    ),
+    # Shield
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*Lá Chắn)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[shield]\1[/shield]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Lá Chắn)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[shield]\1[/shield]",
+    ),
+    # Health & Omnivamp (numeric prefix avoids matching item names like "Giáp Máu Warmog")
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Máu tối đa|Máu đã mất|Máu cộng thêm|Máu|Hút Máu Toàn Phần))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[hp]\1[/hp]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Hút Máu Toàn Phần)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[hp]\1[/hp]",
+    ),
+    # Armor (negative lookahead avoids Vietnamese item names starting with "Giáp")
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*Giáp)(?!\s*(?:Máu|Tâm|Đại|Lưới|Tay|Vai|Gai))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[armor]\1[/armor]",
+    ),
+    # Magic Resist
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*Kháng Phép)(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[mr]\1[/mr]",
+    ),
+    # Standard TFT keywords (applied before mana so "Phá Năng Lượng" remains [kw])
+    (
+        re.compile(
+            r"(?<![A-Za-zÀ-ỹ])(Chuẩn Xác|Vết Thương Sâu|Thiêu Đốt|Cào Xé|Phân Tách|Tê Tái|Làm Choáng|Mê Hoặc|Làm Chậm|Hất Tung|Suy Yếu|Phá Năng Lượng|Không Thể Cản Phá|Bất Tử)(?![A-Za-zÀ-ỹ])"
+        ),
+        r"[kw]\1[/kw]",
+    ),
+    # Mana & Mana Regen
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Hồi Phục Năng Lượng|Hồi Năng Lượng|Năng Lượng tối đa|Năng Lượng))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[mana]\1[/mana]",
+    ),
+    # Generic combat stats / durations / rounds / hexes
+    (
+        re.compile(
+            rf"(?<![0-9A-Za-zÀ-ỹ])({_AUG_NUM_PAT}\s*(?:Khuếch Đại Sát Thương|Chống Chịu|giây|vòng đấu|vòng|giao tranh người chơi|ô|lần|cộng dồn|giai đoạn))(?![A-Za-zÀ-ỹ])",
+            flags=re.IGNORECASE,
+        ),
+        r"[stat]\1[/stat]",
+    ),
+    # Standalone percentages
+    (
+        re.compile(
+            r"(?<![0-9A-Za-zÀ-ỹ/])([+\-]?\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)*%)(?![0-9A-Za-zÀ-ỹ%])"
+        ),
+        r"[stat]\1[/stat]",
+    ),
+)
+
+
+def _apply_outside_aug_rich_tags(text: str, pattern: re.Pattern[str], repl: str) -> str:
+    """Apply regex substitution strictly outside existing semantic bracket spans."""
+    if not text:
+        return ""
+    out: list[str] = []
+    pos = 0
+    for match in _AUG_RICH_SPAN_RE.finditer(text):
+        if match.start() > pos:
+            out.append(pattern.sub(repl, text[pos : match.start()]))
+        out.append(match.group(0))
+        pos = match.end()
+    if pos < len(text):
+        out.append(pattern.sub(repl, text[pos:]))
+    return "".join(out)
+
+
+def format_augment_desc_rich(desc_vi: str) -> str:
+    """Normalize NBSP/breaks and wrap Set 19 augment stat/gold/keyword phrases in safe semantic tokens."""
+    if not desc_vi:
+        return ""
+    text = str(desc_vi).replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
+    lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in text.split("\n")]
+    collapsed: list[str] = []
+    for line in lines:
+        if line or (collapsed and collapsed[-1] != ""):
+            collapsed.append(line)
+    rich = "\n".join(collapsed).strip()
+    if not rich:
+        return ""
+    for pattern, repl in _AUG_RICH_RULES:
+        rich = _apply_outside_aug_rich_tags(rich, pattern, repl)
+    return rich
 
 
 def _format_role(raw_role: str | None) -> str:
@@ -1302,6 +1537,15 @@ class StaticCatalog:
                     champ.skill.desc_rich or champ.skill.desc,
                 )
             champ.stats = enrich_champion_stats(champ.stats)
+
+        for aug in self.augments.values():
+            if "\xa0" in aug.desc:
+                aug.desc = aug.desc.replace("\xa0", " ")
+            if "\xa0" in aug.desc_vi:
+                aug.desc_vi = aug.desc_vi.replace("\xa0", " ")
+            raw_desc = aug.desc_vi or aug.desc or aug.desc_en
+            if raw_desc and (not aug.desc_rich or "\xa0" in aug.desc_rich):
+                aug.desc_rich = format_augment_desc_rich(raw_desc)
 
     def _build_indexes(self) -> None:
         # 1. Champions
@@ -2264,6 +2508,7 @@ async def build_static_catalog_from_remote(
             desc=desc_vi or desc_en,
             desc_en=desc_en,
             desc_vi=desc_vi or desc_en,
+            desc_rich=format_augment_desc_rich(desc_vi or desc_en),
             rounds=rounds_set,
             icon_url=icon_url,
             online_icon_url=online_url,

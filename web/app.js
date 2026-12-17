@@ -93,6 +93,22 @@
     return null;
   }
 
+  function augmentTierLabelVi(tier) {
+    const t = normalizeAugmentTier(tier);
+    if (t === "Prismatic") return "Kim Cương";
+    if (t === "Gold") return "Vàng";
+    if (t === "Silver") return "Bạc";
+    return "Nâng Cấp";
+  }
+
+  function augmentTierKickerVi(tier) {
+    const t = normalizeAugmentTier(tier);
+    if (t === "Prismatic") return "LÕI KIM CƯƠNG";
+    if (t === "Gold") return "LÕI VÀNG";
+    if (t === "Silver") return "LÕI BẠC";
+    return "LÕI NÂNG CẤP";
+  }
+
   const IS_FILE_PROTOCOL = window.location.protocol === "file:";
 
   function detectAppBase() {
@@ -420,6 +436,11 @@
       tab: "ability",
       lastTrigger: null,
     },
+    augmentModal: {
+      open: false,
+      augRef: null,
+      lastTrigger: null,
+    },
     lockedTraitId: null,
     hoveredTraitId: null,
     compDetailStage: "final",
@@ -430,6 +451,7 @@
     builderHighlightedHexes: new Set(),
     builderLockedTipKey: null,
     expandedTierCompIds: new Set(),
+    tierExpandBoardState: new Map(),
     selectedEmblems: [],
     emblemTargetLevel: 8,
     emblemFocusMode: "optimal",
@@ -649,6 +671,8 @@
     champModalTitle: document.getElementById("champ-modal-title"),
     champModalClose: document.getElementById("champ-modal-close"),
     champModalBody: document.getElementById("champ-modal-body"),
+    augmentDetailModal: document.getElementById("augment-detail-modal"),
+    augmentModalBody: document.getElementById("augment-modal-body"),
     playerSearchForm: document.getElementById("playerSearchForm"),
     playerRegion: document.getElementById("playerRegion"),
     riotIdInput: document.getElementById("riotIdInput"),
@@ -727,6 +751,63 @@
     }
   }
 
+  function normalizeAugmentPlainText(raw) {
+    if (!raw) return "";
+    return String(raw)
+      .replace(/\u00a0/g, " ")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  function formatAugmentDescRichJs(rawText) {
+    const clean = normalizeAugmentPlainText(rawText);
+    if (!clean) return "";
+    if (/\[(gold|ad|ap|true|hp|shield|armor|mr|as|mana|crit|kw|stat)\]/i.test(clean)) {
+      return clean;
+    }
+
+    const wrapUntagged = (str, re, tag) => {
+      const parts = str.split(/(\[[a-z]+\][\s\S]*?\[\/[a-z]+\])/g);
+      for (let i = 0; i < parts.length; i += 2) {
+        if (!parts[i]) continue;
+        parts[i] = parts[i].replace(re, (m) => `[${tag}]${m}[/${tag}]`);
+      }
+      return parts.join("");
+    };
+
+    const rules = [
+      ["gold", /\+?\d+(?:[.,]\d+)?%?\s*(?:vàng(?:\s+lợi\s+tức)?|lượt\s+đổi(?:\s+miễn\s+phí)?|XP|kinh\s+nghiệm|gold\b|rerolls?\b)/gi],
+      ["true", /(?:\+?\d+(?:[.,]\d+)?%?\s*)?(?:Sát\s+Thương\s+Chuẩn|sát\s+thương\s+chuẩn|true\s+damage)/gi],
+      ["ad", /\+?\d+(?:[.,]\d+)?%?\s*(?:Sức\s+Mạnh\s+Công\s+Kích|SMCK|sát\s+thương\s+vật\s+lý|AD\b)/gi],
+      ["ap", /\+?\d+(?:[.,]\d+)?%?\s*(?:Sức\s+Mạnh\s+Phép\s+Thuật|SMPT|sát\s+thương\s+phép|AP\b)/gi],
+      ["as", /\+?\d+(?:[.,]\d+)?%?\s*(?:Tốc\s+Độ\s+Đánh|tốc\s+độ\s+đánh|tốc\s+đánh|AS\b)/gi],
+      ["crit", /\+?\d+(?:[.,]\d+)?%?\s*(?:Tỉ\s+Lệ\s+Chí\s+Mạng|Tỷ\s+Lệ\s+Chí\s+Mạng|Sát\s+Thương\s+Chí\s+Mạng|chí\s+mạng|Crit\b)/gi],
+      ["shield", /\+?\d+(?:[.,]\d+)?%?\s*(?:Lá\s+Chắn|lá\s+chắn|giá\s+trị\s+lá\s+chắn)/gi],
+      ["hp", /\+?\d+(?:[.,]\d+)?%?\s*(?:Máu\s+tối\s+đa|máu\s+tối\s+đa|Máu\s+Linh\s+Thú|máu\s+đã\s+mất|Hút\s+Máu\s+Toàn\s+Phần|hút\s+máu\s+toàn\s+phần|Máu|máu|hồi\s+máu|HP\b)/gi],
+      ["armor", /\+?\d+(?:[.,]\d+)?%?\s*(?:Giáp|giáp|Armor\b)/gi],
+      ["mr", /\+?\d+(?:[.,]\d+)?%?\s*(?:Kháng\s+Phép|kháng\s+phép|MR\b)/gi],
+      ["mana", /\+?\d+(?:[.,]\d+)?%?\s*(?:Hồi\s+Năng\s+Lượng|Năng\s+Lượng|năng\s+lượng|Mana\b)/gi],
+      ["kw", /(?:\+?\d+(?:[.,]\d+)?%?\s*)?(?:Khuếch\s+Đại\s+Sát\s+Thương|Chống\s+Chịu|Chuẩn\s+Xác|Thiêu\s+Đốt|Vết\s+Thương\s+Sâu|Cào\s+Xé|Phân\s+Tách|Tê\s+Tái|Làm\s+Choáng|Không\s+Thể\s+Cản\s+Phá|Hút\s+Máu\s+Toàn\s+Phần)/gi],
+      ["stat", /(?:\+?\d+(?:[.,]\d+)?%|(?:Vòng\s+)?\b\d+-\d+\b|\+?\d+(?:[.,]\d+)?\s*(?:giây|vòng(?:\s+đấu)?|giao\s+tranh(?:\s+người\s+chơi)?|ô|sao|bậc|cấp|lần)\b)/gi],
+    ];
+
+    return clean
+      .split("\n")
+      .map((line) => {
+        if (!line) return "";
+        let out = line;
+        for (const [tag, re] of rules) {
+          out = wrapUntagged(out, re, tag);
+        }
+        return out;
+      })
+      .join("\n");
+  }
+
   function normalizeAugmentEntry(entry, fallbackId = "") {
     if (typeof entry === "string") {
       const label = entry.trim();
@@ -743,6 +824,7 @@
         desc: "",
         desc_vi: "",
         desc_en: "",
+        desc_rich: "",
         rounds: [],
         icon_url: localUrl || onlineUrl,
         online_icon_url: onlineUrl,
@@ -757,9 +839,11 @@
     const name = nameVi || nameEn || id;
     if (!name && !id) return null;
     const tier = normalizeAugmentTier(entry.tier || entry.rarity);
-    const descVi = String(entry.desc_vi || entry.desc || "").trim();
-    const descEn = String(entry.desc_en || "").trim();
+    const descVi = normalizeAugmentPlainText(entry.desc_vi || entry.desc || "");
+    const descEn = normalizeAugmentPlainText(entry.desc_en || "");
     const desc = descVi || descEn;
+    const rawRich = normalizeAugmentPlainText(entry.desc_rich || "");
+    const descRich = rawRich || formatAugmentDescRichJs(desc);
     const rounds = Array.isArray(entry.rounds) ? entry.rounds.map(String) : [];
     const aliases = Array.isArray(entry.aliases) ? entry.aliases.map(String) : [];
     const onlineUrl = isTrustedCdnUrl(entry.online_icon_url)
@@ -777,6 +861,7 @@
       desc,
       desc_vi: descVi,
       desc_en: descEn,
+      desc_rich: descRich,
       rounds,
       icon_url: iconUrl,
       online_icon_url: onlineUrl,
@@ -1216,6 +1301,73 @@
       '$1<strong class="spell-section-label">$2$3</strong>'
     );
     return html;
+  }
+
+  const AUGMENT_TOKEN_CLASS_MAP = {
+    gold: "aug-tok--gold",
+    mana: "aug-tok--mana",
+    crit: "aug-tok--crit",
+    stat: "aug-tok--stat",
+    ad: "spell-tok--ad",
+    ap: "spell-tok--ap",
+    true: "spell-tok--true",
+    hp: "spell-tok--hp",
+    shield: "spell-tok--shield",
+    armor: "spell-tok--armor",
+    mr: "spell-tok--mr",
+    as: "spell-tok--as",
+    kw: "spell-tok--kw",
+  };
+
+  function renderRichAugmentSegment(rawSegment) {
+    let html = escapeHtml(String(rawSegment || "").trim());
+    if (!html) return "";
+    for (const [tag, cls] of Object.entries(AUGMENT_TOKEN_CLASS_MAP)) {
+      const re = new RegExp(`\\[${tag}\\]([\\s\\S]*?)\\[\\/${tag}\\]`, "gi");
+      html = html.replace(re, (_, inner) => `<span class="${cls}">${inner}</span>`);
+    }
+    return html.replace(/\n/g, "<br>");
+  }
+
+  function renderRichAugmentHtml(aug) {
+    const rawRich =
+      typeof aug === "string"
+        ? formatAugmentDescRichJs(aug)
+        : aug?.desc_rich
+        ? normalizeAugmentPlainText(aug.desc_rich)
+        : formatAugmentDescRichJs(aug?.desc_vi || aug?.desc || aug?.desc_en || "");
+    if (!rawRich) {
+      return '<p class="aug-modal-para">Chưa có mô tả chi tiết cho lõi nâng cấp này.</p>';
+    }
+
+    const paragraphs = rawRich
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (!paragraphs.length) {
+      return '<p class="aug-modal-para">Chưa có mô tả chi tiết cho lõi nâng cấp này.</p>';
+    }
+
+    const isGlossaryParagraph = (para, idx) => {
+      if (idx === 0) return false;
+      const plain = para.replace(/\[\/?[a-z]+\]/gi, "").trim();
+      if (/^[^:]{2,40}:\s+/.test(plain)) return true;
+      if (/^(?:ĐTCL|Giải\s+Vô\s+Địch|Gói\s+trang\s+bị|Lưu\s+ý|Tactician|Nấm\s+có|Cần\s+|Không\s+thể)/i.test(plain)) {
+        return true;
+      }
+      return plain.length <= 95 && !plain.endsWith(".");
+    };
+
+    return paragraphs
+      .map((para, idx) => {
+        const rendered = renderRichAugmentSegment(para);
+        if (isGlossaryParagraph(para, idx)) {
+          return `<p class="aug-modal-glossary">${rendered}</p>`;
+        }
+        return `<p class="aug-modal-para">${rendered}</p>`;
+      })
+      .join("");
   }
 
   function enrichChampionClientFallback(champ) {
@@ -1767,6 +1919,599 @@
     }
 
     return { items: bisList.slice(0, limit), avoidItems, kbNote, unlockRule };
+  }
+
+  const EMBLEM_TRAIT_OVERRIDES_CLIENT = {
+    da_oceansong19_emblem: "DA_OceanSong19",
+    da_illbeats19_emblem: "DA_Illbeats19",
+    tft_emblem_changeme: "DA_Prodigy19",
+  };
+
+  const EMBLEM_ROLE_PROFILES_CLIENT = {
+    DA_Arcanist19: {
+      primary: ["Magic Caster", "Magic Fighter", "Magic Specialist"],
+      secondary: ["Attack Caster", "Magic Marksman", "Magic Assassin"],
+      reason: "Chủ lực phép nhận thêm SMPT & +10 năng lượng mỗi hạ gục",
+    },
+    DA_Prodigy19: {
+      primary: ["Magic Caster", "Magic Tank", "Magic Fighter"],
+      secondary: ["Magic Specialist", "Attack Caster", "Hybrid Specialist"],
+      reason: "Tung chiêu đều cộng dồn Máu tối đa theo năng lượng tiêu hao",
+    },
+    DA_Manager19: {
+      primary: ["Magic Caster", "Magic Specialist", "Attack Caster"],
+      secondary: ["Magic Tank", "Magic Fighter"],
+      reason: "Tung kỹ năng liên tục tiếp năng lượng cho đồng minh Ô Hào Quang",
+    },
+    DA_Virtuosos19: {
+      primary: ["Magic Caster", "Attack Caster", "Magic Specialist"],
+      secondary: ["Magic Fighter", "Attack Marksman"],
+      reason: "Kỹ năng diện rộng gây Mê Hoặc, kích hiệu ứng thưởng Cổ Điển",
+    },
+    DA_Bodyguard19: {
+      primary: ["Attack Tank", "Magic Tank", "Attack Fighter", "Magic Fighter"],
+      secondary: ["Attack Specialist", "Magic Specialist", "Attack Assassin"],
+      reason: "Tuyến đầu chuyển hóa Giáp/Kháng Phép thành SMCK & SMPT giao tranh",
+    },
+    DA_Juggernaut19: {
+      primary: ["Attack Fighter", "Magic Fighter", "Attack Tank", "Magic Tank"],
+      secondary: ["Attack Assassin", "Magic Specialist"],
+      reason: "Tuyến đầu Không Thể Cản Phá + khuếch đại sát thương theo Máu tối đa",
+    },
+    DA_Frontman19: {
+      primary: ["Attack Tank", "Magic Tank", "Attack Fighter", "Magic Fighter"],
+      secondary: ["Magic Specialist", "Attack Specialist"],
+      reason: "Lượng Máu lớn tối ưu đòn đánh phép theo % Máu tối đa mỗi 5 giây",
+    },
+    DA_Mosher19: {
+      primary: ["Attack Fighter", "Attack Assassin", "Magic Fighter", "Attack Marksman"],
+      secondary: ["Magic Assassin", "Attack Caster"],
+      reason: "Tướng dồn sát thương kết liễu, gây thêm tới 40% sát thương theo Máu mất",
+    },
+    DA_Renegade19: {
+      primary: ["Attack Assassin", "Attack Marksman", "Attack Caster", "Magic Assassin"],
+      secondary: ["Attack Fighter", "Magic Caster"],
+      reason: "Chủ lực chí mạng tận dụng +40% sát thương chí mạng Ngoại Đạo",
+    },
+    DA_Swiftstriker19: {
+      primary: ["Attack Marksman", "Magic Marksman", "Attack Fighter"],
+      secondary: ["Attack Assassin", "Attack Caster"],
+      reason: "Đánh tay tốc độ cao liên tục kích sát thương chuẩn theo giai đoạn",
+    },
+    DA_Hitmaker19: {
+      primary: ["Attack Marksman", "Attack Caster", "Magic Marksman"],
+      secondary: ["Magic Caster", "Attack Fighter"],
+      reason: "Xạ thủ/chủ lực tuyến sau tận dụng tối đa sát thương Hitmaker",
+    },
+    DA_Choreographer19: {
+      primary: ["Attack Marksman", "Magic Caster", "Attack Fighter", "Magic Fighter"],
+      secondary: ["Attack Tank", "Magic Tank", "Attack Caster"],
+      reason: "Linh hoạt hàng trước (+25% hồi máu/lá chắn) hoặc hàng sau (+20% tốc đánh)",
+    },
+    DA_Pentakill19: {
+      primary: ["Attack Fighter", "Magic Fighter", "Attack Marksman", "Magic Caster"],
+      secondary: ["Attack Assassin", "Attack Tank", "Magic Tank"],
+      reason: "Chủ lực nhận khuếch đại sát thương & giảm sát thương khi hạ gục",
+    },
+    DA_KDA19: {
+      primary: ["Magic Caster", "Attack Marksman", "Magic Fighter", "Attack Fighter"],
+      secondary: ["Attack Caster", "Magic Tank", "Attack Tank"],
+      reason: "Đứng Ô Hào Quang K/DA nhận tối đa Máu, SMCK & SMPT",
+    },
+    DA_IonicSpark19: {
+      primary: ["Magic Fighter", "Magic Caster", "Magic Tank", "Attack Marksman"],
+      secondary: ["Attack Fighter", "Attack Tank"],
+      reason: "Khai thác sát thương & nội tại xuyên tuyến của Ionic Spark",
+    },
+    DA_Heartsteel19: {
+      primary: ["Attack Fighter", "Magic Caster", "Attack Marksman", "Magic Tank"],
+      secondary: ["Magic Fighter", "Attack Tank", "Attack Caster"],
+      reason: "Kích hoạt hiệu ứng Bias (+125% thưởng Heartsteel) trên chủ lực",
+    },
+    DA_OceanSong19: {
+      primary: ["Attack Marksman", "Magic Caster", "Attack Fighter", "Magic Tank"],
+      secondary: ["Magic Fighter", "Attack Tank", "Attack Caster"],
+      reason: "Tối ưu sát thương hoặc chống chịu trong đội hình Beach Pop",
+    },
+    DA_DemonVision19: {
+      primary: ["Attack Fighter", "Attack Marksman", "Attack Assassin", "Magic Fighter"],
+      secondary: ["Magic Tank", "Attack Tank", "Magic Caster"],
+      reason: "Cầm Ấn Rock gia tăng sức mạnh giao tranh trực diện",
+    },
+    DA_TrueDamage19: {
+      primary: ["Attack Marksman", "Magic Caster", "Attack Assassin", "Attack Fighter"],
+      secondary: ["Magic Fighter", "Attack Caster"],
+      reason: "Chủ lực hưởng sát thương chuẩn & hiệu ứng Bling True Damage",
+    },
+    DA_GlitterBomb19: {
+      primary: ["Magic Caster", "Attack Caster", "Magic Specialist"],
+      secondary: ["Magic Marksman", "Magic Fighter"],
+      reason: "Tung chiêu nhanh truyền tốc đánh & năng lượng Hyperpop cho đồng minh",
+    },
+    DA_Illbeats19: {
+      primary: ["Attack Fighter", "Attack Marksman", "Magic Fighter", "Magic Tank"],
+      secondary: ["Attack Tank", "Magic Caster"],
+      reason: "Tận dụng nhịp điệu Illbeats nâng sức mạnh giao tranh",
+    },
+    DA_Jazz19: {
+      primary: ["Attack Marksman", "Magic Caster", "Attack Fighter", "Magic Tank"],
+      secondary: ["Magic Fighter", "Attack Caster", "Attack Tank"],
+      reason: "Chủ lực tận dụng chỉ số cộng thêm toàn diện từ mốc Jazz",
+    },
+  };
+
+  const MANA_ONLY_ARTIFACT_IDS = new Set([
+    "DA_Artifact_Manazane",
+    "DA_Artifact_Dawncore",
+  ]);
+
+  const TACTICIAN_UTILITY_ITEM_IDS = new Set([
+    "DA_TacticiansCrown",
+    "DA_TacticiansCape",
+    "DA_TacticiansShield",
+    "DA_ThiefsGloves",
+  ]);
+
+  function resolveEmblemTraitClient(item) {
+    if (!item || !item.id) return null;
+    const lowId = String(item.id).toLowerCase();
+    const overrideTid = EMBLEM_TRAIT_OVERRIDES_CLIENT[lowId];
+    if (overrideTid && state.traitById.has(overrideTid)) {
+      return state.traitById.get(overrideTid);
+    }
+    const strippedId = String(item.id).replace(/_emblem$/i, "");
+    const direct = resolveTrait(strippedId);
+    if (direct) return direct;
+
+    const enClean = String(item.name_en || "").replace(/\s*emblem$/i, "").trim();
+    if (enClean) {
+      const hitEn = resolveTrait(enClean);
+      if (hitEn) return hitEn;
+    }
+    const viClean = String(item.name_vi || item.name || "").replace(/^(?:ấn|an)\s+/i, "").trim();
+    if (viClean) {
+      const hitVi = resolveTrait(viClean);
+      if (hitVi) return hitVi;
+    }
+    return null;
+  }
+
+  function cleanItemDescVi(item) {
+    const raw = String(item?.desc_vi || item?.desc || item?.desc_en || "");
+    if (!raw) return "";
+    return raw
+      .replace(/\u00a0/g, " ")
+      .replace(/\{[^}]+\}/g, "")
+      .replace(/\s*\n+\s*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function summarizeItemDescVi(item, maxLen = 96) {
+    const full = cleanItemDescVi(item);
+    if (!full) return "";
+    if (full.length <= maxLen) return full;
+    const firstSentence = full.split(/(?<=[.!?])\s+/)[0] || full;
+    if (firstSentence.length >= 24 && firstSentence.length <= maxLen + 14) {
+      return firstSentence;
+    }
+    return `${full.slice(0, maxLen - 1).trim()}…`;
+  }
+
+  function getChampRecommendedGear(champId) {
+    const champ = resolveChamp(champId);
+    const cid = champ?.id || champId;
+    const kb = state.knowledgeBase;
+    const kbBis = resolveKbChampionBis(kb, cid);
+    const kbSyn = resolveKbChampSynergy(kb, cid);
+
+    const avoidItems = (kbBis?.avoid_items || []).map((entry) => {
+      const it = resolveItem(entry.item_id || entry.id || entry.name);
+      return (
+        it || {
+          id: entry.item_id || entry.id,
+          name: entry.name || entry.item_id,
+          icon_url: entry.icon_url,
+          online_icon_url: entry.online_icon_url,
+        }
+      );
+    });
+    const avoidIds = new Set(avoidItems.map((it) => it.id).filter(Boolean));
+    const kbNote = kbBis?.note || "";
+
+    let unlockRule = null;
+    if (champ?.is_unlockable && Array.isArray(kb?.unlock_rules)) {
+      unlockRule =
+        kb.unlock_rules.find(
+          (u) => u.champion_id === cid || normalizeText(u.title || "").includes(normalizeText(champDisplayName(champ)))
+        ) || null;
+    }
+
+    const roleRaw = String(champ?.role || "");
+    const roleLow = roleRaw.toLowerCase();
+    const dmgType = champ ? inferChampDamageType(champ) : "hybrid";
+    const rangeVal = Number(champ?.range ?? champ?.stats?.range ?? 1);
+    const manaMax = Number(champ?.skill?.mana_max ?? champ?.stats?.mana ?? 0);
+    const isManaless = !Number.isFinite(manaMax) || manaMax <= 0 || /sona|karthus/i.test(cid);
+    const skillBlob = normalizeText(
+      `${champ?.skill?.desc || ""} ${champ?.skill?.passive || ""} ${champ?.skill?.active || ""}`
+    );
+    const hasStun = /choang|stun|hat tung|khong che/.test(skillBlob);
+    const hasShield = /la chan|shield/.test(skillBlob);
+    const isTank = roleLow.includes("tank");
+    const isMarksman = roleLow.includes("marksman");
+    const isAssassin = roleLow.includes("assassin");
+    const isFighter = roleLow.includes("fighter");
+    const isCaster = roleLow.includes("caster") || roleLow.includes("specialist");
+    const nativeTraitSet = new Set(champ?.traits || []);
+
+    const recRaw = kbBis?.recommended_items && typeof kbBis.recommended_items === "object"
+      ? kbBis.recommended_items
+      : null;
+
+    // 1. Core Craftable BIS (4-6 items)
+    const core = [];
+    const seenCore = new Set();
+    const pushCore = (ref, reason = "") => {
+      if (core.length >= 6) return;
+      const it = typeof ref === "object" ? resolveItem(ref.id || ref.item_id || ref.name) : resolveItem(ref);
+      if (!it || it.category !== "craftable") return;
+      if (seenCore.has(it.id) || avoidIds.has(it.id) || TACTICIAN_UTILITY_ITEM_IDS.has(it.id)) return;
+      seenCore.add(it.id);
+      core.push({
+        item: it,
+        reason: reason || summarizeItemDescVi(it, 78) || "Trang bị chuẩn ưu tiên",
+        fullDesc: cleanItemDescVi(it),
+      });
+    };
+
+    for (const entry of recRaw?.core || []) {
+      pushCore(entry, typeof entry === "object" ? entry.reason || "" : "");
+    }
+    for (const entry of kbBis?.items || []) {
+      pushCore(entry, "");
+    }
+    for (const entry of kbBis?.alt_items || []) {
+      pushCore(entry, "");
+    }
+
+    // Supplement from live meta comp core_items frequency
+    if (core.length < 5) {
+      const compCounts = new Map();
+      for (const comp of state.baseComps || []) {
+        const list = comp.core_items?.[cid] || [];
+        for (const iid of list) {
+          const it = resolveItem(iid);
+          if (it && it.category === "craftable" && !seenCore.has(it.id) && !avoidIds.has(it.id)) {
+            compCounts.set(it.id, (compCounts.get(it.id) || 0) + 1);
+          }
+        }
+      }
+      for (const [iid] of Array.from(compCounts.entries()).sort((a, b) => b[1] - a[1])) {
+        pushCore(iid, "");
+      }
+    }
+
+    if (core.length < 4) {
+      const roleCoreFallback = isTank
+        ? ["DA_GargoyleStoneplate", "DA_WarmogsArmor", "DA_BrambleVest", "DA_DragonsClaw", "DA_SunfireCape", "DA_SteadfastHeart"]
+        : isMarksman
+        ? dmgType === "magic"
+          ? ["DA_GuinsoosRageblade", "DA_NashorsTooth", "DA_JeweledGauntlet", "DA_VoidStaff", "DA_HextechGunblade"]
+          : ["DA_GuinsoosRageblade", "DA_InfinityEdge", "DA_LastWhisper", "DA_GiantSlayer", "DA_KrakensFury", "DA_Deathblade"]
+        : isFighter || isAssassin
+        ? dmgType === "magic"
+          ? ["DA_Bloodthirster", "DA_JeweledGauntlet", "DA_TitansResolve", "DA_Crownguard", "DA_HextechGunblade"]
+          : ["DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage", "DA_InfinityEdge", "DA_EdgeOfNight"]
+        : dmgType === "physical"
+        ? ["DA_SpearOfShojin", "DA_InfinityEdge", "DA_LastWhisper", "DA_GiantSlayer", "DA_Deathblade"]
+        : isManaless
+        ? ["DA_JeweledGauntlet", "DA_RabadonsDeathcap", "DA_VoidStaff", "DA_Morellonomicon", "DA_ArchangelsStaff"]
+        : ["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_NashorsTooth", "DA_RabadonsDeathcap", "DA_VoidStaff", "DA_Morellonomicon"];
+      for (const iid of roleCoreFallback) {
+        if (core.length >= 5) break;
+        pushCore(iid, "");
+      }
+    }
+
+    // 2. Ornn Artifacts (3-4 items)
+    const artifacts = [];
+    const seenArt = new Set();
+    const pushArtifact = (ref, reason = "") => {
+      if (artifacts.length >= 4) return;
+      const it = typeof ref === "object" ? resolveItem(ref.id || ref.item_id || ref.name) : resolveItem(ref);
+      if (!it || it.category !== "artifact") return;
+      if (isManaless && MANA_ONLY_ARTIFACT_IDS.has(it.id)) return;
+      if (seenArt.has(it.id) || avoidIds.has(it.id)) return;
+      seenArt.add(it.id);
+      artifacts.push({
+        item: it,
+        reason: reason || summarizeItemDescVi(it, 108),
+        fullDesc: cleanItemDescVi(it),
+      });
+    };
+
+    for (const entry of recRaw?.artifacts || []) {
+      pushArtifact(entry, typeof entry === "object" ? entry.reason || "" : "");
+    }
+    for (const entry of kbBis?.alt_items || []) {
+      pushArtifact(entry, "");
+    }
+    if (kbSyn) {
+      for (const iid of kbSyn.item_ids || []) {
+        pushArtifact(iid, "");
+      }
+    }
+    if (Array.isArray(kb?.augment_artifact_synergies)) {
+      for (const rule of kb.augment_artifact_synergies) {
+        const hitChamp = (rule.champion_ids || []).some((x) => (resolveChamp(x)?.id || x) === cid);
+        if (hitChamp) {
+          for (const iid of rule.item_ids || []) {
+            pushArtifact(iid, "");
+          }
+        }
+      }
+    }
+
+    if (artifacts.length < 4) {
+      const artPool = [];
+      if (hasStun) artPool.push("DA_Artifact_HorizonFocus");
+      if (hasShield && isTank) artPool.push("DA_Artifact_ForbiddenIdol");
+
+      if (isTank) {
+        artPool.push(
+          "DA_Artifact_MogulsMail",
+          "DA_Artifact_TheIndomitable",
+          "DA_Artifact_LightshieldCrest",
+          "DA_Artifact_AegisOfDawn",
+          "DA_Artifact_AegisOfDusk",
+          "DA_Artifact_Hullcrusher",
+          "DA_Artifact_VoidGauntlet",
+          "DA_Item_Artifact_TalismanOfAscension"
+        );
+      } else if (isMarksman) {
+        if (dmgType === "magic") {
+          artPool.push(
+            "DA_Artifact_NavoriFlickerblade",
+            "DA_Artifact_WitsEnd",
+            "DA_Artifact_StatikkShiv",
+            "DA_Artifact_SnipersFocus",
+            "DA_Artifact_GamblersBlade",
+            "DA_Artifact_RapidFireCannon"
+          );
+        } else {
+          artPool.push(
+            "DA_Artifact_SnipersFocus",
+            "DA_Artifact_NavoriFlickerblade",
+            "DA_Artifact_RapidFireCannon",
+            "DA_Artifact_Fishbones",
+            "DA_Artifact_GoldCollector",
+            "DA_Artifact_GamblersBlade",
+            "DA_Artifact_InfinityForce"
+          );
+        }
+      } else if (isFighter || isAssassin) {
+        if (dmgType === "magic") {
+          artPool.push(
+            "DA_Artifact_ZhonyasParadox",
+            "DA_Artifact_SeekersArmguard",
+            "DA_Artifact_WitsEnd",
+            "DA_Artifact_LichBane",
+            "DA_Artifact_Mittens",
+            "DA_Artifact_InfinityForce",
+            "DA_Artifact_DeathsDefiance"
+          );
+        } else {
+          artPool.push(
+            "DA_Artifact_DeathsDefiance",
+            "DA_Artifact_SilvermereDawn",
+            "DA_Artifact_TitanicHydra",
+            "DA_Artifact_HellfireHatchet",
+            "DA_Artifact_Mittens",
+            "DA_Artifact_InfinityForce",
+            "DA_Artifact_GoldCollector"
+          );
+        }
+      } else if (isCaster && dmgType === "physical") {
+        artPool.push(
+          "DA_Artifact_Manazane",
+          "DA_Artifact_Dawncore",
+          "DA_Artifact_SnipersFocus",
+          "DA_Artifact_GoldCollector",
+          "DA_Artifact_InfinityForce",
+          "DA_Artifact_CappaJuice"
+        );
+      } else {
+        artPool.push(
+          "DA_Artifact_Manazane",
+          "DA_Artifact_Dawncore",
+          "DA_Artifact_BlightingJewel",
+          "DA_Artifact_LudensTempest",
+          "DA_Artifact_ZhonyasParadox",
+          "DA_Artifact_StatikkShiv",
+          "DA_Artifact_LichBane",
+          "DA_Artifact_SeekersArmguard"
+        );
+        if (rangeVal >= 3) artPool.push("DA_Artifact_SnipersFocus");
+      }
+
+      for (const iid of artPool) {
+        if (artifacts.length >= 4) break;
+        pushArtifact(iid, "");
+      }
+      if (artifacts.length < 3) {
+        for (const it of state.items || []) {
+          if (artifacts.length >= 4) break;
+          if (it.category === "artifact") pushArtifact(it, "");
+        }
+      }
+    }
+
+    // 3. Emblems (3 non-native emblems)
+    const emblems = [];
+    const seenEmb = new Set();
+    const pushEmblem = (ref, reason = "") => {
+      if (emblems.length >= 3) return;
+      const it = typeof ref === "object" ? resolveItem(ref.id || ref.item_id || ref.name) : resolveItem(ref);
+      if (!it || it.category !== "emblem") return;
+      if (seenEmb.has(it.id) || avoidIds.has(it.id)) return;
+      const trait = resolveEmblemTraitClient(it);
+      if (trait && nativeTraitSet.has(trait.id)) return;
+      seenEmb.add(it.id);
+      const profile = trait ? EMBLEM_ROLE_PROFILES_CLIENT[trait.id] : null;
+      const isCraftable = Array.isArray(it.components) && it.components.length >= 2;
+      emblems.push({
+        item: it,
+        traitId: trait?.id || "",
+        traitName: trait ? traitDisplayName(trait) : "",
+        isCraftable,
+        reason: reason || profile?.reason || summarizeItemDescVi(it, 90) || "Bổ sung mốc tộc/hệ chủ lực",
+        fullDesc: cleanItemDescVi(it),
+      });
+    };
+
+    for (const entry of recRaw?.emblems || []) {
+      pushEmblem(entry, typeof entry === "object" ? entry.reason || "" : "");
+    }
+    if (kbSyn) {
+      for (const iid of kbSyn.item_ids || []) {
+        pushEmblem(iid, "");
+      }
+    }
+    for (const entry of kbBis?.alt_items || []) {
+      pushEmblem(entry, "");
+    }
+
+    // Meta comp emblem holders + co-occurring traits
+    const coOccurTraits = new Map();
+    const metaEmbCounts = new Map();
+    for (const comp of state.baseComps || []) {
+      const compChamps = new Set((comp.champions || []).map((x) => resolveChamp(x)?.id || x));
+      if (!compChamps.has(cid)) continue;
+      for (const tr of comp.traits || []) {
+        if (tr.id && !nativeTraitSet.has(tr.id)) {
+          coOccurTraits.set(tr.id, (coOccurTraits.get(tr.id) || 0) + 1);
+        }
+      }
+      for (const iid of comp.core_items?.[cid] || []) {
+        const it = resolveItem(iid);
+        if (it && it.category === "emblem") {
+          metaEmbCounts.set(it.id, (metaEmbCounts.get(it.id) || 0) + 1);
+        }
+      }
+    }
+    for (const [iid] of Array.from(metaEmbCounts.entries()).sort((a, b) => b[1] - a[1])) {
+      pushEmblem(iid, "");
+    }
+
+    if (emblems.length < 3) {
+      const scored = [];
+      for (const it of state.items || []) {
+        if (it.category !== "emblem" || seenEmb.has(it.id) || avoidIds.has(it.id)) continue;
+        const trait = resolveEmblemTraitClient(it);
+        if (!trait || nativeTraitSet.has(trait.id)) continue;
+        const prof = EMBLEM_ROLE_PROFILES_CLIENT[trait.id];
+        let score = 0;
+        if (prof) {
+          if (prof.primary.includes(roleRaw)) score += 12;
+          else if (prof.secondary.includes(roleRaw)) score += 6;
+        }
+        if (Array.isArray(it.components) && it.components.length >= 2) score += 2.2;
+        score += Math.min(4, (coOccurTraits.get(trait.id) || 0) * 1.1);
+        if (dmgType === "magic" && ["DA_Arcanist19", "DA_Prodigy19", "DA_Virtuosos19", "DA_Manager19", "DA_GlitterBomb19"].includes(trait.id)) {
+          score += 2.5;
+        }
+        if (dmgType === "physical" && ["DA_Hitmaker19", "DA_Swiftstriker19", "DA_Renegade19", "DA_Mosher19"].includes(trait.id)) {
+          score += 2.5;
+        }
+        if (isTank && ["DA_Bodyguard19", "DA_Frontman19", "DA_Juggernaut19"].includes(trait.id)) {
+          score += 3;
+        }
+        scored.push({ it, score, reason: prof?.reason || "" });
+      }
+      scored.sort((a, b) => b.score - a.score || itemDisplayName(a.it).localeCompare(itemDisplayName(b.it), "vi"));
+      for (const s of scored) {
+        if (emblems.length >= 3) break;
+        pushEmblem(s.it, s.reason);
+      }
+    }
+
+    return { core, artifacts, emblems, avoidItems, kbNote, unlockRule };
+  }
+
+  function getCompSuggestedAugmentsClient(comp, limit = 6) {
+    const existing = Array.isArray(comp?.augments_suggested) ? comp.augments_suggested.filter(Boolean) : [];
+    if (existing.length) return existing.slice(0, limit);
+    if (!Array.isArray(state.augments) || !state.augments.length) return [];
+
+    const picked = [];
+    const seenIds = new Set();
+    const pushAug = (aug) => {
+      if (!aug || picked.length >= limit) return;
+      const key = aug.id || aug.name;
+      if (!key || seenIds.has(key)) return;
+      seenIds.add(key);
+      picked.push(aug.id || aug.name);
+    };
+
+    // 1. Vertical trait emblem/crest/crown augments
+    const sortedTraits = normalizeAndSortTraitSummaries(comp?.traits || []).filter(
+      (t) => t.active_breakpoint != null || t.style > 0
+    );
+    for (const tr of sortedTraits.slice(0, 3)) {
+      const tMeta = resolveTrait(tr.id);
+      const tKeys = [tr.id, tMeta?.name_en, tMeta?.name_vi, tr.name]
+        .filter(Boolean)
+        .map((x) => normalizeText(String(x).replace(/^DA_|19$/gi, "")));
+      const matched = state.augments.filter((a) => {
+        const hay = normalizeText(`${a.id} ${a.name_en} ${a.name_vi}`);
+        return tKeys.some((k) => k.length >= 3 && hay.includes(k)) && /crown|crest|circlet|vuong mien|huy hieu|vong tron|emblem/i.test(hay);
+      });
+      for (const m of matched.slice(0, 2)) pushAug(m);
+    }
+
+    // 2. Playstyle & damage profile catalog augments
+    const psNorm = normalizeText(comp?.playstyle || inferCompPlaystyle(comp)?.label || "");
+    const dmgTag = String(comp?.damage_profile?.tag || "hybrid").toLowerCase();
+    const preferredIds = [];
+    if (psNorm.includes("reroll")) {
+      preferredIds.push(
+        "DA_TradeSector",
+        "DA_TradeSectorPlus",
+        "DA_Renegade19_HighRolling",
+        "DA_BundleOShrooms",
+        "DA_BandOfThieves"
+      );
+    } else if (psNorm.includes("fast 9")) {
+      preferredIds.push(
+        "DA_MoneyMonsoon",
+        "DA_CaretakersFavor",
+        "DA_TradeSector",
+        "DA_BandOfThievesII",
+        "DA_InfinityProtection"
+      );
+    } else {
+      preferredIds.push(
+        "DA_CaretakersFavor",
+        "DA_TradeSector",
+        "DA_BandOfThieves",
+        "DA_SoloPlate"
+      );
+    }
+    if (dmgTag === "physical") {
+      preferredIds.push("DA_MarksmanApprentice", "DA_EarlyLearnings", "DA_BattleOfTheBands");
+    } else if (dmgTag === "magic") {
+      preferredIds.push("DA_Retribution", "DA_EarlyLearnings", "DA_BattleOfTheBands");
+    } else {
+      preferredIds.push("DA_BattleOfTheBands", "DA_EarlyLearnings", "DA_PartialAscension");
+    }
+
+    for (const ref of preferredIds) {
+      if (picked.length >= limit) break;
+      const aug = resolveAugment(ref);
+      if (aug) pushAug(aug);
+    }
+    return picked.slice(0, limit);
   }
 
   // Shared UI fragment builders (Damage Pills, Split Bar, Range Hexes, Mana Bar, Hex Traits)
@@ -2728,13 +3473,13 @@
           .map((aug) => {
             const selected = state.ownedAugments.has(aug.name) || (aug.id && state.ownedAugments.has(aug.id));
             const icons = getEntityIcons(aug, "augments", aug.id);
-            const tierCls = augmentTierClass(aug.tier);
-            const badgeMeta = augmentTierBadgeMeta(aug.tier);
+            const tierCls = augmentTierClass(aug.tier) || "aug-tier-gold";
+            const tierLabel = augmentTierLabelVi(aug.tier);
             const descText = aug.desc_vi || aug.desc || aug.desc_en || "";
             const roundsText = aug.rounds && aug.rounds.length ? `Vòng ${aug.rounds.join(", ")}` : "";
             const tooltipParts = [
               aug.name + (aug.name_en && aug.name_en !== aug.name ? ` (${aug.name_en})` : ""),
-              badgeMeta ? `Bậc ${badgeMeta.label}` : "",
+              `Lõi ${tierLabel}`,
               roundsText,
               descText,
             ].filter(Boolean);
@@ -2751,22 +3496,33 @@
                 >`
               : "";
             const subLine = descText || roundsText || (aug.name_en !== aug.name ? aug.name_en : "");
+            const augModalRef = aug.id || aug.name;
             return `
-              <button
-                type="button"
-                class="augment-pick-btn ${tierCls}"
-                data-augment="${escapeHtml(aug.name)}"
-                aria-pressed="${selected ? "true" : "false"}"
-                aria-label="Lõi nâng cấp ${escapeHtml(aug.name)}${badgeMeta ? ", bậc " + badgeMeta.label : ""}"
-                title="${escapeHtml(tooltipParts.join(" — "))}"
-              >
-                ${iconTag}
-                <span class="augment-pick-info">
-                  <span class="augment-pick-name">${escapeHtml(aug.name)}</span>
-                  ${subLine ? `<span class="augment-pick-sub">${escapeHtml(subLine)}</span>` : ""}
-                </span>
-                ${badgeMeta ? `<span class="aug-tier-badge ${badgeMeta.cls}">${escapeHtml(badgeMeta.shortLabel)}</span>` : ""}
-              </button>
+              <div class="augment-pick-item ${tierCls}${selected ? " is-owned" : ""}">
+                <button
+                  type="button"
+                  class="augment-pick-btn ${tierCls}"
+                  data-augment="${escapeHtml(aug.name)}"
+                  aria-pressed="${selected ? "true" : "false"}"
+                  aria-label="Lõi nâng cấp ${escapeHtml(aug.name)} — Lõi ${escapeHtml(tierLabel)}${selected ? " (đang chọn)" : ""}"
+                  title="${escapeHtml(tooltipParts.join(" — "))}"
+                >
+                  ${iconTag}
+                  <span class="augment-pick-info">
+                    <span class="augment-pick-name">${escapeHtml(aug.name)}</span>
+                    ${subLine ? `<span class="augment-pick-sub">${escapeHtml(subLine)}</span>` : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="aug-inspect-btn ${tierCls}"
+                  data-open-augment-modal="${escapeHtml(augModalRef)}"
+                  aria-label="Xem thẻ Lõi Công Nghệ ${escapeHtml(aug.name)}"
+                  title="Xem thẻ Lõi Công Nghệ"
+                >
+                  i
+                </button>
+              </div>
             `;
           })
           .join("")
@@ -3246,21 +4002,30 @@
       (kind === "augments" && resolved ? augmentDisplayName(resolved) : "") ||
       rawId;
     const costCls = kind === "champions" ? ` ${costClass(entry.cost || resolved?.cost || 1)}` : "";
-    const cls = `kb-entity-icon kb-icon-${kind}${costCls}${extraCls ? ` ${extraCls}` : ""}`;
+    const tierCls = kind === "augments" && resolved?.tier ? ` ${augmentTierClass(resolved.tier)}` : "";
+    const cls = `kb-entity-icon kb-icon-${kind}${costCls}${tierCls}${extraCls ? ` ${extraCls}` : ""}`;
     const safeSrc = escapeHtml(icons.src);
     const safeAlt = escapeHtml(label);
     const oAttrs = onlineAttrs(icons);
 
+    let imgHtml = "";
     if (size <= 20) {
-      return `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="20" height="20" loading="lazy" draggable="false" ${oAttrs}>`;
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="20" height="20" loading="lazy" draggable="false" ${oAttrs}>`;
+    } else if (size <= 24) {
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="24" height="24" loading="lazy" draggable="false" ${oAttrs}>`;
+    } else if (size <= 28) {
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="28" height="28" loading="lazy" draggable="false" ${oAttrs}>`;
+    } else {
+      imgHtml = `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="32" height="32" loading="lazy" draggable="false" ${oAttrs}>`;
     }
-    if (size <= 24) {
-      return `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="24" height="24" loading="lazy" draggable="false" ${oAttrs}>`;
+
+    if (kind === "augments") {
+      const augRef = resolved?.id || rawId || label;
+      if (augRef) {
+        return `<button type="button" class="kb-entity-icon-btn${tierCls}" data-open-augment-modal="${escapeHtml(augRef)}" aria-label="Xem thẻ Lõi Công Nghệ ${safeAlt}" title="${safeAlt} — nhấn xem thẻ lõi">${imgHtml}</button>`;
+      }
     }
-    if (size <= 28) {
-      return `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="28" height="28" loading="lazy" draggable="false" ${oAttrs}>`;
-    }
-    return `<img class="${cls}" src="${safeSrc}" alt="${safeAlt}" title="${safeAlt}" width="32" height="32" loading="lazy" draggable="false" ${oAttrs}>`;
+    return imgHtml;
   }
 
   function buildKbIconsFromRefs(champIds = [], itemIds = [], traitIds = [], augmentIds = [], maxIcons = 5) {
@@ -4686,7 +5451,7 @@
   // Upgraded MetaTFT x Tactics.tools Hybrid Floating Champion Tooltip (+ Set 19 KB footer)
   function showChampionTooltip(champId, anchorEl) {
     const rawChamp = resolveChamp(champId);
-    if (!rawChamp || !anchorEl || dragSession?.active || state.champModal.open) return;
+    if (!rawChamp || !anchorEl || dragSession?.active || state.champModal.open || state.augmentModal.open) return;
     hideTraitTooltip();
 
     const champ = enrichChampionClientFallback(rawChamp);
@@ -4812,7 +5577,7 @@
   function showTraitTooltip(traitId, count, activeBp, anchorEl) {
     const targetEl = dom.traitTooltip || dom.champTooltip;
     const trait = resolveTrait(traitId);
-    if (!trait || !targetEl || !anchorEl || dragSession?.active || state.champModal.open) return;
+    if (!trait || !targetEl || !anchorEl || dragSession?.active || state.champModal.open || state.augmentModal.open) return;
     clearTimeout(traitTooltipHideTimer);
     hideChampionTooltip();
 
@@ -4991,7 +5756,9 @@
     if (!dom.champDetailModal || !state.champModal.open) return;
     state.champModal.open = false;
     dom.champDetailModal.hidden = true;
-    document.body.classList.remove("is-modal-open");
+    if (!state.augmentModal.open) {
+      document.body.classList.remove("is-modal-open");
+    }
     const backEl = state.champModal.lastTrigger;
     state.champModal.lastTrigger = null;
     if (backEl && typeof backEl.focus === "function" && document.contains(backEl)) {
@@ -5130,45 +5897,131 @@
         `
         : "";
 
-      const bisInfo = getChampTopBisItems(champ.id, 4);
-      const bisCardsHtml = bisInfo.items.length
+      const gearInfo = getChampRecommendedGear(champ.id);
+      const renderRecipeHtml = (itemObj) =>
+        (itemObj.components || [])
+          .slice(0, 2)
+          .map((cid) => {
+            const compIt = resolveItem(cid);
+            const compName = compIt ? itemDisplayName(compIt) : cid;
+            const compIcons = getEntityIcons(compIt, "items", cid);
+            return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" title="Mảnh: ${escapeHtml(compName)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(compIcons)}>`;
+          })
+          .join('<span class="bis-plus" aria-hidden="true">+</span>');
+
+      const coreShelfHtml = gearInfo.core.length
         ? `
-          <section class="champ-modal-section" aria-label="Trang bị chuẩn đề xuất cho ${escapeHtml(name)}">
-            <h4 class="champ-modal-sec-title">Trang Bị Chuẩn (BIS) &amp; Công Thức Ghép</h4>
-            <div class="champ-modal-bis-grid">
-              ${bisInfo.items
-                .map((it) => {
+          <div class="champ-gear-group champ-gear-group--core">
+            <div class="champ-gear-head">
+              <span class="champ-gear-badge">Trang Bị Lớn</span>
+              <span class="champ-gear-sub">Trang bị ghép chuẩn ưu tiên (${gearInfo.core.length})</span>
+            </div>
+            <div class="champ-gear-grid">
+              ${gearInfo.core
+                .map(({ item: it, reason, fullDesc }) => {
                   const iName = itemDisplayName(it);
                   const iIcons = getEntityIcons(it, "items", it.id);
-                  const compsHtml = (it.components || [])
-                    .slice(0, 2)
-                    .map((cid) => {
-                      const compIt = resolveItem(cid);
-                      const compName = compIt ? itemDisplayName(compIt) : cid;
-                      const compIcons = getEntityIcons(compIt, "items", cid);
-                      return `<img src="${escapeHtml(compIcons.src)}" alt="${escapeHtml(compName)}" title="Mảnh: ${escapeHtml(compName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(compIcons)}>`;
-                    })
-                    .join('<span class="bis-plus" aria-hidden="true">+</span>');
+                  const compsHtml = renderRecipeHtml(it);
+                  const summary = reason || summarizeItemDescVi(it, 78);
+                  const tipText = fullDesc ? `${iName} — ${fullDesc}` : iName;
                   return `
-                    <div class="champ-modal-bis-item">
-                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="26" height="26" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
-                      <div class="champ-modal-bis-meta">
-                        <span class="champ-modal-bis-name">${escapeHtml(iName)}</span>
-                        ${compsHtml ? `<span class="champ-modal-bis-recipe">${compsHtml}</span>` : ""}
+                    <div class="champ-gear-card" title="${escapeHtml(tipText)}">
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <div class="champ-gear-meta">
+                        <span class="champ-gear-name">${escapeHtml(iName)}</span>
+                        ${compsHtml ? `<div class="champ-gear-recipe">${compsHtml}</div>` : ""}
+                        ${summary ? `<span class="champ-gear-desc">${escapeHtml(summary)}</span>` : ""}
                       </div>
                     </div>
                   `;
                 })
                 .join("")}
             </div>
+          </div>
+        `
+        : "";
+
+      const artifactShelfHtml = gearInfo.artifacts.length
+        ? `
+          <div class="champ-gear-group champ-gear-group--artifact">
+            <div class="champ-gear-head">
+              <span class="champ-gear-badge">Tạo Tác</span>
+              <span class="champ-gear-sub">Tạo Tác Ornn hợp tướng (${gearInfo.artifacts.length})</span>
+            </div>
+            <div class="champ-gear-grid">
+              ${gearInfo.artifacts
+                .map(({ item: it, reason, fullDesc }) => {
+                  const iName = itemDisplayName(it);
+                  const iIcons = getEntityIcons(it, "items", it.id);
+                  const descText = fullDesc || reason || "";
+                  const tipText = descText ? `${iName} — ${descText}` : iName;
+                  return `
+                    <div class="champ-gear-card" title="${escapeHtml(tipText)}">
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <div class="champ-gear-meta">
+                        <span class="champ-gear-name">${escapeHtml(iName)}</span>
+                        <span class="champ-gear-tag">Tạo tác</span>
+                        ${descText ? `<span class="champ-gear-desc">${escapeHtml(descText)}</span>` : ""}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+        : "";
+
+      const emblemShelfHtml = gearInfo.emblems.length
+        ? `
+          <div class="champ-gear-group champ-gear-group--emblem">
+            <div class="champ-gear-head">
+              <span class="champ-gear-badge">Ấn Gợi Ý</span>
+              <span class="champ-gear-sub">Ấn tộc/hệ tối ưu ngoài tộc gốc (${gearInfo.emblems.length})</span>
+            </div>
+            <div class="champ-gear-grid">
+              ${gearInfo.emblems
+                .map(({ item: it, isCraftable, reason, fullDesc }) => {
+                  const iName = itemDisplayName(it);
+                  const iIcons = getEntityIcons(it, "items", it.id);
+                  const compsHtml = isCraftable ? renderRecipeHtml(it) : "";
+                  const descText = reason || fullDesc || "";
+                  const tipText = fullDesc ? `${iName} — ${fullDesc}` : iName;
+                  return `
+                    <div class="champ-gear-card" title="${escapeHtml(tipText)}">
+                      <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>
+                      <div class="champ-gear-meta">
+                        <span class="champ-gear-name">${escapeHtml(iName)}</span>
+                        ${compsHtml ? `<div class="champ-gear-recipe">${compsHtml}</div>` : '<span class="champ-gear-tag">Ấn Độc Nhất</span>'}
+                        ${descText ? `<span class="champ-gear-desc">${escapeHtml(descText)}</span>` : ""}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+        : "";
+
+      const hasAnyGear = Boolean(coreShelfHtml || artifactShelfHtml || emblemShelfHtml);
+      const bisCardsHtml = hasAnyGear
+        ? `
+          <section class="champ-modal-section" aria-label="Trang bị lớn, Tạo Tác và Ấn gợi ý cho ${escapeHtml(name)}">
+            <h4 class="champ-modal-sec-title">Trang Bị Đề Xuất (Trang Bị Lớn · Tạo Tác · Ấn)</h4>
+            <div class="champ-gear-groups">
+              ${coreShelfHtml}
+              ${artifactShelfHtml}
+              ${emblemShelfHtml}
+            </div>
             ${
-              bisInfo.avoidItems.length
-                ? `<div class="champ-modal-avoid"><strong>Tránh ghép:</strong> ${bisInfo.avoidItems
+              gearInfo.avoidItems.length
+                ? `<div class="champ-modal-avoid"><strong>Tránh ghép:</strong> ${gearInfo.avoidItems
                     .map((it) => escapeHtml(itemDisplayName(it)))
                     .join(", ")}</div>`
                 : ""
             }
-            ${bisInfo.kbNote ? `<p class="champ-modal-kb-note">${escapeHtml(bisInfo.kbNote)}</p>` : ""}
+            ${gearInfo.kbNote ? `<p class="champ-modal-kb-note">${escapeHtml(gearInfo.kbNote)}</p>` : ""}
           </section>
         `
         : "";
@@ -5177,7 +6030,7 @@
         ? `
           <div class="champ-unlock-box">
             <strong>🔓 Điều Kiện Mở Khóa:</strong> ${escapeHtml(
-              bisInfo.unlockRule?.tip || bisInfo.unlockRule?.title || "Tướng mở khóa đặc biệt Set 19 — hoàn thành nhiệm vụ trong trận để xuất hiện trong cửa hàng."
+              gearInfo.unlockRule?.tip || gearInfo.unlockRule?.title || "Tướng mở khóa đặc biệt Set 19 — hoàn thành nhiệm vụ trong trận để xuất hiện trong cửa hàng."
             )}
           </div>
         `
@@ -5322,6 +6175,118 @@
         ${tabBodyHtml}
       </div>
     `;
+  }
+
+  // In-Game TFT Hextech Augment Card Modal (#augment-detail-modal)
+  function openAugmentModal(augRef, triggerEl = null) {
+    if (!dom.augmentDetailModal || !dom.augmentModalBody || !augRef) return;
+    let aug = typeof augRef === "object" ? augRef : resolveAugment(augRef);
+    if (!aug) {
+      const fallbackText = String(augRef || "").trim();
+      if (!fallbackText) return;
+      aug = normalizeAugmentEntry(fallbackText);
+      if (!aug) return;
+    }
+
+    hideChampionTooltip();
+    hideTraitTooltip(true);
+
+    const nameVi = augmentDisplayName(aug);
+    const nameEn = aug.name_en && aug.name_en !== nameVi ? aug.name_en : "";
+    const tierCls = augmentTierClass(aug.tier) || "aug-tier-gold";
+    const kicker = augmentTierKickerVi(aug.tier);
+    const icons = getEntityIcons(aug, "augments", aug.id || nameVi);
+    const descPlain = normalizeAugmentPlainText(aug.desc_vi || aug.desc || aug.desc_en || "");
+    const hasMultiPara = descPlain.includes("\n\n");
+    const isLeftAligned = hasMultiPara || descPlain.length > 140;
+    const rounds = Array.isArray(aug.rounds) && aug.rounds.length ? aug.rounds : ["2-1", "3-2", "4-2"];
+    const owned = Boolean(
+      state.ownedAugments.has(aug.name) ||
+        state.ownedAugments.has(nameVi) ||
+        (aug.id && state.ownedAugments.has(aug.id))
+    );
+
+    const heroImgHtml = icons.src
+      ? `<img
+          src="${escapeHtml(icons.src)}"
+          alt="${escapeHtml(nameVi)}"
+          width="96"
+          height="96"
+          loading="lazy"
+          draggable="false"
+          ${onlineAttrs(icons)}
+        >`
+      : "";
+
+    const roundsHtml = rounds
+      .map((r) => `<span class="aug-round-chip" title="Xuất hiện ở vòng ${escapeHtml(r)}">${escapeHtml(r)}</span>`)
+      .join("");
+
+    const ownedHtml = owned
+      ? '<span class="aug-owned-pill" aria-label="Đã chọn trong Builder">✓ Đã chọn trong Builder</span>'
+      : "";
+
+    state.augmentModal.open = true;
+    state.augmentModal.augRef = aug.id || aug.name;
+    state.augmentModal.lastTrigger = triggerEl || document.activeElement;
+
+    dom.augmentModalBody.innerHTML = `
+      <div class="aug-modal-shell ${tierCls}">
+        <div class="aug-modal-bevel">
+          <div class="aug-modal-card">
+            <button
+              type="button"
+              id="augment-modal-close"
+              class="aug-modal-close"
+              aria-label="Đóng thẻ Lõi Công Nghệ"
+            >
+              ✕
+            </button>
+
+            <div class="aug-modal-hero">
+              <div class="aug-modal-medallion">
+                ${heroImgHtml}
+              </div>
+            </div>
+
+            <div class="aug-modal-kicker">${escapeHtml(kicker)}</div>
+            <h2 id="augment-modal-title" class="aug-modal-title">${escapeHtml(nameVi)}</h2>
+            ${nameEn ? `<p class="aug-modal-subtitle">${escapeHtml(nameEn)}</p>` : ""}
+
+            <div class="aug-modal-divider" aria-hidden="true"></div>
+
+            <div class="aug-modal-desc${isLeftAligned ? " is-left" : ""}">
+              ${renderRichAugmentHtml(aug)}
+            </div>
+
+            <div class="aug-modal-footer">
+              ${roundsHtml}
+              ${ownedHtml}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    dom.augmentDetailModal.hidden = false;
+    document.body.classList.add("is-modal-open");
+    const closeBtn = document.getElementById("augment-modal-close");
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function closeAugmentModal() {
+    if (!dom.augmentDetailModal || !state.augmentModal.open) return;
+    state.augmentModal.open = false;
+    state.augmentModal.augRef = null;
+    dom.augmentDetailModal.hidden = true;
+    if (!state.champModal.open) {
+      document.body.classList.remove("is-modal-open");
+    }
+    const backEl = state.augmentModal.lastTrigger;
+    state.augmentModal.lastTrigger = null;
+    if (backEl && typeof backEl.focus === "function" && document.contains(backEl)) {
+      backEl.focus();
+    }
   }
 
   // Pin-to-Play Sticky HUD (#pinned-comp-hud)
@@ -5527,53 +6492,392 @@
     return copy;
   }
 
+  function renderAugmentCrestTileHtml(rawAug, { mini = false, owned = false } = {}) {
+    const augObj = typeof rawAug === "object" && rawAug ? rawAug : resolveAugment(rawAug);
+    const displayName = augObj ? augmentDisplayName(augObj) : String(rawAug || "").trim();
+    if (!displayName) return "";
+    const augRef = augObj?.id || (typeof rawAug === "string" ? rawAug.trim() : augObj?.name || displayName);
+    const tierCls = augmentTierClass(augObj?.tier) || "aug-tier-gold";
+    const tierLabel = augmentTierLabelVi(augObj?.tier);
+    const icons = augObj
+      ? getEntityIcons(augObj, "augments", augObj.id || augRef)
+      : getEntityIcons({ id: augRef }, "augments", augRef);
+    const descText = normalizeAugmentPlainText(augObj?.desc_vi || augObj?.desc || augObj?.desc_en || "");
+    const roundsText = augObj?.rounds && augObj.rounds.length ? `Vòng ${augObj.rounds.join(", ")}` : "";
+    const tooltip = [
+      displayName + (augObj?.name_en && augObj.name_en !== displayName ? ` (${augObj.name_en})` : ""),
+      `Lõi ${tierLabel}`,
+      roundsText,
+      descText,
+    ]
+      .filter(Boolean)
+      .join(" — ");
+
+    if (mini) {
+      const miniImg = icons.src
+        ? `<img
+            src="${escapeHtml(icons.src)}"
+            alt="${escapeHtml(displayName)}"
+            width="26"
+            height="26"
+            loading="lazy"
+            draggable="false"
+            ${onlineAttrs(icons)}
+          >`
+        : "";
+      return `
+        <button
+          type="button"
+          class="aug-crest-tile aug-crest-tile--mini ${tierCls}${owned ? " is-owned" : ""}"
+          data-open-augment-modal="${escapeHtml(augRef)}"
+          title="${escapeHtml(tooltip)}"
+          aria-label="${escapeHtml(displayName)} — Lõi ${escapeHtml(tierLabel)}, nhấn xem thẻ lõi"
+        >
+          <span class="aug-crest-medallion">${miniImg}</span>
+          <span class="aug-crest-name">${escapeHtml(displayName)}</span>
+        </button>
+      `;
+    }
+
+    const imgTag = icons.src
+      ? `<img
+          src="${escapeHtml(icons.src)}"
+          alt="${escapeHtml(displayName)}"
+          width="44"
+          height="44"
+          loading="lazy"
+          draggable="false"
+          ${onlineAttrs(icons)}
+        >`
+      : "";
+
+    return `
+      <button
+        type="button"
+        class="aug-crest-tile ${tierCls}${owned ? " is-owned" : ""}"
+        data-open-augment-modal="${escapeHtml(augRef)}"
+        title="${escapeHtml(tooltip)}"
+        aria-label="${escapeHtml(displayName)} — Lõi ${escapeHtml(tierLabel)}${owned ? " (Đã sở hữu)" : ""}, nhấn xem thẻ lõi"
+      >
+        <span class="aug-crest-medallion">${imgTag}</span>
+        <span class="aug-crest-divider" aria-hidden="true"></span>
+        <span class="aug-crest-name">${escapeHtml(displayName)}</span>
+        ${owned ? '<span class="aug-crest-owned-pip" aria-hidden="true">✓</span>' : ""}
+      </button>
+    `;
+  }
+
   function buildCompAugmentChipsHtml(comp, limit = 12) {
-    const augs = Array.isArray(comp?.augments_suggested) ? comp.augments_suggested.slice(0, limit) : [];
+    const augs = getCompSuggestedAugmentsClient(comp, limit);
     if (!augs.length) {
       return '<span class="panel-meta">Chọn lõi chiến đấu hoặc kinh tế phù hợp.</span>';
     }
-    return augs
+    const tilesHtml = augs
       .map((rawAug) => {
         const augObj = resolveAugment(rawAug);
         const displayName = augObj ? augmentDisplayName(augObj) : String(rawAug || "");
-        const owned =
+        const owned = Boolean(
           state.ownedAugments.has(rawAug) ||
-          state.ownedAugments.has(displayName) ||
-          (augObj && state.ownedAugments.has(augObj.id));
-        const icons = augObj
-          ? getEntityIcons(augObj, "augments", augObj.id)
-          : { src: "", onlineSrc: "", altOnlineSrc: "" };
-        const tierCls = augmentTierClass(augObj?.tier);
-        const badgeMeta = augmentTierBadgeMeta(augObj?.tier);
-        const descText = augObj?.desc_vi || augObj?.desc || augObj?.desc_en || "";
-        const tooltip = [
-          displayName + (augObj?.name_en && augObj.name_en !== displayName ? ` (${augObj.name_en})` : ""),
-          badgeMeta ? `Bậc ${badgeMeta.label}` : "",
-          descText,
-        ]
-          .filter(Boolean)
-          .join(" — ");
-        const imgTag = icons.src
-          ? `<img
-              class="modal-augment-icon"
-              src="${escapeHtml(icons.src)}"
-              alt="${escapeHtml(displayName)}"
-              width="24"
-              height="24"
-              loading="lazy"
-              draggable="false"
-              ${onlineAttrs(icons)}
-            >`
-          : "";
+            state.ownedAugments.has(displayName) ||
+            (augObj && state.ownedAugments.has(augObj.id))
+        );
+        return renderAugmentCrestTileHtml(augObj || rawAug, { mini: false, owned });
+      })
+      .filter(Boolean)
+      .join("");
+    return tilesHtml ? `<div class="aug-crest-grid">${tilesHtml}</div>` : '<span class="panel-meta">Chọn lõi chiến đấu hoặc kinh tế phù hợp.</span>';
+  }
+
+  function getTierExpandBoardState(compId) {
+    if (!state.tierExpandBoardState.has(compId)) {
+      state.tierExpandBoardState.set(compId, {
+        stage: "final",
+        mirrored: false,
+        showCoords: Boolean(state.showHexCoords),
+        hideNames: Boolean(state.hideUnitNames),
+        lockedTipKey: null,
+        highlightedHexes: [],
+        lockedTraitId: null,
+      });
+    }
+    return state.tierExpandBoardState.get(compId);
+  }
+
+  function renderTierExpandBodyHtml(comp) {
+    if (!comp) return "";
+    const cid = comp.id;
+    const rowState = getTierExpandBoardState(cid);
+    const stage = rowState.stage || "final";
+    const mirrored = Boolean(rowState.mirrored);
+    const showCoords = Boolean(rowState.showCoords);
+    const hideNames = Boolean(rowState.hideNames);
+    const showingNames = !hideNames;
+    const compRoute = `/comp/${encodeURIComponent(cid)}`;
+
+    const stageData = getCompStageBoardData(comp, stage, mirrored);
+    const kbQuick = analyzeCompWithKb(comp);
+
+    const rawHexList = Array.isArray(rowState.highlightedHexes) ? rowState.highlightedHexes : [];
+    const mappedHexSet = new Set(
+      rawHexList
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE)
+        .map((n) => (mirrored ? mirrorHexIndex(n) : n))
+    );
+
+    const canonicalStageTraits = normalizeAndSortTraitSummaries(stageData.traits || []);
+    const visibleTraits = canonicalStageTraits.filter((tr) => tr.active_breakpoint != null || tr.style > 0);
+    const displayTraits = (visibleTraits.length ? visibleTraits : canonicalStageTraits).slice(0, 8);
+    const stageTraitsHtml = displayTraits
+      .map((tr) => {
+        const styleCode = resolveTraitStyle(tr);
+        const sMeta = traitStyleMeta(styleCode);
+        const isLocked = Boolean(rowState.lockedTraitId && rowState.lockedTraitId === tr.id);
         return `
-          <span class="modal-augment-chip ${tierCls}${owned ? " is-owned" : ""}" title="${escapeHtml(tooltip)}">
-            ${imgTag}
-            <span>${owned ? "✓ " : ""}${escapeHtml(displayName)}</span>
-            ${badgeMeta ? `<span class="aug-tier-badge ${badgeMeta.cls}">${escapeHtml(badgeMeta.shortLabel)}</span>` : ""}
+          <button
+            type="button"
+            class="trait-chip-hex${isLocked ? " trait-row--locked" : ""}"
+            data-trait-id="${escapeHtml(tr.id)}"
+            data-trait-count="${escapeHtml(tr.count)}"
+            data-trait-bp="${escapeHtml(tr.active_breakpoint ?? "")}"
+            data-expand-trait-comp="${escapeHtml(cid)}"
+            aria-pressed="${isLocked ? "true" : "false"}"
+            aria-label="${escapeHtml(tr.name)} (${tr.count} tướng · ${sMeta.label}) — di chuột hoặc nhấn để làm sáng tướng cùng tộc hệ"
+          >
+            ${renderTraitHexBadgeHtml(tr, 20)}
+            <span class="trait-chip-count">${escapeHtml(tr.count)}</span>
+            <span class="trait-chip-name">${escapeHtml(tr.name)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    const boardHtml = renderStaticHexBoardHtml(comp, {
+      stage,
+      mirrored,
+      showCoords: showCoords || mappedHexSet.size > 0,
+      hideNames,
+      highlightedHexes: mappedHexSet,
+      stageData,
+      kbData: kbQuick,
+      wrapClass: "ta-expand-hex-wrap",
+    });
+
+    // Concise Vietnamese when_to_play bullets (fallback to early_game ONLY if empty)
+    const whenList = Array.isArray(comp.when_to_play) ? comp.when_to_play.filter(Boolean) : [];
+    const planLeadHtml = whenList.length
+      ? `<ul class="ta-expand-bullets">${whenList
+          .slice(0, 3)
+          .map((b) => `<li>${escapeHtml(b)}</li>`)
+          .join("")}</ul>`
+      : `<p class="ta-expand-text">${escapeHtml(
+          comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực."
+        )}</p>`;
+
+    // Clickable positioning tip cards that highlight exact hexes on the adjacent 4x7 board
+    const posTips = [];
+    const seenTipKeys = new Set();
+    for (const c of kbQuick?.championCards || []) {
+      if (posTips.length >= 3) break;
+      const bulletText = (c.bullets || []).map((bl) => `${bl.label || ""} ${bl.text || ""}`).join(" ");
+      const hexes = parseHexCoordsFromText(`${c.hexHint || ""} ${bulletText}`);
+      if (!hexes.length) continue;
+      const tipKey = `expand-champ-${c.champion_id}`;
+      if (seenTipKeys.has(tipKey)) continue;
+      seenTipKeys.add(tipKey);
+      const badgeTxt = c.hexHint || hexes.map(hexIndexToCoord).slice(0, 3).join("/");
+      const summaryTxt = c.oneLiner || (c.bullets && c.bullets[0]?.text) || `Xếp ${c.champion_name} tại ô ${badgeTxt}`;
+      posTips.push({
+        tipKey,
+        hexes,
+        badge: badgeTxt,
+        label: c.champion_name,
+        text: summaryTxt,
+      });
+    }
+    for (const tn of kbQuick?.traitNotes || []) {
+      if (posTips.length >= 4) break;
+      const hexes = parseHexCoordsFromText(`${tn.badge || ""} ${tn.text || ""}`);
+      if (!hexes.length) continue;
+      const tipKey = `expand-trait-${tn.id || tn.badge}`;
+      if (seenTipKeys.has(tipKey)) continue;
+      seenTipKeys.add(tipKey);
+      posTips.push({
+        tipKey,
+        hexes,
+        badge: tn.badge || hexes.map(hexIndexToCoord).slice(0, 3).join("/"),
+        label: "",
+        text: tn.text || "",
+      });
+    }
+
+    const posTipsHtml = posTips.length
+      ? `
+        <div class="ta-expand-pos-tips" aria-label="Mẹo xếp vị trí trên bàn cờ 4x7">
+          ${posTips
+            .map((tip) => {
+              const isLocked = Boolean(rowState.lockedTipKey && rowState.lockedTipKey === tip.tipKey);
+              return `
+                <div
+                  class="kb-pos-tip-card${isLocked ? " is-active" : ""}"
+                  data-hexes="${tip.hexes.join(",")}"
+                  data-tip-key="${escapeHtml(tip.tipKey)}"
+                  data-expand-comp-id="${escapeHtml(cid)}"
+                  tabindex="0"
+                  role="button"
+                  aria-pressed="${isLocked ? "true" : "false"}"
+                  aria-label="Mẹo xếp bài ${escapeHtml(tip.label || tip.badge)} — nhấn làm sáng ô trên bàn cờ"
+                >
+                  <span class="kb-hex-badge">${escapeHtml(tip.badge)}</span>
+                  <span class="ta-expand-tip-text">${tip.label ? `<strong>${escapeHtml(tip.label)}:</strong> ` : ""}${escapeHtml(tip.text)}</span>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
+
+    const champPills = (kbQuick?.championCards || [])
+      .filter((c) => !c.isEarlyOnly)
+      .slice(0, 4)
+      .map((c) => {
+        const b = c.badges[0];
+        const tagTxt = b ? b.text : c.avoidItems.length ? `Tránh ${c.avoidItems[0].name}` : "";
+        const tagCls = b
+          ? b.kind === "hex"
+            ? "kb-hex-badge"
+            : `kb-tip-badge kb-badge-${escapeHtml(b.kind)}`
+          : "kb-tip-badge kb-badge-danger";
+        return `
+          <span
+            class="ta-kb-pill"
+            data-champ-id="${escapeHtml(c.champion_id)}"
+            data-open-champ-modal="${escapeHtml(c.champion_id)}"
+            tabindex="0"
+            role="button"
+            title="${escapeHtml(c.champion_name)}: ${escapeHtml(c.oneLiner)}"
+            aria-label="Xem chi tiết tướng ${escapeHtml(c.champion_name)}"
+          >
+            ${renderKbIconImg({ id: c.champion_id, name: c.champion_name, cost: c.cost, icon_url: c.icon_url, online_icon_url: c.online_icon_url }, "champions", 20)}
+            <strong>${escapeHtml(c.champion_name)}</strong>
+            ${tagTxt ? `<span class="${tagCls}">${escapeHtml(tagTxt)}</span>` : ""}
           </span>
         `;
       })
       .join("");
+
+    return `
+      <div class="ta-expand-body" data-expand-body-comp="${escapeHtml(cid)}">
+        <div class="ta-expand-board-col">
+          <div class="ta-expand-board-toolbar">
+            <div class="ta-expand-board-stages" role="tablist" aria-label="Chọn giai đoạn bàn cờ Đầu, Giữa hoặc Cuối trận">
+              <button
+                type="button"
+                class="stage-tab-btn${stage === "early" ? " is-active" : ""}"
+                role="tab"
+                data-stage="early"
+                data-expand-stage="early"
+                data-expand-comp-id="${escapeHtml(cid)}"
+                aria-selected="${stage === "early" ? "true" : "false"}"
+              >
+                Đầu
+              </button>
+              <button
+                type="button"
+                class="stage-tab-btn${stage === "mid" ? " is-active" : ""}"
+                role="tab"
+                data-stage="mid"
+                data-expand-stage="mid"
+                data-expand-comp-id="${escapeHtml(cid)}"
+                aria-selected="${stage === "mid" ? "true" : "false"}"
+              >
+                Giữa
+              </button>
+              <button
+                type="button"
+                class="stage-tab-btn${stage === "final" ? " is-active" : ""}"
+                role="tab"
+                data-stage="final"
+                data-expand-stage="final"
+                data-expand-comp-id="${escapeHtml(cid)}"
+                aria-selected="${stage === "final" ? "true" : "false"}"
+              >
+                Cuối
+              </button>
+            </div>
+            <div class="ta-expand-board-actions">
+              <button
+                type="button"
+                class="board-util-btn btn-mirror-board${mirrored ? " is-active" : ""}"
+                data-expand-mirror="${escapeHtml(cid)}"
+                aria-pressed="${mirrored ? "true" : "false"}"
+                aria-label="Đảo cánh ngang trái phải bàn cờ ${escapeHtml(comp.name)}"
+              >
+                ⇄ Đảo cánh
+              </button>
+              <button
+                type="button"
+                class="board-util-btn btn-toggle-coords${showCoords ? " is-active" : ""}"
+                data-expand-coords="${escapeHtml(cid)}"
+                aria-pressed="${showCoords ? "true" : "false"}"
+                aria-label="Hiện hoặc ẩn tọa độ A1 đến D7 trên bàn cờ"
+              >
+                Tọa độ
+              </button>
+              <button
+                type="button"
+                class="board-util-btn btn-toggle-names${showingNames ? " is-active" : ""}"
+                data-expand-names="${escapeHtml(cid)}"
+                aria-pressed="${showingNames ? "true" : "false"}"
+                aria-label="Hiện hoặc ẩn tên tướng trên ô lục giác"
+              >
+                Hiện tên
+              </button>
+              <button
+                type="button"
+                class="board-util-btn btn-open-builder"
+                data-expand-open-builder="${escapeHtml(cid)}"
+                aria-label="Mở chính xác bàn cờ giai đoạn này trong Builder"
+              >
+                Mở Builder
+              </button>
+              <a
+                href="${escapeHtml(routeHref(compRoute))}"
+                data-route="${escapeHtml(compRoute)}"
+                class="board-util-btn btn-expand-detail-link"
+                aria-label="Mở trang hướng dẫn chi tiết ${escapeHtml(comp.name)}"
+              >
+                Chi tiết →
+              </a>
+            </div>
+          </div>
+
+          <div class="ta-expand-traits-bar" aria-label="Tộc hệ kích hoạt của bàn cờ giai đoạn đang xem">
+            ${stageTraitsHtml || '<span class="panel-meta">Chưa có tộc/hệ kích hoạt.</span>'}
+          </div>
+
+          ${boardHtml}
+
+          <div class="utility-coverage-rail" role="region" aria-label="Độ phủ hiệu ứng Giảm KP, Giảm Giáp, Giảm Hồi Máu và giá vàng">
+            ${renderUtilityCoverageRailHtml(stageData.utility)}
+          </div>
+        </div>
+
+        <div class="ta-expand-info-col">
+          <div class="ta-expand-box ta-expand-aug-box">
+            <h4 class="ta-expand-title">Lõi nâng cấp gợi ý</h4>
+            ${buildCompAugmentChipsHtml(comp, 6)}
+          </div>
+          <div class="ta-expand-box ta-expand-plan-box">
+            <h4 class="ta-expand-title">Điều kiện vào bài &amp; Xếp bài</h4>
+            ${planLeadHtml}
+            ${posTipsHtml}
+            ${champPills ? `<div class="ta-kb-pills-row">${champPills}</div>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   function renderTierList() {
@@ -5821,52 +7125,11 @@
           const diffCls =
             diffLabel === "Dễ" ? "diff-easy" : diffLabel === "Khó" ? "diff-hard" : "diff-med";
 
-          const expandHtml = isExpanded
-            ? (() => {
-                const kbQuick = analyzeCompWithKb(comp);
-                const champPills = (kbQuick?.championCards || [])
-                  .filter((c) => !c.isEarlyOnly)
-                  .slice(0, 4)
-                  .map((c) => {
-                    const b = c.badges[0];
-                    const tagTxt = b ? b.text : c.avoidItems.length ? `Tránh ${c.avoidItems[0].name}` : "";
-                    const tagCls = b ? (b.kind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(b.kind)}`) : "kb-tip-badge kb-badge-danger";
-                    return `
-                      <span class="ta-kb-pill" data-champ-id="${escapeHtml(c.champion_id)}" data-open-champ-modal="${escapeHtml(c.champion_id)}" title="${escapeHtml(c.champion_name)}: ${escapeHtml(c.oneLiner)}">
-                        ${renderKbIconImg({ id: c.champion_id, name: c.champion_name, cost: c.cost, icon_url: c.icon_url, online_icon_url: c.online_icon_url }, "champions", 20)}
-                        <strong>${escapeHtml(c.champion_name)}</strong>
-                        ${tagTxt ? `<span class="${tagCls}">${escapeHtml(tagTxt)}</span>` : ""}
-                      </span>
-                    `;
-                  })
-                  .join("");
-                const whenBulletsHtml =
-                  Array.isArray(comp.when_to_play) && comp.when_to_play.length
-                    ? `<ul class="ta-expand-bullets">${comp.when_to_play
-                        .slice(0, 3)
-                        .map((b) => `<li>${escapeHtml(b)}</li>`)
-                        .join("")}</ul>`
-                    : "";
-                return `
-                  <div class="ta-expand-body">
-                    <div class="ta-expand-box">
-                      <h4 class="ta-expand-title">Điều kiện vào bài &amp; Đầu trận</h4>
-                      <p class="ta-expand-text">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
-                      ${whenBulletsHtml}
-                      ${champPills ? `<div class="ta-kb-pills-row">${champPills}</div>` : ""}
-                    </div>
-                    <div class="ta-expand-box">
-                      <h4 class="ta-expand-title">Lõi nâng cấp gợi ý</h4>
-                      <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 6)}</div>
-                    </div>
-                  </div>
-                `;
-              })()
-            : "";
+          const expandHtml = isExpanded ? renderTierExpandBodyHtml(comp) : "";
 
           return `
-            <article class="ta-comp-row" data-tier-comp-id="${escapeHtml(comp.id)}">
-              <div class="ta-comp-row-main">
+            <article class="ta-comp-row${isExpanded ? " is-expanded" : ""}" data-tier-comp-id="${escapeHtml(comp.id)}">
+              <div class="ta-comp-row-main ta-comp-header--clickable">
                 <div class="ta-row-identity">
                   <div class="ta-comp-title-line">
                     <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(tierKey)}</span>
@@ -5983,6 +7246,13 @@
     }
 
     dom.tierListContainer.innerHTML = groupsHtml.join("");
+    for (const cid of state.expandedTierCompIds) {
+      const rState = state.tierExpandBoardState.get(cid);
+      if (rState?.lockedTraitId) {
+        const bodyEl = dom.tierListContainer.querySelector(`.ta-expand-body[data-expand-body-comp="${CSS.escape ? CSS.escape(cid) : cid}"]`);
+        if (bodyEl) applyTraitUnitHighlight(bodyEl, rState.lockedTraitId);
+      }
+    }
   }
 
   function getCompStageBoardData(comp, stage = "final", mirrored = false) {
@@ -6057,6 +7327,7 @@
     const showCoords = normalizedOpts.showCoords !== undefined ? Boolean(normalizedOpts.showCoords) : state.showHexCoords;
     const hideNames = normalizedOpts.hideNames !== undefined ? Boolean(normalizedOpts.hideNames) : state.hideUnitNames;
     const highlightedHexes = normalizedOpts.highlightedHexes instanceof Set ? normalizedOpts.highlightedHexes : null;
+    const wrapClass = normalizedOpts.wrapClass || "comp-detail-hex-wrap";
     const stageData = normalizedOpts.stageData || getCompStageBoardData(comp, stage, mirrored);
     const { slots, itemMap } = stageData;
     const starSet = new Set(comp.star_targets || []);
@@ -6096,6 +7367,7 @@
             <div
               class="static-hex-unit"
               data-champ-id="${escapeHtml(champ.id)}"
+              data-open-champ-modal="${escapeHtml(champ.id)}"
               tabindex="0"
               role="button"
               title="${escapeHtml(titleText)}"
@@ -6159,7 +7431,7 @@
       .filter(Boolean)
       .join(" ");
 
-    return `<div class="comp-detail-hex-wrap"><div class="${boardCls}" aria-label="Sơ đồ xếp vị trí 4x7 đề xuất cho ${escapeHtml(comp.name)}">${rowsHtml.join("")}</div></div>`;
+    return `<div class="${escapeHtml(wrapClass)}"><div class="${boardCls}" aria-label="Sơ đồ xếp vị trí 4x7 đề xuất cho ${escapeHtml(comp.name)}">${rowsHtml.join("")}</div></div>`;
   }
 
   function buildCompTempoSteps(comp, streakMode = "win") {
@@ -6707,7 +7979,7 @@
           <section class="comp-detail-card" aria-label="Công thức ưu tiên và lõi nâng cấp đề xuất">
             <h3 class="modal-section-title">Công thức Lõi Nâng Cấp</h3>
             <div class="prep-aug-formula" aria-label="Thứ tự ưu tiên nhóm lõi nâng cấp">${augFormulaHtml}</div>
-            <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 16)}</div>
+            ${buildCompAugmentChipsHtml(comp, 16)}
           </section>
         </div>
       </div>
@@ -7494,8 +8766,9 @@
       .trim();
   }
 
-  function cleanBrowserTftText(raw, curveValues, attrValues) {
+  function cleanBrowserTftText(raw, curveValues, attrValues, opts = {}) {
     if (!raw) return "";
+    const preserveNewlines = Boolean(opts && opts.preserveNewlines);
     const lookup = new Map();
     const ingest = (obj) => {
       if (!obj || typeof obj !== "object") return;
@@ -7524,10 +8797,19 @@
       return fmtNum(Number(val) || 0, mult);
     };
 
-    let text = String(raw)
-      .replace(/<br\s*\/?>/gi, " · ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/%i:[^%]+%/g, "");
+    let text = String(raw).replace(/\u00a0/g, " ");
+    if (preserveNewlines) {
+      text = text
+        .replace(/<br\s*\/?>\s*<br\s*\/?>/gi, "\n\n")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/%i:[^%]+%/g, "");
+    } else {
+      text = text
+        .replace(/<br\s*\/?>/gi, " · ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/%i:[^%]+%/g, "");
+    }
 
     text = text.replace(/@([A-Za-z0-9_.-]+)(?:\*([0-9.]+))?@/g, (m, key, multStr) => {
       const hit = lookup.get(String(key).toLowerCase());
@@ -7537,6 +8819,9 @@
     });
 
     text = text.replace(/\{[^}]+\}/g, "");
+    if (preserveNewlines) {
+      return normalizeAugmentPlainText(text);
+    }
     return text
       .replace(/\s*·\s*·\s*/g, " · ")
       .replace(/\s+/g, " ")
@@ -7787,8 +9072,12 @@
       const dVi = ddAugVi[aid] || {};
       const nameEn = String(mEn.name || dEn.name || aid).trim();
       const nameVi = String(mVi.name || dVi.name || nameEn).trim();
-      const descVi = cleanBrowserTftText(mVi.desc || dVi.description || "", mVi.curveValues, null);
-      const descEn = cleanBrowserTftText(mEn.desc || dEn.description || "", mEn.curveValues, null);
+      const rawDescVi = env === "live" ? dVi.description || mVi.desc || "" : mVi.desc || dVi.description || "";
+      const rawDescEn = env === "live" ? dEn.description || mEn.desc || "" : mEn.desc || dEn.description || "";
+      const descVi = cleanBrowserTftText(rawDescVi, mVi.curveValues, null, { preserveNewlines: true });
+      const descEn = cleanBrowserTftText(rawDescEn, mEn.curveValues, null, { preserveNewlines: true });
+      const descPlain = descVi || descEn;
+      const descRich = formatAugmentDescRichJs(descPlain);
       const sid = safeAssetId(aid);
       const imgFull = dEn.image?.full || "";
       const onlineUrl = imgFull
@@ -7805,9 +9094,10 @@
         name_en: nameEn,
         name_vi: nameVi,
         tier,
-        desc: descVi || descEn,
+        desc: descPlain,
         desc_vi: descVi,
         desc_en: descEn,
+        desc_rich: descRich,
         rounds: Array.isArray(mEn.rounds) ? mEn.rounds.map(String) : [],
         icon_url: `./static/assets/augments/${sid}.webp`,
         online_icon_url: onlineUrl,
@@ -7822,8 +9112,10 @@
       const dVi = ddAugVi[aid] || {};
       const nameEn = String(dEn.name || aid).trim();
       const nameVi = String(dVi.name || nameEn).trim();
-      const descVi = cleanBrowserTftText(dVi.description || "", null, null);
-      const descEn = cleanBrowserTftText(dEn.description || "", null, null);
+      const descVi = cleanBrowserTftText(dVi.description || "", null, null, { preserveNewlines: true });
+      const descEn = cleanBrowserTftText(dEn.description || "", null, null, { preserveNewlines: true });
+      const descPlain = descVi || descEn;
+      const descRich = formatAugmentDescRichJs(descPlain);
       const sid = safeAssetId(aid);
       const imgFull = dEn.image?.full || "";
       const onlineUrl = imgFull
@@ -7835,9 +9127,10 @@
         name_en: nameEn,
         name_vi: nameVi,
         tier: "",
-        desc: descVi || descEn,
+        desc: descPlain,
         desc_vi: descVi,
         desc_en: descEn,
+        desc_rich: descRich,
         rounds: [],
         icon_url: `./static/assets/augments/${sid}.webp`,
         online_icon_url: onlineUrl,
@@ -9433,15 +10726,26 @@
               .join("")}</div>`
           : "";
 
+        const augModalRef =
+          entry.category === "augments" ? resolved.entity?.id || entry.id || nameVi : "";
+        const champModalRef =
+          entry.category === "champions"
+            ? resolved.entity?.id || resolveChamp(entry.id || entry.name_en || entry.name)?.id || ""
+            : "";
+        const entityLeftAttrs = augModalRef
+          ? `class="change-entity-left change-entity-clickable" data-open-augment-modal="${escapeHtml(augModalRef)}" tabindex="0" role="button" aria-label="Xem thẻ Lõi Công Nghệ ${escapeHtml(nameVi)}"`
+          : champModalRef
+          ? `class="change-entity-left change-entity-clickable" data-open-champ-modal="${escapeHtml(champModalRef)}" tabindex="0" role="button" aria-label="Xem chi tiết tướng ${escapeHtml(nameVi)}"`
+          : 'class="change-entity-left"';
+
         return `
           <article class="change-card ${typeMeta.cardCls}">
             <div class="change-card-head">
-              <div class="change-entity-left">
+              <div ${entityLeftAttrs}>
                 ${iconBlock}
                 <div class="change-entity-meta">
                   <h3 class="change-entity-name">
                     <span>${escapeHtml(nameVi)}</span>
-                    ${augBadge ? `<span class="aug-tier-badge ${augBadge.cls}">${escapeHtml(augBadge.shortLabel)}</span>` : ""}
                   </h3>
                   ${subParts.length ? `<p class="change-entity-sub">${escapeHtml(subParts.join(" · "))}</p>` : ""}
                 </div>
@@ -12619,41 +13923,288 @@
       renderTierList();
     });
   }
+  function applyTierExpandBoardHexHighlights(rowEl, compId, hexList, showCoordsTemporarily = false) {
+    if (!rowEl) return;
+    const boardEl = rowEl.querySelector(".ta-expand-body .comp-hex-board");
+    if (!boardEl) return;
+    const rowState = getTierExpandBoardState(compId);
+    const mappedSet = new Set(
+      (hexList || [])
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE)
+        .map((n) => (rowState.mirrored ? mirrorHexIndex(n) : n))
+    );
+    const cells = boardEl.querySelectorAll(".hex-cell[data-hex-index]");
+    for (const cell of cells) {
+      const idx = Number(cell.dataset.hexIndex);
+      cell.classList.toggle("hex-cell--highlight", mappedSet.has(idx));
+    }
+    boardEl.classList.toggle("board-show-coords", Boolean(rowState.showCoords || showCoordsTemporarily || mappedSet.size > 0));
+  }
+
+  function rerenderTierExpandRowInPlace(rowEl, compId) {
+    if (!rowEl || !compId) return;
+    const comp = findCompById(compId);
+    if (!comp) return;
+    const existingBody = rowEl.querySelector(".ta-expand-body");
+    const nextHtml = renderTierExpandBodyHtml(comp);
+    if (existingBody) {
+      existingBody.outerHTML = nextHtml;
+    } else {
+      rowEl.insertAdjacentHTML("beforeend", nextHtml);
+    }
+    const rowState = getTierExpandBoardState(compId);
+    const freshBody = rowEl.querySelector(".ta-expand-body");
+    if (freshBody && rowState.lockedTraitId) {
+      applyTraitUnitHighlight(freshBody, rowState.lockedTraitId);
+    }
+  }
+
+  function toggleTierRowExpandInPlace(rowEl, compId) {
+    if (!rowEl || !compId) return;
+    const willExpand = !state.expandedTierCompIds.has(compId);
+    if (willExpand) {
+      state.expandedTierCompIds.add(compId);
+      rowEl.classList.add("is-expanded");
+      rerenderTierExpandRowInPlace(rowEl, compId);
+    } else {
+      state.expandedTierCompIds.delete(compId);
+      rowEl.classList.remove("is-expanded");
+      const existingBody = rowEl.querySelector(".ta-expand-body");
+      if (existingBody) existingBody.remove();
+    }
+    const toggleBtn = rowEl.querySelector("[data-expand-tier-comp]");
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-expanded", willExpand ? "true" : "false");
+      toggleBtn.textContent = willExpand ? "Thu gọn ▲" : "Xem nhanh ▼";
+    }
+  }
+
   if (dom.tierListContainer) {
+    const tierTooltipSel = ".ta-unit-tile[data-champ-id], .ta-kb-pill[data-champ-id], .static-hex-unit[data-champ-id]";
+
     dom.tierListContainer.addEventListener("click", (e) => {
+      if (e.target.closest("[data-open-augment-modal]")) {
+        return;
+      }
+
+      // Per-row Stage switch (early / mid / final)
+      const stageBtn = e.target.closest("[data-expand-stage][data-expand-comp-id]");
+      if (stageBtn) {
+        const cid = stageBtn.dataset.expandCompId;
+        const nextStage = stageBtn.dataset.expandStage || "final";
+        const rowState = getTierExpandBoardState(cid);
+        if (rowState.stage !== nextStage) {
+          rowState.stage = nextStage;
+          rerenderTierExpandRowInPlace(stageBtn.closest(".ta-comp-row"), cid);
+        }
+        return;
+      }
+
+      // Per-row Mirror toggle
+      const mirrorBtn = e.target.closest("[data-expand-mirror]");
+      if (mirrorBtn) {
+        const cid = mirrorBtn.dataset.expandMirror;
+        const rowState = getTierExpandBoardState(cid);
+        rowState.mirrored = !rowState.mirrored;
+        rerenderTierExpandRowInPlace(mirrorBtn.closest(".ta-comp-row"), cid);
+        return;
+      }
+
+      // Per-row Coords toggle
+      const coordsBtn = e.target.closest("[data-expand-coords]");
+      if (coordsBtn) {
+        const cid = coordsBtn.dataset.expandCoords;
+        const rowState = getTierExpandBoardState(cid);
+        rowState.showCoords = !rowState.showCoords;
+        rerenderTierExpandRowInPlace(coordsBtn.closest(".ta-comp-row"), cid);
+        return;
+      }
+
+      // Per-row Hide/Show Names toggle
+      const namesBtn = e.target.closest("[data-expand-names]");
+      if (namesBtn) {
+        const cid = namesBtn.dataset.expandNames;
+        const rowState = getTierExpandBoardState(cid);
+        rowState.hideNames = !rowState.hideNames;
+        if (!rowState.hideNames && state.hideUnitNames) {
+          state.hideUnitNames = false;
+          saveBoolPref(HIDE_NAMES_STORAGE_KEY, false);
+          syncBoardPreferenceButtons();
+        }
+        rerenderTierExpandRowInPlace(namesBtn.closest(".ta-comp-row"), cid);
+        return;
+      }
+
+      // Per-row Open in Builder
+      const openBuilderBtn = e.target.closest("[data-expand-open-builder]");
+      if (openBuilderBtn) {
+        const cid = openBuilderBtn.dataset.expandOpenBuilder;
+        const comp = findCompById(cid);
+        if (comp) {
+          const rowState = getTierExpandBoardState(cid);
+          openCompInBuilder(comp, {
+            stage: rowState.stage || "final",
+            mirrored: Boolean(rowState.mirrored),
+          });
+        }
+        return;
+      }
+
+      // Row-scoped Trait click lock inside inline 4x7 board traits bar
+      const expandTraitBtn = e.target.closest(".ta-expand-traits-bar [data-trait-id]");
+      if (expandTraitBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const cid = expandTraitBtn.dataset.expandTraitComp || expandTraitBtn.closest(".ta-comp-row")?.dataset.tierCompId;
+        const tid = expandTraitBtn.dataset.traitId;
+        const expandBody = expandTraitBtn.closest(".ta-expand-body");
+        if (cid && tid && expandBody) {
+          const rowState = getTierExpandBoardState(cid);
+          rowState.lockedTraitId = rowState.lockedTraitId === tid ? null : tid;
+          applyTraitUnitHighlight(expandBody, rowState.lockedTraitId);
+          for (const chip of expandBody.querySelectorAll(".ta-expand-traits-bar [data-trait-id]")) {
+            const locked = Boolean(rowState.lockedTraitId && chip.dataset.traitId === rowState.lockedTraitId);
+            chip.classList.toggle("trait-row--locked", locked);
+            chip.setAttribute("aria-pressed", locked ? "true" : "false");
+          }
+        }
+        return;
+      }
+
+      // Row-scoped KB positioning tip hex highlight click lock
+      const tipCard = e.target.closest(".ta-expand-body .kb-pos-tip-card[data-hexes]");
+      if (tipCard) {
+        const rowEl = tipCard.closest(".ta-comp-row");
+        const cid = tipCard.dataset.expandCompId || rowEl?.dataset.tierCompId;
+        const tipKey = tipCard.dataset.tipKey || "";
+        const hexNums = String(tipCard.dataset.hexes || "")
+          .split(",")
+          .filter(Boolean)
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n >= 0 && n < BOARD_SIZE);
+        if (!cid || !hexNums.length) return;
+        const rowState = getTierExpandBoardState(cid);
+        if (rowState.lockedTipKey === tipKey) {
+          rowState.lockedTipKey = null;
+          rowState.highlightedHexes = [];
+          applyTierExpandBoardHexHighlights(rowEl, cid, [], false);
+        } else {
+          rowState.lockedTipKey = tipKey;
+          rowState.highlightedHexes = hexNums;
+          applyTierExpandBoardHexHighlights(rowEl, cid, hexNums, true);
+        }
+        for (const el of rowEl.querySelectorAll(".ta-expand-body .kb-pos-tip-card[data-tip-key]")) {
+          const active = Boolean(rowState.lockedTipKey && el.dataset.tipKey === rowState.lockedTipKey);
+          el.classList.toggle("is-active", active);
+          el.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+        return;
+      }
+
+      // Let global click listener open Champion Modal cleanly for [data-open-champ-modal]
+      if (e.target.closest("[data-open-champ-modal]")) {
+        return;
+      }
+
       const expandBtn = e.target.closest("[data-expand-tier-comp]");
       if (expandBtn) {
         const cid = expandBtn.dataset.expandTierComp;
-        if (state.expandedTierCompIds.has(cid)) state.expandedTierCompIds.delete(cid);
-        else state.expandedTierCompIds.add(cid);
-        renderTierList();
+        const rowEl = expandBtn.closest(".ta-comp-row");
+        if (rowEl && cid) {
+          toggleTierRowExpandInPlace(rowEl, cid);
+        } else {
+          if (state.expandedTierCompIds.has(cid)) state.expandedTierCompIds.delete(cid);
+          else state.expandedTierCompIds.add(cid);
+          renderTierList();
+        }
         return;
       }
+
       const prevBtn = e.target.closest("[data-tier-preview-comp]");
       if (prevBtn) {
         togglePreviewComp(prevBtn.dataset.tierPreviewComp, { jumpToBuilder: true });
         return;
       }
+
       const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
       if (unitTile) {
         openChampionModal(unitTile.dataset.champId, unitTile);
+        return;
+      }
+
+      // Click anywhere on .ta-comp-row-main header to expand/collapse inline 4x7 board
+      const rowMain = e.target.closest(".ta-comp-row-main");
+      if (
+        rowMain &&
+        !e.target.closest(
+          "button, a, [data-open-champ-modal], [data-open-augment-modal], [data-trait-id], .ta-unit-tile"
+        )
+      ) {
+        const rowEl = rowMain.closest(".ta-comp-row");
+        const cid = rowEl?.dataset.tierCompId;
+        if (rowEl && cid) {
+          toggleTierRowExpandInPlace(rowEl, cid);
+        }
       }
     });
+
     dom.tierListContainer.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
-      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      const modalChampEl = e.target.closest("[data-open-champ-modal]");
+      if (modalChampEl) {
+        e.preventDefault();
+        openChampionModal(modalChampEl.dataset.openChampModal, modalChampEl);
+        return;
+      }
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id], .static-hex-unit[data-champ-id]");
       if (unitTile) {
         e.preventDefault();
         openChampionModal(unitTile.dataset.champId, unitTile);
+        return;
+      }
+      const tipCard = e.target.closest(".ta-expand-body .kb-pos-tip-card[data-hexes]");
+      if (tipCard) {
+        e.preventDefault();
+        tipCard.click();
       }
     });
+
     dom.tierListContainer.addEventListener("mouseover", (e) => {
-      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id], .ta-kb-pill[data-champ-id]");
-      if (unitTile) showChampionTooltip(unitTile.dataset.champId, unitTile);
+      const unitTile = e.target.closest(tierTooltipSel);
+      if (unitTile) {
+        showChampionTooltip(unitTile.dataset.champId, unitTile);
+        return;
+      }
+      const tipCard = e.target.closest(".ta-expand-body .kb-pos-tip-card[data-hexes]");
+      if (tipCard) {
+        const rowEl = tipCard.closest(".ta-comp-row");
+        const cid = tipCard.dataset.expandCompId || rowEl?.dataset.tierCompId;
+        const hexNums = String(tipCard.dataset.hexes || "")
+          .split(",")
+          .filter(Boolean)
+          .map(Number);
+        if (rowEl && cid && hexNums.length) {
+          applyTierExpandBoardHexHighlights(rowEl, cid, hexNums, true);
+        }
+      }
     });
+
     dom.tierListContainer.addEventListener("mouseout", (e) => {
-      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id], .ta-kb-pill[data-champ-id]");
-      if (unitTile && !unitTile.contains(e.relatedTarget)) hideChampionTooltip();
+      const unitTile = e.target.closest(tierTooltipSel);
+      if (unitTile && !unitTile.contains(e.relatedTarget)) {
+        hideChampionTooltip();
+        return;
+      }
+      const tipCard = e.target.closest(".ta-expand-body .kb-pos-tip-card[data-hexes]");
+      if (tipCard && !tipCard.contains(e.relatedTarget)) {
+        const rowEl = tipCard.closest(".ta-comp-row");
+        const cid = tipCard.dataset.expandCompId || rowEl?.dataset.tierCompId;
+        if (rowEl && cid) {
+          const rowState = getTierExpandBoardState(cid);
+          applyTierExpandBoardHexHighlights(rowEl, cid, rowState.highlightedHexes || [], false);
+        }
+      }
     });
   }
 
@@ -13009,6 +14560,7 @@
   });
 
   dom.augmentsPicker.addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-augment-modal]")) return;
     const btn = e.target.closest(".augment-pick-btn[data-augment]");
     if (!btn) return;
     const aug = btn.dataset.augment;
@@ -13267,6 +14819,19 @@
     });
   }
 
+  // In-Game TFT Hextech Augment Card Modal Events
+  if (dom.augmentDetailModal) {
+    dom.augmentDetailModal.addEventListener("click", (e) => {
+      if (
+        e.target === dom.augmentDetailModal ||
+        e.target === dom.augmentModalBody ||
+        e.target.closest("#augment-modal-close")
+      ) {
+        closeAugmentModal();
+      }
+    });
+  }
+
   // Pin-to-Play Sticky HUD Events
   if (dom.pinnedCompHud) {
     dom.pinnedCompHud.addEventListener("click", (e) => {
@@ -13291,7 +14856,7 @@
     });
   }
 
-  // Global Interactive Trait Hover/Click Highlighting + Pin Comp + Open Champion Modal
+  // Global Interactive Trait Hover/Click Highlighting + Pin Comp + Open Champion/Augment Modal
   document.addEventListener("mouseover", (e) => {
     const traitEl = e.target.closest("[data-trait-id]");
     if (!traitEl) return;
@@ -13299,6 +14864,11 @@
     if (!tid) return;
     state.hoveredTraitId = tid;
     showTraitTooltip(tid, traitEl.dataset.traitCount || 0, traitEl.dataset.traitBp || "", traitEl);
+    const expandBody = traitEl.closest(".ta-expand-body");
+    if (expandBody) {
+      applyTraitUnitHighlight(expandBody, tid);
+      return;
+    }
     const scope = getTraitHighlightScope(traitEl);
     applyTraitUnitHighlight(scope, tid);
     if (state.activeRoute === "builder") {
@@ -13313,6 +14883,13 @@
     if (dom.traitTooltip && e.relatedTarget && dom.traitTooltip.contains(e.relatedTarget)) return;
     state.hoveredTraitId = null;
     hideTraitTooltip(false);
+    const expandBody = traitEl.closest(".ta-expand-body");
+    if (expandBody) {
+      const cid = traitEl.dataset.expandTraitComp || expandBody.dataset.expandBodyComp;
+      const rowState = cid ? state.tierExpandBoardState.get(cid) : null;
+      applyTraitUnitHighlight(expandBody, rowState?.lockedTraitId || null);
+      return;
+    }
     const scope = getTraitHighlightScope(traitEl);
     applyTraitUnitHighlight(scope, state.lockedTraitId);
     if (state.activeRoute === "builder") {
@@ -13329,6 +14906,13 @@
       return;
     }
 
+    const augTrigger = e.target.closest("[data-open-augment-modal]");
+    if (augTrigger) {
+      e.preventDefault();
+      openAugmentModal(augTrigger.dataset.openAugmentModal, augTrigger);
+      return;
+    }
+
     const modalTrigger = e.target.closest("[data-open-champ-modal]");
     if (modalTrigger && !modalTrigger.closest("#championGrid")) {
       e.preventDefault();
@@ -13337,7 +14921,7 @@
     }
 
     const traitEl = e.target.closest("[data-trait-id]");
-    if (traitEl) {
+    if (traitEl && !traitEl.closest(".ta-expand-traits-bar")) {
       e.preventDefault();
       toggleTraitLock(traitEl.dataset.traitId, traitEl);
     }
@@ -13345,6 +14929,10 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (state.augmentModal.open) {
+        closeAugmentModal();
+        return;
+      }
       if (state.champModal.open) {
         closeChampionModal();
         return;
@@ -13357,6 +14945,25 @@
       if (state.selectedHex !== null) {
         state.selectedHex = null;
         renderHexBoard();
+      }
+      return;
+    }
+
+    if (e.key === "Enter" || e.key === " ") {
+      const targetTag = e.target?.tagName;
+      if (targetTag === "BUTTON" || targetTag === "A" || targetTag === "INPUT" || targetTag === "TEXTAREA" || targetTag === "SELECT") {
+        return;
+      }
+      const augTrigger = e.target.closest?.("[data-open-augment-modal]");
+      if (augTrigger) {
+        e.preventDefault();
+        openAugmentModal(augTrigger.dataset.openAugmentModal, augTrigger);
+        return;
+      }
+      const champTrigger = e.target.closest?.("[data-open-champ-modal]");
+      if (champTrigger && !champTrigger.closest("#championGrid") && !champTrigger.closest("#tierListContainer") && !champTrigger.closest("#compDetailContent")) {
+        e.preventDefault();
+        openChampionModal(champTrigger.dataset.openChampModal, champTrigger);
       }
     }
   });
@@ -15930,32 +17537,11 @@
               const fallbackLabel = augLabels[aIdx] || augIds[aIdx] || "";
               if (!rawRef && !fallbackLabel) continue;
               const augObj = resolveAugment(rawRef) || resolveAugment(fallbackLabel);
-              const aName = augObj ? augmentDisplayName(augObj) : String(fallbackLabel || rawRef);
-              const aIcons = augObj
-                ? getEntityIcons(augObj, "augments", augObj.id)
-                : getEntityIcons({ id: rawRef }, "augments", rawRef);
-              const tierCls = augmentTierClass(augObj?.tier);
-              const badgeMeta = augmentTierBadgeMeta(augObj?.tier);
-              const aDesc = augObj?.desc_vi || augObj?.desc || augObj?.desc_en || "";
-              const aTitle = [aName, badgeMeta ? `Bậc ${badgeMeta.label}` : "", aDesc].filter(Boolean).join(" — ");
-              const imgTag = aIcons.src
-                ? `<img
-                    class="match-augment-icon"
-                    src="${escapeHtml(aIcons.src)}"
-                    alt="${escapeHtml(aName)}"
-                    width="20"
-                    height="20"
-                    loading="lazy"
-                    draggable="false"
-                    ${onlineAttrs(aIcons)}
-                  >`
-                : "";
-              augChips.push(`
-                <span class="match-augment-chip ${tierCls}" title="${escapeHtml(aTitle)}">
-                  ${imgTag}
-                  <span>${escapeHtml(aName)}</span>
-                </span>
-              `);
+              const tileHtml = renderAugmentCrestTileHtml(
+                augObj || { id: rawRef || fallbackLabel, name: fallbackLabel || rawRef },
+                { mini: true }
+              );
+              if (tileHtml) augChips.push(tileHtml);
             }
             const augmentsStrip = augChips.length
               ? `<div class="match-augments-row" aria-label="Lõi nâng cấp đã chọn">${augChips.join("")}</div>`
@@ -16003,8 +17589,11 @@
                     `;
                   })
                   .join("");
+                const modalAttrs = champMeta
+                  ? ` data-champ-id="${escapeHtml(champMeta.id)}" data-open-champ-modal="${escapeHtml(champMeta.id)}" tabindex="0" role="button" aria-label="Xem chi tiết tướng ${escapeHtml(u.name)} (${u.star} sao)"`
+                  : "";
                 return `
-                  <div class="match-unit-chip" title="${escapeHtml(u.name)} (${u.star}★)">
+                  <div class="match-unit-chip"${modalAttrs} title="${escapeHtml(u.name)} (${u.star}★)">
                     <div class="match-unit-avatar ${costClass(u.cost)}">
                       <img
                         src="${escapeHtml(cIcons.src)}"
@@ -17727,8 +19316,11 @@
               })
               .join("");
 
+            const lobbyModalAttrs = chMeta
+              ? ` data-champ-id="${escapeHtml(chMeta.id)}" data-open-champ-modal="${escapeHtml(chMeta.id)}" tabindex="0" role="button" aria-label="Xem chi tiết tướng ${escapeHtml(u.name)} (${u.star} sao)"`
+              : "";
             return `
-              <div class="lobby-unit-chip" title="${escapeHtml(u.name)} (${u.star}★)">
+              <div class="lobby-unit-chip"${lobbyModalAttrs} title="${escapeHtml(u.name)} (${u.star}★)">
                 <div class="lobby-unit-avatar ${costClass(u.cost)}">
                   <img
                     src="${escapeHtml(cIcons.src)}"
@@ -18253,6 +19845,9 @@
       const loadBtn = e.target.closest("[data-emblem-load-board]");
       if (loadBtn) {
         loadEmblemRecOntoBoard(loadBtn.dataset.emblemLoadBoard);
+        return;
+      }
+      if (e.target.closest("[data-open-champ-modal]")) {
         return;
       }
       const unitTile = e.target.closest(".emblem-unit-tile[data-champ-id], .static-hex-unit[data-champ-id]");

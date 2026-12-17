@@ -3332,5 +3332,280 @@ class Wave2EnrichmentAndSortingTests(unittest.TestCase):
             )
 
 
+class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):
+    """Verify Round-2 augment desc_rich, 94/94 champion recommended_items, and 82/82 comp augment fallback."""
+
+    ALLOWED_AUG_TAGS: frozenset[str] = frozenset(
+        {"gold", "ad", "ap", "hp", "shield", "armor", "mr", "as", "mana", "crit", "true", "kw", "stat"}
+    )
+
+    def _assert_clean_rich_tags(self, aug_id: str, plain_vi: str, desc_rich: str) -> None:
+        self.assertTrue(desc_rich, f"{aug_id}: desc_rich must be non-empty")
+        self.assertNotIn("\xa0", desc_rich, f"{aug_id}: NBSP remained in desc_rich")
+
+        # Normalize expected plain text identically (NBSP -> space, trim lines, preserve \n\n)
+        norm = plain_vi.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
+        lines = [re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in norm.split("\n")]
+        collapsed: list[str] = []
+        for ln in lines:
+            if ln or (collapsed and collapsed[-1] != ""):
+                collapsed.append(ln)
+        expected_plain = "\n".join(collapsed).strip()
+
+        if "\n\n" in expected_plain:
+            self.assertIn("\n\n", desc_rich, f"{aug_id}: lost \\n\\n paragraph break")
+
+        # Verify balanced, non-nested semantic tags
+        tag_tokens = re.findall(r"\[(/?)([a-z]+)\]", desc_rich)
+        stack: list[str] = []
+        for slash, tag in tag_tokens:
+            self.assertIn(tag, self.ALLOWED_AUG_TAGS, f"{aug_id}: unexpected rich tag [{tag}]")
+            if not slash:
+                self.assertEqual(stack, [], f"{aug_id}: nested tag [{tag}] inside {stack}")
+                stack.append(tag)
+            else:
+                self.assertTrue(stack and stack[-1] == tag, f"{aug_id}: unbalanced closing [/{tag}]")
+                stack.pop()
+        self.assertEqual(stack, [], f"{aug_id}: unclosed tags {stack}")
+
+        # Stripping semantic bracket tags must recover exact normalized text with zero lost characters
+        strip_re = re.compile(r"\[/?(?:" + "|".join(sorted(self.ALLOWED_AUG_TAGS)) + r")\]")
+        stripped = strip_re.sub("", desc_rich)
+        self.assertEqual(stripped, expected_plain, f"{aug_id}: lost or altered text in desc_rich")
+        self.assertNotIn("[", stripped, f"{aug_id}: stray '[' left in desc_rich")
+        self.assertNotIn("]", stripped, f"{aug_id}: stray ']' left in desc_rich")
+
+    def test_all_368_augments_have_clean_desc_rich_and_offline_enrichment(self) -> None:
+        from app.static_data import format_augment_desc_rich
+
+        snap_path = Settings.from_env().snapshot_dir / "static_set19.json"
+        catalog = load_static_snapshot(snap_path, env="live")
+        self.assertGreaterEqual(len(catalog.augments), 368)
+
+        tagged_count = 0
+        for aid, aug in catalog.augments.items():
+            self.assertNotIn("\xa0", aug.desc, f"{aid}: NBSP in aug.desc")
+            self.assertNotIn("\xa0", aug.desc_vi, f"{aid}: NBSP in aug.desc_vi")
+            self._assert_clean_rich_tags(aid, aug.desc_vi or aug.desc, aug.desc_rich)
+            if "[" in aug.desc_rich:
+                tagged_count += 1
+        self.assertGreaterEqual(tagged_count, 250)
+
+        # Spot-check iconic augments, NBSP cleanup, compound stats, keywords, and item-name guardrails
+        slay = catalog.augments["DA_19_HundredPercentChanceOfSlay"]
+        self.assertIn("[crit]3% Tỉ Lệ Chí Mạng[/crit]", slay.desc_rich)
+        self.assertIn("[hp]12% Máu[/hp]", slay.desc_rich)
+
+        retrib = catalog.augments["DA_Retribution"]
+        self.assertIn("[kw]Chuẩn Xác[/kw]", retrib.desc_rich)
+        self.assertIn("\n\n", retrib.desc_rich)
+
+        baron_lair = catalog.augments["DA_BaronsLair"]
+        self.assertIn("[ad]4% Sức Mạnh Công Kích[/ad] và [ap]Sức Mạnh Phép Thuật[/ap]", baron_lair.desc_rich)
+        self.assertIn("\n\n", baron_lair.desc_rich)
+
+        trade = catalog.augments["DA_TradeSector"]
+        self.assertIn("[gold]1 lượt đổi Cửa Hàng[/gold]", trade.desc_rich)
+        self.assertIn("[gold]2 vàng[/gold]", trade.desc_rich)
+
+        aligned = catalog.augments["DA_IonicSpark19_OurHeartsAligned"]
+        self.assertIn("[mana]650 Năng Lượng[/mana]", aligned.desc_rich)
+        self.assertIn("[shield]Lá Chắn[/shield]", aligned.desc_rich)
+        self.assertIn("[hp]10% Máu tối đa[/hp]", aligned.desc_rich)
+        self.assertIn("[stat]6 giây[/stat]", aligned.desc_rich)
+
+        # Item names containing "Giáp" must NOT be falsely wrapped as [armor]
+        golden_dragon = catalog.augments["DA_TheGoldenDragon"]
+        self.assertNotIn("[armor]1 Giáp[/armor]", golden_dragon.desc_rich)
+        mgmt_track = catalog.augments["DA_Augment19_Manager_ManagementTrack"]
+        self.assertNotIn("[armor]1 Giáp[/armor]", mgmt_track.desc_rich)
+
+        # Legacy offline snapshot without desc_rich auto-enriches via _ensure_enriched_entities()
+        legacy_payload = {
+            "set": 19,
+            "patch": "19.2",
+            "champions": [],
+            "traits": [],
+            "items": [],
+            "augments": [
+                {
+                    "id": "DA_LegacyTestAug",
+                    "name": "Test Aug",
+                    "name_en": "Test Aug",
+                    "name_vi": "Test Aug",
+                    "tier": "Gold",
+                    "desc": "Nhận 12\xa0vàng và 20 Giáp & Kháng Phép.\n\nChuẩn Xác: Kỹ năng có thể chí mạng.",
+                    "desc_vi": "Nhận 12\xa0vàng và 20 Giáp & Kháng Phép.\n\nChuẩn Xác: Kỹ năng có thể chí mạng.",
+                    "icon_url": "/static/assets/augments/DA_TradeSector.webp",
+                }
+            ],
+        }
+        offline_cat = StaticCatalog.from_snapshot_dict(legacy_payload)
+        enriched_aug = offline_cat.augments["DA_LegacyTestAug"]
+        self.assertIn("[gold]12 vàng[/gold]", enriched_aug.desc_rich)
+        self.assertIn("[armor]20 Giáp[/armor] & [mr]Kháng Phép[/mr]", enriched_aug.desc_rich)
+        self.assertIn("[kw]Chuẩn Xác[/kw]", enriched_aug.desc_rich)
+        self.assertIn("\n\n", enriched_aug.desc_rich)
+        self.assertEqual(format_augment_desc_rich(""), "")
+
+        # Verify API and exported web/data/augments.json include desc_rich
+        application = create_app()
+        with TestClient(application) as client:
+            api_augs = client.get("/api/augments").json()
+        self.assertGreaterEqual(len(api_augs), 368)
+        self.assertTrue(all(a.get("desc_rich") for a in api_augs))
+
+        augs_json = ROOT / "web" / "data" / "augments.json"
+        if augs_json.is_file():
+            exported_augs = json.loads(augs_json.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(exported_augs), 368)
+            self.assertTrue(all(a.get("desc_rich") for a in exported_augs))
+
+    def test_all_94_champions_have_valid_recommended_gear_groups(self) -> None:
+        from app.emblem_advisor import resolve_emblem_trait
+        from app.knowledge_base import (
+            _AUTO_ATTACK_ARTIFACT_IDS,
+            _MANA_ARTIFACT_IDS,
+            build_kb_export_payload,
+        )
+
+        snap_path = Settings.from_env().snapshot_dir / "static_set19.json"
+        catalog = load_static_snapshot(snap_path, env="live")
+        kb = build_kb_export_payload(catalog)
+
+        champ_bis = kb["champion_bis"]
+        self.assertEqual(len(champ_bis), len(catalog.champions))
+        self.assertEqual(len(champ_bis), 94)
+
+        for cid, entry in champ_bis.items():
+            champ = catalog.champions[cid]
+            # Backward-compatible keys preserved
+            for legacy_key in ("items", "alt_items", "avoid_items", "note"):
+                self.assertIn(legacy_key, entry, f"{cid}: missing legacy key {legacy_key}")
+
+            rec = entry.get("recommended_items")
+            self.assertIsInstance(rec, dict, f"{cid}: missing recommended_items")
+            avoid_ids = {it["item_id"] for it in entry["avoid_items"]}
+
+            core = rec["core"]
+            artifacts = rec["artifacts"]
+            emblems = rec["emblems"]
+
+            # Core: 4-6 valid craftables, none in avoid_items
+            self.assertGreaterEqual(len(core), 4, f"{cid}: core has <4 items")
+            self.assertLessEqual(len(core), 6, f"{cid}: core has >6 items")
+            core_ids = [x["id"] for x in core]
+            self.assertEqual(len(core_ids), len(set(core_ids)), f"{cid}: duplicate core items")
+            for row in core:
+                item = catalog.items.get(row["id"])
+                self.assertIsNotNone(item, f"{cid}: unknown core item {row['id']}")
+                assert item is not None
+                self.assertEqual(item.category, "craftable", f"{cid}: non-craftable core item {row['id']}")
+                self.assertNotIn(row["id"], avoid_ids, f"{cid}: core item in avoid_items {row['id']}")
+                self.assertTrue(row.get("reason"), f"{cid}: empty core reason")
+
+            # Artifacts: 3-4 valid Set 19 artifacts respecting manaless/ammo/Sona rules
+            self.assertGreaterEqual(len(artifacts), 3, f"{cid}: artifacts has <3 items")
+            self.assertLessEqual(len(artifacts), 4, f"{cid}: artifacts has >4 items")
+            art_ids = [x["id"] for x in artifacts]
+            self.assertEqual(len(art_ids), len(set(art_ids)), f"{cid}: duplicate artifacts")
+            is_manaless_or_ammo = champ.skill.mana_max is None or champ.skill.mana_max <= 10
+            for row in artifacts:
+                item = catalog.items.get(row["id"])
+                self.assertIsNotNone(item, f"{cid}: unknown artifact {row['id']}")
+                assert item is not None
+                self.assertEqual(item.category, "artifact", f"{cid}: non-artifact item {row['id']}")
+                self.assertTrue(row.get("reason"), f"{cid}: empty artifact reason")
+                if is_manaless_or_ammo or cid == "DA_Karthus19":
+                    self.assertNotIn(
+                        row["id"],
+                        _MANA_ARTIFACT_IDS,
+                        f"{cid}: manaless/non-mana unit given mana artifact {row['id']}",
+                    )
+                if cid == "DA_Sona19":
+                    self.assertNotIn(
+                        row["id"],
+                        _AUTO_ATTACK_ARTIFACT_IDS,
+                        f"{cid}: Sona given auto-attack artifact {row['id']}",
+                    )
+
+            # Emblems: 3 valid emblems, strictly non-native traits
+            self.assertEqual(len(emblems), 3, f"{cid}: expected 3 emblems, got {len(emblems)}")
+            emb_ids = [x["id"] for x in emblems]
+            self.assertEqual(len(emb_ids), len(set(emb_ids)), f"{cid}: duplicate emblems")
+            for row in emblems:
+                item = catalog.items.get(row["id"])
+                self.assertIsNotNone(item, f"{cid}: unknown emblem {row['id']}")
+                assert item is not None
+                self.assertEqual(item.category, "emblem", f"{cid}: non-emblem item {row['id']}")
+                trait = resolve_emblem_trait(item, catalog)
+                self.assertIsNotNone(trait, f"{cid}: emblem {row['id']} has no resolved trait")
+                assert trait is not None
+                self.assertNotIn(
+                    trait.id,
+                    champ.traits,
+                    f"{cid}: recommended native trait emblem {row['id']} ({trait.id})",
+                )
+                self.assertTrue(row.get("reason"), f"{cid}: empty emblem reason")
+
+        # Spot-check curated Set 19 synergies
+        graves_rec = champ_bis["DA_Graves19"]["recommended_items"]
+        self.assertIn("DA_Artifact_HellfireHatchet", [x["id"] for x in graves_rec["artifacts"]])
+        self.assertEqual(graves_rec["emblems"][0]["id"], "DA_Swiftstriker19_Emblem")
+        self.assertIn("DA_Artifact_RapidFireCannon", [x["id"] for x in champ_bis["DA_Jax19"]["recommended_items"]["artifacts"]])
+        self.assertIn("DA_Artifact_Manazane", [x["id"] for x in champ_bis["DA_Sona19"]["recommended_items"]["artifacts"]])
+        self.assertEqual(champ_bis["DA_Amumu19"]["recommended_items"]["emblems"][0]["id"], "TFT_Emblem_CHANGEME")
+
+        # Verify API and exported web/data/knowledge_base.json serve recommended_items for all 94 champions
+        application = create_app()
+        with TestClient(application) as client:
+            api_kb = client.get("/api/knowledge").json()
+        self.assertEqual(len(api_kb["champion_bis"]), 94)
+        self.assertTrue(all("recommended_items" in v for v in api_kb["champion_bis"].values()))
+
+        kb_json = ROOT / "web" / "data" / "knowledge_base.json"
+        if kb_json.is_file():
+            file_kb = json.loads(kb_json.read_text(encoding="utf-8"))
+            self.assertEqual(len(file_kb["champion_bis"]), 94)
+            self.assertTrue(all("recommended_items" in v for v in file_kb["champion_bis"].values()))
+
+    def test_all_82_enriched_comps_have_resolvable_augments_suggested(self) -> None:
+        from app.merger import enrich_comp, enrich_comps
+
+        cfg = Settings.from_env()
+        catalog = load_static_snapshot(cfg.snapshot_dir / "static_set19.json", env="live")
+
+        raw_payload = json.loads((ROOT / "data" / "comps.json").read_text(encoding="utf-8"))
+        raw_list = raw_payload["comps"] if isinstance(raw_payload, dict) else raw_payload
+        raw_models = [Comp.model_validate(c) for c in raw_list]
+        self.assertGreaterEqual(len(raw_models), 82)
+
+        enriched = enrich_comps(raw_models, catalog)
+        self.assertEqual(len(enriched), len(raw_models))
+
+        for orig, comp in zip(raw_models, enriched):
+            self.assertTrue(comp.augments_suggested, f"{comp.id}: augments_suggested is empty after enrich_comp")
+            if orig.augments_suggested:
+                self.assertEqual(comp.augments_suggested, orig.augments_suggested)
+            else:
+                self.assertGreaterEqual(len(comp.augments_suggested), 4, f"{comp.id}: fallback < 4 augments")
+                self.assertLessEqual(len(comp.augments_suggested), 6, f"{comp.id}: fallback > 6 augments")
+            for aug_ref in comp.augments_suggested:
+                resolved = catalog.resolve_augment_obj(aug_ref)
+                self.assertIsNotNone(resolved, f"{comp.id}: unresolved augment {aug_ref!r}")
+            # Verify idempotency
+            self.assertEqual(comp.model_dump(), enrich_comp(comp, catalog).model_dump())
+
+        # Verify /api/comps returns non-empty resolvable augments on all comps
+        application = create_app()
+        with TestClient(application) as client:
+            api_comps = client.get("/api/comps").json()
+        self.assertGreaterEqual(len(api_comps), 82)
+        for comp in api_comps:
+            self.assertTrue(comp.get("augments_suggested"), f"/api/comps {comp['id']} missing augments_suggested")
+            for aug_ref in comp["augments_suggested"]:
+                self.assertIsNotNone(catalog.resolve_augment_obj(aug_ref))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

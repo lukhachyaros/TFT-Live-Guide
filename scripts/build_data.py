@@ -297,6 +297,16 @@ def main() -> int:
         "sources": _synthesize_sources(comps_payload, patch),
     }
 
+    kb_payload = build_kb_export_payload(catalog, comps=enriched_models)
+    missing_rich = sum(1 for a in static_dict["augments"] if not a.get("desc_rich"))
+    if missing_rich:
+        raise SystemExit(f"Expected all augments to have desc_rich populated ({missing_rich} missing)")
+    missing_rec = sum(
+        1 for entry in kb_payload["champion_bis"].values() if not entry.get("recommended_items")
+    )
+    if missing_rec:
+        raise SystemExit(f"Expected all KB champion_bis entries to have recommended_items ({missing_rec} missing)")
+
     _write_json(out_dir / "static_set19.json", static_dict)
     _write_json(out_dir / "champions.json", static_dict["champions"])
     _write_json(out_dir / "traits.json", static_dict["traits"])
@@ -305,7 +315,7 @@ def main() -> int:
     _write_json(out_dir / "comps_set19.json", comps_payload)
     _write_json(out_dir / "comps.json", comps_payload)
     _write_json(out_dir / "health.json", health_payload)
-    _write_json(out_dir / "knowledge_base.json", build_kb_export_payload(catalog))
+    _write_json(out_dir / "knowledge_base.json", kb_payload)
 
     if pbe_catalog is not None:
         _write_json(out_dir / "pbe_catalog.json", _build_pbe_catalog_payload(pbe_catalog))
