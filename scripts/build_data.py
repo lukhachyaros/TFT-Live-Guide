@@ -360,11 +360,30 @@ def main() -> int:
     return 0
 
 
-def _rewrite_relative_assets(html_text: str, depth: int) -> str:
-    """Adjust relative asset and top-route paths for nested static route entry pages."""
+def _file_short_hash(path: Path) -> str:
+    """Return an 8-char SHA-256 digest of a file for automatic cache busting."""
+    import hashlib
+
+    if not path.is_file():
+        return ""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+
+
+def _rewrite_relative_assets(
+    html_text: str,
+    depth: int,
+    *,
+    css_ver: str = "",
+    js_ver: str = "",
+) -> str:
+    """Adjust relative asset, cache-buster query, and top-route paths for nested static route entry pages."""
     prefix = "../" * depth
-    out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css"')
-    out = out.replace('src="./app.js"', f'src="{prefix}app.js"')
+    css_q = f"?v={css_ver}" if css_ver else ""
+    js_q = f"?v={js_ver}" if js_ver else ""
+    out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css{css_q}"')
+    out = out.replace('src="./app.js"', f'src="{prefix}app.js{js_q}"')
+    out = out.replace('src="static/assets/', f'src="{prefix}static/assets/')
+    out = out.replace('src="./static/assets/', f'src="{prefix}static/assets/')
     for slug in ("tier-list", "emblems", "unlocks", "builder", "patch-notes", "pbe", "player", "live"):
         out = out.replace(f'href="./{slug}"', f'href="{prefix}{slug}"')
     return out
@@ -384,6 +403,8 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
     if not index_path.is_file():
         return 0
     base_html = index_path.read_text(encoding="utf-8")
+    css_ver = _file_short_hash(web_dir / "styles.css")
+    js_ver = _file_short_hash(web_dir / "app.js")
 
     top_routes: list[tuple[str, str]] = [
         ("tier-list", f"Tier List Đội Hình TFT Set 19 (Patch {patch}) — TFT Live Guide"),
@@ -399,7 +420,10 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
     for route_slug, title in top_routes:
         out_file = web_dir / route_slug / "index.html"
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        out_html = _replace_title(_rewrite_relative_assets(base_html, depth=1), title)
+        out_html = _replace_title(
+            _rewrite_relative_assets(base_html, depth=1, css_ver=css_ver, js_ver=js_ver),
+            title,
+        )
         out_file.write_text(out_html, encoding="utf-8")
         count += 1
 
@@ -418,7 +442,10 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
         comp_title = f"{tier_prefix}{comp_name} — Hướng Dẫn Đội Hình TFT Patch {patch}"
         out_file = comp_root / raw_id / "index.html"
         out_file.parent.mkdir(parents=True, exist_ok=True)
-        out_html = _replace_title(_rewrite_relative_assets(base_html, depth=2), comp_title)
+        out_html = _replace_title(
+            _rewrite_relative_assets(base_html, depth=2, css_ver=css_ver, js_ver=js_ver),
+            comp_title,
+        )
         out_file.write_text(out_html, encoding="utf-8")
         count += 1
 
