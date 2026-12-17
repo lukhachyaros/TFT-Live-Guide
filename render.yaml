@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: tft-live-guide-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: RIOT_API_KEY
+        sync: false
+      - key: AUTO_SYNC_INTERVAL_SEC
+        value: "1800"
+      - key: CORS_ORIGINS
+        value: "https://lukhachyaros.github.io,http://localhost:8000,http://127.0.0.1:8000"

@@ -202,6 +202,21 @@ class TestLiveTelemetryAndLobby(unittest.TestCase):
             self.assertEqual(del_resp.status_code, 200)
             self.assertEqual(client.get(f"/api/live-session/{code}").status_code, 404)
 
+            # 7. Lightweight /healthz and Render/GitHub Pages CORS headers
+            hz = client.get("/healthz", headers={"Origin": "https://lukhachyaros.github.io"})
+            self.assertEqual(hz.status_code, 200)
+            self.assertTrue(hz.json()["ok"])
+            self.assertEqual(
+                hz.headers.get("access-control-allow-origin"),
+                "https://lukhachyaros.github.io",
+            )
+            hz_render = client.get("/healthz", headers={"Origin": "https://tft-live-guide-api.onrender.com"})
+            self.assertEqual(hz_render.status_code, 200)
+            self.assertEqual(
+                hz_render.headers.get("access-control-allow-origin"),
+                "https://tft-live-guide-api.onrender.com",
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

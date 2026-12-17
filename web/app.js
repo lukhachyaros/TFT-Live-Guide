@@ -12,19 +12,65 @@
   const SHOW_COORDS_STORAGE_KEY = "tft_live_guide_show_coords";
   const LIVE_BACKEND_STORAGE_KEY = "tft_live_guide_backend_url";
   const LIVE_HOST_TOKENS_STORAGE_KEY = "tft_live_guide_host_tokens";
-  const DEFAULT_CLOUD_RUN_API_BASE = "";
+  const DEFAULT_LIVE_API_BASE = "";
+
+  function isHostedStaticOrigin() {
+    const host = String(window.location.hostname || "").toLowerCase();
+    return host.endsWith(".github.io") || window.location.protocol === "file:";
+  }
+
+  function normalizeLiveApiUrl(raw) {
+    let clean = String(raw || "").trim().replace(/\/+$/, "");
+    if (!clean) return "";
+    if (!/^https?:\/\//i.test(clean)) {
+      const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(clean);
+      clean = `${isLocal ? "http" : "https"}://${clean}`;
+    }
+    if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s?#]*)?$/i.test(clean)) return "";
+    return clean;
+  }
+
+  (function captureApiQueryParam() {
+    if (!isHostedStaticOrigin()) return;
+    try {
+      const sp = new URLSearchParams(window.location.search || "");
+      const qp = normalizeLiveApiUrl(sp.get("api"));
+      if (qp) {
+        window.localStorage.setItem(LIVE_BACKEND_STORAGE_KEY, qp);
+      }
+    } catch {
+      // Ignore storage or URL restrictions
+    }
+  })();
 
   function getLiveApiBase() {
-    const host = String(window.location.hostname || "").toLowerCase();
-    const isHostedStatic = host.endsWith(".github.io") || window.location.protocol === "file:";
-    if (!isHostedStatic) return "";
+    if (!isHostedStaticOrigin()) return "";
     try {
-      const custom = String(window.TFT_API_BASE || window.localStorage.getItem(LIVE_BACKEND_STORAGE_KEY) || "").trim();
-      if (custom && /^https?:\/\//i.test(custom)) return custom.replace(/\/+$/, "");
+      const custom = normalizeLiveApiUrl(
+        window.TFT_API_BASE || window.localStorage.getItem(LIVE_BACKEND_STORAGE_KEY) || ""
+      );
+      if (custom) return custom;
     } catch {
       // Ignore storage access restrictions
     }
-    return DEFAULT_CLOUD_RUN_API_BASE ? DEFAULT_CLOUD_RUN_API_BASE.replace(/\/+$/, "") : "";
+    return normalizeLiveApiUrl(DEFAULT_LIVE_API_BASE);
+  }
+
+  function setSavedLiveApiBase(rawUrl) {
+    const norm = normalizeLiveApiUrl(rawUrl);
+    try {
+      if (norm) {
+        window.localStorage.setItem(LIVE_BACKEND_STORAGE_KEY, norm);
+      } else {
+        window.localStorage.removeItem(LIVE_BACKEND_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    if (dom && dom.downloadCompanionBtn) {
+      dom.downloadCompanionBtn.setAttribute("href", liveApiUrl("/api/live-session/companion-script"));
+    }
+    return norm;
   }
 
   function hasLiveBackendApi() {
@@ -23339,7 +23385,7 @@
 
     if (!hasLiveBackendApi()) {
       state.liveRoomLoading = false;
-      state.liveRoomError = "Chưa kết nối tới Backend Live Cloud Run để mở phòng WebSocket.";
+      state.liveRoomError = "Chưa kết nối tới Backend Live để mở phòng WebSocket. Dán URL server Render ở mục Kết nối Backend bên trên.";
       renderLiveRoomStage();
       return;
     }
@@ -23366,7 +23412,7 @@
     const cleanId = String(riotId || "").trim();
     if (!cleanId) return;
     if (!hasLiveBackendApi()) {
-      showSyncToast("Cần kết nối Backend Live (Cloud Run) để tạo phòng phát trực tiếp.");
+      showSyncToast("Cần kết nối Backend Live (Render / Server) trước khi tạo phòng phát trực tiếp.");
       return;
     }
     try {
@@ -23415,20 +23461,92 @@
     }
   }
 
+  async function connectCustomLiveBackend(rawUrl) {
+    const norm = normalizeLiveApiUrl(rawUrl);
+    if (!norm) {
+      showSyncToast("URL không hợp lệ — ví dụ: tft-live-guide-api.onrender.com");
+      return;
+    }
+    const statusEl = dom.liveActiveRoomsWrap ? dom.liveActiveRoomsWrap.querySelector("[data-live-backend-status]") : null;
+    if (statusEl) {
+      statusEl.className = "live-backend-status";
+      statusEl.textContent = "Đang kết nối & đánh thức server (có thể mất ~30–50 giây nếu server miễn phí vừa nghỉ)…";
+    }
+    try {
+      const res = await fetch(`${norm}/healthz`, { method: "GET" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setSavedLiveApiBase(norm);
+      showSyncToast(`Đã kết nối Backend Live: ${norm}`);
+      await fetchActiveLiveRooms();
+      if (state.playerAnalysis && state.playerAnalysis.riot_id) {
+        fetchLiveMatchForCurrentPlayer({ refresh: true });
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.className = "live-backend-status";
+        statusEl.textContent = `Không kết nối được tới ${norm} (${err?.message || "lỗi mạng"}). Hãy kiểm tra lại URL hoặc đợi server khởi động xong rồi thử lại.`;
+      }
+      showSyncToast(`Chưa kết nối được Backend Live: ${err?.message || "Lỗi mạng"}`);
+    }
+  }
+
+  function renderLiveBackendConnectHtml() {
+    if (!isHostedStaticOrigin()) return "";
+    const activeBase = getLiveApiBase();
+    return `
+      <div class="live-backend-connect">
+        <div class="live-backend-connect-head">
+          <strong>${activeBase ? "Đã kết nối Backend Live" : "Kết nối Backend Live (Render.com miễn phí)"}</strong>
+          ${
+            activeBase
+              ? `<button type="button" class="btn-secondary btn-xs" data-clear-live-backend>Ngắt / Đổi server</button>`
+              : ""
+          }
+        </div>
+        <p class="live-backend-connect-sub">
+          ${
+            activeBase
+              ? `Đang dùng máy chủ <code>${escapeHtml(activeBase)}</code> cho kiểm tra Online/In-Game Riot API, Phòng Live WebSocket và tải PC Companion Bridge.`
+              : "Dán tên miền Backend Live của bạn (ví dụ <code>tft-live-guide-api.onrender.com</code>) để bật theo dõi trận trực tiếp, WebSocket từng vòng và kiểm tra trạng thái Online."
+          }
+        </p>
+        <form class="live-backend-row" data-live-backend-form>
+          <input
+            type="text"
+            inputmode="url"
+            class="live-backend-input"
+            name="backend_url"
+            value="${escapeHtml(activeBase)}"
+            placeholder="tft-live-guide-api.onrender.com"
+            aria-label="Địa chỉ máy chủ Backend Live"
+            required
+          >
+          <button type="submit" class="btn-primary btn-sm">Kiểm tra & Kết nối</button>
+        </form>
+        <div class="live-backend-status ${activeBase ? "is-ok" : ""}" data-live-backend-status>
+          ${activeBase ? "Sẵn sàng nhận dữ liệu trực tiếp." : "Chưa kết nối server."}
+        </div>
+      </div>
+    `;
+  }
+
   function renderLiveHubPanel() {
     if (!dom.liveActiveRoomsWrap) return;
     const rooms = Array.isArray(state.liveActiveRooms) ? state.liveActiveRooms : [];
     const backendLive = hasLiveBackendApi();
+    const connectHtml = renderLiveBackendConnectHtml();
     if (!backendLive) {
       dom.liveActiveRoomsWrap.innerHTML = `
+        ${connectHtml}
         <div class="live-rooms-empty">
-          <strong>Đang chạy ở chế độ web tĩnh:</strong> Khi Backend Cloud Run được kết nối, bạn có thể tạo phòng Live WebSocket, tải PC Companion Bridge và xem trực tiếp từng vòng đấu ngay tại đây.
+          <strong>Đang chạy ở chế độ web tĩnh:</strong> Khi kết nối URL Backend Live ở trên, bạn có thể tạo phòng Live WebSocket, tải PC Companion Bridge và xem trực tiếp từng vòng đấu ngay tại đây.
         </div>
       `;
       return;
     }
     if (!rooms.length) {
       dom.liveActiveRoomsWrap.innerHTML = `
+        ${connectHtml}
         <div class="live-rooms-head">
           <h3>Phòng Live Đang Phát (0)</h3>
           <span class="live-rooms-hint">Mở một phòng mới ở trên hoặc chạy <code>tft_live_bridge.py --create</code> để lên sóng ngay.</span>
@@ -23437,6 +23555,7 @@
       return;
     }
     dom.liveActiveRoomsWrap.innerHTML = `
+      ${connectHtml}
       <div class="live-rooms-head">
         <h3>Phòng Live Đang Phát (${rooms.length})</h3>
         <span class="live-rooms-hint">Nhấn vào bất kỳ phòng nào để xem trực tiếp từng vòng đấu qua WebSocket</span>
@@ -25642,10 +25761,24 @@
   }
   if (dom.liveActiveRoomsWrap) {
     dom.liveActiveRoomsWrap.addEventListener("click", (e) => {
+      const clearBtn = e.target.closest("[data-clear-live-backend]");
+      if (clearBtn) {
+        setSavedLiveApiBase("");
+        showSyncToast("Đã ngắt URL Backend tùy chỉnh.");
+        fetchActiveLiveRooms();
+        return;
+      }
       const btn = e.target.closest("[data-open-live-room]");
       if (btn && btn.dataset.openLiveRoom) {
         openLiveRoom(btn.dataset.openLiveRoom);
       }
+    });
+    dom.liveActiveRoomsWrap.addEventListener("submit", (e) => {
+      const form = e.target.closest("[data-live-backend-form]");
+      if (!form) return;
+      e.preventDefault();
+      const input = form.querySelector('input[name="backend_url"]');
+      connectCustomLiveBackend(input ? input.value : "");
     });
   }
   if (dom.liveRoomStage) {

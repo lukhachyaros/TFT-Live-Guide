@@ -228,7 +228,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
-        allow_origin_regex=r"^https://([a-z0-9-]+\.github\.io|[a-z0-9-]+\.run\.app|[a-z0-9-]+\.cloud\.run)$",
+        allow_origin_regex=r"^https://([a-z0-9-]+\.github\.io|[a-z0-9-]+\.onrender\.com|[a-z0-9-]+\.run\.app|[a-z0-9-]+\.cloud\.run)$",
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Refresh-Token", "X-Host-Token", "Accept"],
     )
@@ -653,6 +653,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             pass
         finally:
             await live_session_manager.unregister_viewer(code, websocket)
+
+    @application.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, Any]:
+        return {"ok": True, "service": "tft-live-guide"}
 
     @application.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
