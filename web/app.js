@@ -1584,6 +1584,88 @@
     return html.replace(/\n/g, "<br>");
   }
 
+  const TFT_STAT_ICON_META = {
+    armor: { file: "armor.webp", label: "Giáp" },
+    mr: { file: "mr.webp", label: "Kháng Phép" },
+    ad: { file: "ad.webp", label: "Sức Mạnh Công Kích" },
+    ap: { file: "ap.webp", label: "Sức Mạnh Phép Thuật" },
+    as: { file: "as.webp", label: "Tốc Độ Đánh" },
+    hp: { file: "hp.webp", label: "Máu" },
+    mana: { file: "mana.webp", label: "Năng Lượng" },
+    manaregen: { file: "manaregen.webp", label: "Hồi Năng Lượng" },
+    crit: { file: "crit.webp", label: "Tỉ Lệ Chí Mạng" },
+    critdmg: { file: "critdmg.webp", label: "Sát Thương Chí Mạng" },
+    omnivamp: { file: "omnivamp.webp", label: "Hút Máu Toàn Phần" },
+    dmgamp: { file: "dmgamp.webp", label: "Khuếch Đại Sát Thương" },
+    dura: { file: "dura.webp", label: "Chống Chịu" },
+    shield: { file: "shield.webp", label: "Lá Chắn" },
+    gold: { file: "gold.webp", label: "Vàng" },
+  };
+
+  function renderTftStatIconHtml(statKey) {
+    const meta = TFT_STAT_ICON_META[statKey];
+    if (!meta) return "";
+    const src = safeIconUrl(`/static/assets/stats/${meta.file}`, "");
+    if (!src) return escapeHtml(meta.label);
+    return `<img class="tft-stat-icon tft-stat-icon--${escapeHtml(statKey)}" src="${escapeHtml(src)}" alt="${escapeHtml(meta.label)}" title="${escapeHtml(meta.label)}" width="15" height="15" loading="lazy" draggable="false">`;
+  }
+
+  function replaceTraitStatIconsInHtml(renderedHtml) {
+    if (!renderedHtml) return "";
+    let out = String(renderedHtml);
+
+    // 1. Collapse cross-span paired stats into tight in-game Riot TFT icon pairs (e.g. "22 Giáp & Kháng Phép" -> "22 [armor][mr]")
+    out = out.replace(
+      /(<span class="spell-tok--armor">[^<]*?)\s*Giáp<\/span>\s*(?:&amp;|và)\s*<span class="spell-tok--mr">\s*Kháng Phép\s*<\/span>/gi,
+      (_, prefix) => `${prefix} ${renderTftStatIconHtml("armor")}</span>${renderTftStatIconHtml("mr")}`
+    );
+    out = out.replace(
+      /(<span class="spell-tok--ad">[^<]*?\d[^<]*?)\s*(?:Sức Mạnh Công Kích|SMCK)<\/span>\s*(?:&amp;|và)\s*<span class="spell-tok--ap">\s*(?:Sức Mạnh Phép Thuật|SMPT)\s*<\/span>/gi,
+      (_, prefix) => `${prefix} ${renderTftStatIconHtml("ad")}</span>${renderTftStatIconHtml("ap")}`
+    );
+
+    // 2. Replace stat labels only inside text nodes (never inside HTML tags/attributes)
+    const parts = out.split(/(<[^>]+>)/g);
+    for (let i = 0; i < parts.length; i += 2) {
+      let txt = parts[i];
+      if (!txt) continue;
+      txt = txt.replace(
+        /(\d+(?:[.,/]\d+)*%?\s+)Giáp\s*(?:&amp;|và)\s*Kháng Phép\b/gi,
+        (_, num) => `${num}${renderTftStatIconHtml("armor")}${renderTftStatIconHtml("mr")}`
+      );
+      txt = txt.replace(
+        /(\d+(?:[.,/]\d+)*%?\s+)(?:Sức Mạnh Công Kích|SMCK)\s*(?:&amp;|và)\s*(?:Sức Mạnh Phép Thuật|SMPT)\b/gi,
+        (_, num) => `${num}${renderTftStatIconHtml("ad")}${renderTftStatIconHtml("ap")}`
+      );
+      txt = txt.replace(
+        /\bGiáp\s*(?:&amp;|và)\s*Kháng Phép\b/gi,
+        () => `${renderTftStatIconHtml("armor")}${renderTftStatIconHtml("mr")}`
+      );
+      txt = txt.replace(/Hút Máu Toàn Phần|Omnivamp/gi, () => renderTftStatIconHtml("omnivamp"));
+      txt = txt.replace(/Khuếch Đại Sát Thương|Damage Amp/gi, () => renderTftStatIconHtml("dmgamp"));
+      txt = txt.replace(/Chống Chịu|Durability/gi, () => renderTftStatIconHtml("dura"));
+      txt = txt.replace(/Sát Thương Chí Mạng|Crit(?:ical Strike)? Damage/gi, () => renderTftStatIconHtml("critdmg"));
+      txt = txt.replace(/T[ỉỷ] Lệ Chí Mạng|Crit(?:ical Strike)? Chance/gi, () => renderTftStatIconHtml("crit"));
+      txt = txt.replace(/Sức Mạnh Công Kích|\bSMCK\b/gi, () => renderTftStatIconHtml("ad"));
+      txt = txt.replace(/Sức Mạnh Phép Thuật|\bSMPT\b/gi, () => renderTftStatIconHtml("ap"));
+      txt = txt.replace(/Tốc Độ Đánh|\bTĐĐ\b|Attack Speed/gi, () => renderTftStatIconHtml("as"));
+      txt = txt.replace(/Kháng Phép|Magic Resist/gi, () => renderTftStatIconHtml("mr"));
+      txt = txt.replace(/Giáp(?!\s*(?:Máu|Tâm|Đại|Lưới|Tay|Vai|Gai))/g, () => renderTftStatIconHtml("armor"));
+      txt = txt.replace(/Hồi\s+Năng\s+Lượng|Mana\s+Regen/gi, () => renderTftStatIconHtml("manaregen"));
+      txt = txt.replace(/Năng\s+Lượng|\bMana\b/gi, () => renderTftStatIconHtml("mana"));
+      txt = txt.replace(/Lá\s+[Cc]hắn|\bShield\b/g, () => renderTftStatIconHtml("shield"));
+      txt = txt.replace(/Máu\b/g, () => renderTftStatIconHtml("hp"));
+      txt = txt.replace(/(\d+\s+)Vàng\b/gi, (_, num) => `${num}${renderTftStatIconHtml("gold")}`);
+      txt = txt.replace(/(sinh|nhận|rớt ra)\s+vàng\b/gi, (_, verb) => `${verb} ${renderTftStatIconHtml("gold")}`);
+      parts[i] = txt;
+    }
+    return parts.join("");
+  }
+
+  function renderTraitRichSegment(rawSegment) {
+    return replaceTraitStatIconsInHtml(renderRichAugmentSegment(rawSegment));
+  }
+
   function renderRichAugmentHtml(aug) {
     const rawRich =
       typeof aug === "string"
@@ -6204,7 +6286,7 @@
     return out;
   }
 
-  function renderRichTooltipParagraphs(rawRichOrPlain, paraCls, noteCls = "") {
+  function renderRichTooltipParagraphs(rawRichOrPlain, paraCls, noteCls = "", opts = {}) {
     const rich = String(rawRichOrPlain || "").trim();
     if (!rich) return "";
     const paras = rich
@@ -6212,9 +6294,10 @@
       .map((p) => p.trim())
       .filter(Boolean);
     if (!paras.length) return "";
+    const segRenderer = opts && opts.traitIcons ? renderTraitRichSegment : renderRichAugmentSegment;
     return paras
       .map((para, idx) => {
-        const rendered = renderRichAugmentSegment(para);
+        const rendered = segRenderer(para);
         if (noteCls && idx > 0) {
           const plain = para.replace(/\[\/?[a-z]+\]/gi, "").trim();
           const isNote =
@@ -6318,7 +6401,7 @@
             rows.push(`
               <div class="trait-tt-effect-row ${isActiveRow ? "is-active" : "is-inactive"}${rowTierCls}" role="listitem">
                 <span class="trait-tt-bp-badge trait-bp-tier--${escapeHtml(badgeTierKey)}">${escapeHtml(badgeLabel)}</span>
-                <span class="trait-tt-effect-desc">${renderRichAugmentSegment(effRich)}</span>
+                <span class="trait-tt-effect-desc">${renderTraitRichSegment(effRich)}</span>
               </div>
             `);
           }
@@ -6328,7 +6411,7 @@
 
     const introHtml =
       introRich && !skipIntroDuplicate
-        ? `<div class="trait-tt-intro trait-tooltip-desc">${renderRichTooltipParagraphs(introRich, "trait-tt-para")}</div>`
+        ? `<div class="trait-tt-intro trait-tooltip-desc">${renderRichTooltipParagraphs(introRich, "trait-tt-para", "", { traitIcons: true })}</div>`
         : "";
 
     const onBoardSet = collectContextBoardChamps(anchorEl);

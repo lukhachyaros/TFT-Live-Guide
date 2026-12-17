@@ -31,6 +31,26 @@ DDRAGON_VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
 METATFT_LIVE_URL = "https://data.metatft.com/lookups/TFTSet19_latest_en_us.json"
 METATFT_PBE_URL = "https://data.metatft.com/lookups/TFTSet19_pbe_en_us.json"
 METATFT_CDN_BASE = "https://cdn.metatft.com/file/metatft"
+CDRAGON_TEXTICONS_URL = "https://raw.communitydragon.org/latest/game/assets/ux/fonts/texticons.png"
+
+# Authentic in-game Riot TFT stat sprites inside TextIcons.png (verified from stylesheet.json)
+RIOT_STAT_ICON_SPECS: dict[str, tuple[int, int, int, int]] = {
+    "armor": (0, 48, 22, 22),
+    "mr": (72, 0, 22, 22),
+    "ad": (0, 24, 22, 22),
+    "ap": (96, 24, 22, 22),
+    "as": (24, 48, 22, 22),
+    "hp": (96, 48, 24, 24),
+    "mana": (0, 0, 22, 22),
+    "manaregen": (24, 0, 22, 22),
+    "crit": (72, 48, 22, 22),
+    "critdmg": (24, 240, 24, 24),
+    "omnivamp": (24, 24, 24, 24),
+    "dmgamp": (24, 192, 24, 24),
+    "dura": (48, 192, 24, 24),
+    "shield": (72, 264, 22, 22),
+    "gold": (48, 96, 22, 20),
+}
 
 ALL_KINDS: tuple[str, ...] = ("champions", "traits", "items", "augments")
 TARGET_SIZES: dict[str, tuple[int, int]] = {
@@ -460,6 +480,33 @@ async def run_fetch(
                 )
 
         results = await asyncio.gather(*tasks)
+
+        # Ensure authentic in-game Riot TFT stat icons (stats/*.webp) are extracted from TextIcons.png
+        stats_dir = assets_root / "stats"
+        stats_dir.mkdir(parents=True, exist_ok=True)
+        missing_stats = [
+            name
+            for name in RIOT_STAT_ICON_SPECS
+            if effective_force or not (stats_dir / f"{name}.webp").is_file() or (stats_dir / f"{name}.webp").stat().st_size < 64
+        ]
+        if missing_stats:
+            resp = await client.get(CDRAGON_TEXTICONS_URL)
+            resp.raise_for_status()
+            with Image.open(BytesIO(resp.content)) as atlas_img:
+                atlas = atlas_img.convert("RGBA")
+                for stat_name in missing_stats:
+                    sx, sy, sw, sh = RIOT_STAT_ICON_SPECS[stat_name]
+                    raw_crop = atlas.crop((sx, sy, sx + sw, sy + sh))
+                    bbox = raw_crop.getbbox()
+                    trimmed = raw_crop.crop(bbox) if bbox else raw_crop
+                    canvas = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+                    ox = (24 - trimmed.width) // 2
+                    oy = (24 - trimmed.height) // 2
+                    canvas.paste(trimmed, (ox, oy), trimmed)
+                    out_file = stats_dir / f"{stat_name}.webp"
+                    tmp_file = out_file.with_suffix(".webp.tmp")
+                    canvas.save(tmp_file, format="WEBP", lossless=True, quality=100, method=6)
+                    tmp_file.replace(out_file)
 
     by_kind: dict[str, dict[str, int]] = {
         k: {"downloaded": 0, "skipped": 0, "failed": 0} for k in kinds

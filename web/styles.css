@@ -15260,6 +15260,37 @@ body.has-pinned-hud {
   font-weight: 400;
 }
 
+.tft-stat-icon {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  vertical-align: -0.2em;
+  margin: 0 1px 0 2px;
+  object-fit: contain;
+  image-rendering: -webkit-optimize-contrast;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+.tft-stat-icon + .tft-stat-icon,
+.spell-tok--armor + .tft-stat-icon--mr,
+.spell-tok--ad + .tft-stat-icon--ap {
+  margin-left: 2px;
+}
+
+.trait-tt-effect-row.is-inactive .tft-stat-icon {
+  opacity: 0.78;
+}
+
+.trait-tt-effect-row.is-active .tft-stat-icon {
+  opacity: 1;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.22)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+}
+
+.trait-tooltip:has(.trait-tt-effect-row:nth-child(5)) .tft-stat-icon {
+  width: 13.5px;
+  height: 13.5px;
+}
+
 .trait-tt-mode-header {
   font-size: 10.5px;
   font-weight: 800;
