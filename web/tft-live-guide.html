@@ -7,6 +7,7 @@
   <title>TFT Live Guide — Tier List &amp; Bàn Cờ Set 19</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23FFF0B8'/%3E%3Cstop offset='50%25' stop-color='%23E5C175'/%3E%3Cstop offset='100%25' stop-color='%23B48632'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='24' height='24' rx='6' fill='%23091428' stroke='%23C8AA6E' stroke-width='1.4'/%3E%3Cg transform='translate(3 3)' fill='url(%23g)'%3E%3Cpath d='M13.1923 8.94959C12.4543 8.49923 12.6865 8.81459 13.0005 9.11015C14.3202 10.3518 15.1907 11.5733 15.5151 12.6277C15.7267 13.3164 15.5385 13.7351 15.222 13.1324C14.7414 12.2177 14.1096 11.5168 13.7255 11.2086C13.3439 10.9026 13.3504 11.0491 13.5343 11.2946C14.2857 12.2969 14.7313 13.3074 14.2849 14.089C13.552 15.372 10.5928 15.0466 7.68865 13.37C3.99074 11.2349 1.70834 8.31455 2.54282 6.81983C2.90714 6.16787 3.89786 5.89787 5.06822 5.99579C5.31698 6.01667 5.3033 5.93819 5.08262 5.88023C3.68582 5.51339 2.0399 5.85575 1.45454 6.87239C0.387136 8.72675 2.87078 12.163 7.00681 14.5512C7.88305 15.057 9.02641 15.6215 10.3782 16.0733C11.1965 16.3469 11.0791 16.6763 9.67297 16.4038C8.17717 16.114 6.31597 15.3374 4.55702 14.3039C4.0487 14.0051 3.98246 14.1239 4.35902 14.4929C4.70786 14.8345 5.37242 15.3572 6.17522 15.8353C10.2814 18.2808 15.4038 18.9184 16.8751 16.3649C18.1917 14.08 15.8286 10.5584 13.1923 8.94959Z'/%3E%3Cpath d='M0 0L2.214 3.83508H6.80832V11.4073C7.965 12.3412 9.88632 13.3279 11.1913 13.4147V3.83508H15.786L18 0H0Z'/%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./stats.css">
 </head>
 <body>
   <a class="skip-link" href="#mainWorkspace">Bỏ qua đến nội dung chính</a>
@@ -114,34 +115,68 @@
         <span>Tier List</span>
         <span class="view-tab-badge" id="tierListTabBadge">0</span>
       </a>
-      <a
-        href="./emblems"
-        class="view-tab-btn"
-        id="navLinkEmblems"
-        data-route="/emblems"
-        aria-label="Mở tư vấn đội hình tối ưu theo Ấn tộc hệ"
-      >
-        <img
-          class="nav-charm-icon"
-          src="./static/assets/items/DA_Component_Spatula.webp"
-          alt=""
-          width="16"
-          height="16"
-          loading="lazy" decoding="async"
-          aria-hidden="true"
+      <div class="nav-dropdown" data-nav-group="stats">
+        <button
+          type="button"
+          class="view-tab-btn view-tab nav-dropdown-trigger"
+          id="navGroupStatsBtn"
+          data-nav-group="stats"
+          aria-haspopup="menu"
+          aria-expanded="false"
+          aria-controls="navDropdownStats"
+          aria-label="Mở danh mục Thống Kê Tướng, Trang Bị và Tộc Hệ Mùa 19"
         >
-        <span>Ấn Tộc/Hệ</span>
-        <span class="view-tab-badge" id="emblemsTabBadge" hidden>0</span>
-      </a>
+          <span>Thống Kê</span>
+          <span class="nav-dropdown-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="nav-dropdown-menu" id="navDropdownStats" role="menu" aria-label="Danh mục Thống Kê Mùa 19" hidden>
+          <a
+            href="./units"
+            class="nav-dropdown-item"
+            id="navLinkUnits"
+            data-route="/units"
+            role="menuitem"
+            aria-label="Mở bảng Thống kê Tướng Mùa 19"
+          >
+            <span class="nav-dropdown-item-label">Tướng</span>
+            <span class="nav-dropdown-item-meta">Hạng TB · BiS · 3★</span>
+          </a>
+          <a
+            href="./items"
+            class="nav-dropdown-item"
+            id="navLinkItems"
+            data-route="/items"
+            role="menuitem"
+            aria-label="Mở bảng Thống kê Trang Bị Mùa 19"
+          >
+            <span class="nav-dropdown-item-label">Trang Bị</span>
+            <span class="nav-dropdown-item-meta">Delta · Mảnh ghép</span>
+          </a>
+          <a
+            href="./traits"
+            class="nav-dropdown-item"
+            id="navLinkTraits"
+            data-route="/traits"
+            role="menuitem"
+            aria-label="Mở bảng Thống kê Tộc Hệ Mùa 19"
+          >
+            <span class="nav-dropdown-item-label">Tộc / Hệ</span>
+            <span class="nav-dropdown-item-meta">Từng mốc kích hoạt</span>
+          </a>
+        </div>
+      </div>
+
       <a
-        href="./unlocks"
-        class="view-tab-btn"
-        id="navLinkUnlocks"
-        data-route="/unlocks"
-        aria-label="Mở công cụ tạo đội hình mở khóa Smeech, Collab Sona, Baron, Rakan và các tướng đặc biệt Set 19"
+        href="./explorer"
+        class="view-tab-btn view-tab view-tab--explorer"
+        id="navLinkExplorer"
+        data-route="/explorer"
+        aria-label="Mở phòng Lab Explorer khám phá đội hình và tổ hợp Off-Meta"
       >
-        <span>Mở Khóa</span>
+        <span class="nav-explorer-glyph" aria-hidden="true">✦</span>
+        <span>Explorer</span>
       </a>
+
       <a
         href="./builder"
         class="view-tab-btn"
@@ -149,28 +184,102 @@
         data-route="/builder"
         aria-label="Mở bàn cờ 4x7 kéo thả và gợi ý đội hình theo tướng đang có"
       >
-        <span>Bàn Cờ &amp; Gợi Ý</span>
+        <span>Bàn Cờ</span>
       </a>
-      <a
-        href="./patch-notes"
-        class="view-tab-btn"
-        id="navLinkPatchNotes"
-        data-route="/patch-notes"
-        aria-label="Mở chi tiết chỉnh sửa bản cập nhật chính thức mới nhất"
-      >
-        <span id="patchTabLabel">Bản Cập Nhật</span>
-        <span class="view-tab-badge" id="patchTabBadge">0</span>
-      </a>
-      <a
-        href="./pbe"
-        class="view-tab-btn"
-        id="navLinkPbe"
-        data-route="/pbe"
-        aria-label="Mở bảng so sánh thay đổi mới nhất trên máy chủ thử nghiệm PBE"
-      >
-        <span id="pbeTabLabel">PBE</span>
-        <span class="view-tab-badge" id="pbeTabBadge">0</span>
-      </a>
+
+      <div class="nav-dropdown" data-nav-group="tools">
+        <button
+          type="button"
+          class="view-tab-btn view-tab nav-dropdown-trigger"
+          id="navGroupToolsBtn"
+          data-nav-group="tools"
+          aria-haspopup="menu"
+          aria-expanded="false"
+          aria-controls="navDropdownTools"
+          aria-label="Mở danh mục Công Cụ Ấn Tộc Hệ và Mở Khóa Tướng"
+        >
+          <span>Công Cụ</span>
+          <span class="view-tab-badge" id="emblemsTabBadge" hidden>0</span>
+          <span class="nav-dropdown-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="nav-dropdown-menu" id="navDropdownTools" role="menu" aria-label="Danh mục Công Cụ Mùa 19" hidden>
+          <a
+            href="./emblems"
+            class="nav-dropdown-item"
+            id="navLinkEmblems"
+            data-route="/emblems"
+            role="menuitem"
+            aria-label="Mở tư vấn đội hình tối ưu theo Ấn tộc hệ"
+          >
+            <span class="nav-dropdown-item-label">
+              <img
+                class="nav-charm-icon"
+                src="./static/assets/items/DA_Component_Spatula.webp"
+                alt=""
+                width="16"
+                height="16"
+                loading="lazy" decoding="async"
+                aria-hidden="true"
+              >
+              <span>Ấn Tộc/Hệ</span>
+            </span>
+            <span class="nav-dropdown-item-meta">Tư vấn Ấn</span>
+          </a>
+          <a
+            href="./unlocks"
+            class="nav-dropdown-item"
+            id="navLinkUnlocks"
+            data-route="/unlocks"
+            role="menuitem"
+            aria-label="Mở công cụ tạo đội hình mở khóa Smeech, Collab Sona, Baron, Rakan và các tướng đặc biệt Set 19"
+          >
+            <span class="nav-dropdown-item-label">Mở Khóa</span>
+            <span class="nav-dropdown-item-meta">Smeech · Sona · 7v</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="nav-dropdown" data-nav-group="updates">
+        <button
+          type="button"
+          class="view-tab-btn view-tab nav-dropdown-trigger"
+          id="navGroupUpdatesBtn"
+          data-nav-group="updates"
+          aria-haspopup="menu"
+          aria-expanded="false"
+          aria-controls="navDropdownUpdates"
+          aria-label="Mở danh mục Bản Cập Nhật chính thức và thay đổi PBE"
+        >
+          <span>Cập Nhật</span>
+          <span class="view-tab-badge" id="updatesTabBadge" hidden>0</span>
+          <span class="nav-dropdown-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="nav-dropdown-menu" id="navDropdownUpdates" role="menu" aria-label="Danh mục Bản Cập Nhật và PBE" hidden>
+          <a
+            href="./patch-notes"
+            class="nav-dropdown-item"
+            id="navLinkPatchNotes"
+            data-route="/patch-notes"
+            role="menuitem"
+            aria-label="Mở chi tiết chỉnh sửa bản cập nhật chính thức mới nhất"
+          >
+            <span id="patchTabLabel" class="nav-dropdown-item-label">Bản Cập Nhật</span>
+            <span class="view-tab-badge" id="patchTabBadge">0</span>
+          </a>
+          <a
+            href="./pbe"
+            class="nav-dropdown-item"
+            id="navLinkPbe"
+            data-route="/pbe"
+            role="menuitem"
+            aria-label="Mở bảng so sánh thay đổi mới nhất trên máy chủ thử nghiệm PBE"
+          >
+            <span id="pbeTabLabel" class="nav-dropdown-item-label">PBE</span>
+            <span class="view-tab-badge" id="pbeTabBadge">0</span>
+          </a>
+        </div>
+      </div>
+
       <a
         href="./player"
         class="view-tab-btn"
@@ -180,6 +289,7 @@
       >
         <span>Tra Cứu Acc</span>
       </a>
+
       <a
         href="./live"
         class="view-tab-btn view-tab-live"
@@ -188,7 +298,7 @@
         aria-label="Mở phòng Xem Trực Tiếp trận đấu theo thời gian thực và AI chỉ lỗi từng vòng"
       >
         <span class="nav-live-dot" aria-hidden="true"></span>
-        <span>Xem Trực Tiếp</span>
+        <span>Trực Tiếp</span>
       </a>
       <span class="nav-tab-indicator" id="navTabIndicator" aria-hidden="true"></span>
     </div>
@@ -249,13 +359,17 @@
 
   <nav class="mobile-route-nav" aria-label="Chuyển trang nhanh trên di động">
     <a href="./tier-list" class="mobile-route-link" data-route="/tier-list" aria-current="page">Tier List</a>
+    <a href="./units" class="mobile-route-link" data-route="/units">Tướng</a>
+    <a href="./items" class="mobile-route-link" data-route="/items">Trang Bị</a>
+    <a href="./traits" class="mobile-route-link" data-route="/traits">Tộc/Hệ</a>
+    <a href="./explorer" class="mobile-route-link mobile-route-link--explorer" data-route="/explorer">Explorer</a>
+    <a href="./builder" class="mobile-route-link" data-route="/builder">Bàn Cờ</a>
     <a href="./emblems" class="mobile-route-link" data-route="/emblems">Ấn Hệ</a>
     <a href="./unlocks" class="mobile-route-link" data-route="/unlocks">Mở Khóa</a>
-    <a href="./builder" class="mobile-route-link" data-route="/builder">Bàn cờ</a>
+    <a href="./live" class="mobile-route-link mobile-route-link--live" data-route="/live">Trực Tiếp</a>
+    <a href="./player" class="mobile-route-link" data-route="/player">Acc</a>
     <a href="./patch-notes" class="mobile-route-link" data-route="/patch-notes">Patch</a>
     <a href="./pbe" class="mobile-route-link" data-route="/pbe">PBE</a>
-    <a href="./player" class="mobile-route-link" data-route="/player">Acc</a>
-    <a href="./live" class="mobile-route-link" data-route="/live">Trực Tiếp</a>
   </nav>
 
   <div class="pbe-mode-banner" id="pbeActiveBanner" role="status" aria-live="polite" hidden>
@@ -1533,6 +1647,18 @@
 
       <div id="liveRoomStage" class="live-room-stage" aria-label="Màn hình phát sóng trực tiếp trận đấu" hidden></div>
     </section>
+
+    <!-- Route /units: Thống Kê Tướng Mùa 19 -->
+    <section id="panelUnits" class="panel panel-units" aria-label="Thống kê tướng Mùa 19" hidden></section>
+
+    <!-- Route /items: Thống Kê Trang Bị Mùa 19 -->
+    <section id="panelItems" class="panel panel-items" aria-label="Thống kê trang bị Mùa 19" hidden></section>
+
+    <!-- Route /traits: Thống Kê Tộc Hệ Mùa 19 -->
+    <section id="panelTraits" class="panel panel-traits" aria-label="Thống kê tộc hệ Mùa 19" hidden></section>
+
+    <!-- Route /explorer: Explorer Khám Phá Đội Hình & Off-Meta -->
+    <section id="panelExplorer" class="panel panel-explorer" aria-label="Explorer khám phá đội hình và off-meta" hidden></section>
   </main>
 
   <!-- Clean Static TFT Hextech Footer with Random 3D Tacticians -->
@@ -1606,6 +1732,8 @@
     </div>
   </div>
 
-  <script defer src="./app.js"></script>
+  <script src="./app.js" defer></script>
+  <script src="./stats_pages.js" defer></script>
+  <script src="./explorer.js" defer></script>
 </body>
 </html>

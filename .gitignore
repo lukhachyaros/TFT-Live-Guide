@@ -14,5 +14,9 @@ web/pbe/
 web/player/
 web/comp/
 web/live/
+web/units/
+web/items/
+web/traits/
+web/explorer/
 .firebaserc
 vendor/

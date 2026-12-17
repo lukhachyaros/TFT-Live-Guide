@@ -12,9 +12,14 @@ Generates:
   - web/data/health.json
   - web/data/knowledge_base.json
   - web/data/static_set19.json
+  - web/data/stats_units.json
+  - web/data/stats_items.json
+  - web/data/stats_traits.json
+  - web/data/explorer_dataset.json
 
 When BUILD_LIVE_COMPS=1, refreshes Set 19 Live catalog, PBE catalog, Live comps
-(from MetaTFT / OP.GG / TFTAcademy / TFTactics), and Riot Patch Notes + PBE diff 1:1.
+(from MetaTFT / OP.GG / TFTAcademy / TFTactics), Riot Patch Notes + PBE diff 1:1,
+and live Set 19 unit/item/trait/explorer statistics.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from app.static_data import (  # noqa: E402
     get_static_catalog,
     load_static_snapshot,
 )
+from app.stats_engine import create_stats_engine  # noqa: E402
 from scripts.verify_assets import verify_assets_integrity  # noqa: E402
 
 MIN_CHAMPIONS = 94
@@ -341,6 +347,22 @@ def main() -> int:
     if pbe_changes is not None:
         _write_json(out_dir / "pbe_changes.json", pbe_changes.model_dump())
 
+    # 5. Live Set 19 Stats (Units, Items, Traits) & Explorer baseline dataset
+    stats_engine = create_stats_engine(cfg)
+    stats_bundle = asyncio.run(
+        stats_engine.get_all_stats(
+            catalog,
+            enriched_models,
+            rank="diamond_plus",
+            days=2,
+            force_refresh=force_live,
+        )
+    )
+    _write_json(out_dir / "stats_units.json", stats_bundle.units.model_dump())
+    _write_json(out_dir / "stats_items.json", stats_bundle.items.model_dump())
+    _write_json(out_dir / "stats_traits.json", stats_bundle.traits.model_dump())
+    _write_json(out_dir / "explorer_dataset.json", stats_bundle.explorer_dataset)
+
     # Ensure data/comps.json is also refreshed when live build runs
     if force_live:
         _write_json(cfg.comps_file, comps_payload, pretty=True)
@@ -354,7 +376,9 @@ def main() -> int:
         f"{catalog.live_version}, PBE {health_payload['pbe_version']}, DD {catalog.ddragon_version}): "
         f"{len(catalog.champions)} champions, {len(catalog.traits)} traits, "
         f"{len(catalog.items)} items, {len(catalog.augments)} augments, "
-        f"{len(comps_list)} comps, {pn_total} patch-note entries, {pbe_total} PBE diffs "
+        f"{len(comps_list)} comps, {len(stats_bundle.units.units)} unit stats "
+        f"({stats_bundle.units.total_games} games), {len(stats_bundle.traits.tiers)} trait tiers, "
+        f"{pn_total} patch-note entries, {pbe_total} PBE diffs "
         f"(assets_verified={assets_ok})"
     )
     return 0
@@ -375,23 +399,40 @@ def _rewrite_relative_assets(
     *,
     css_ver: str = "",
     js_ver: str = "",
+    stats_css_ver: str = "",
+    stats_js_ver: str = "",
+    explorer_js_ver: str = "",
 ) -> str:
     """Adjust relative asset, cache-buster query, and top-route paths for nested static route entry pages."""
-    css_q = f"?v={css_ver}" if css_ver else ""
-    js_q = f"?v={js_ver}" if js_ver else ""
+    css_assets = (
+        ("styles.css", f"?v={css_ver}" if css_ver else ""),
+        ("stats.css", f"?v={stats_css_ver}" if stats_css_ver else ""),
+    )
+    js_assets = (
+        ("app.js", f"?v={js_ver}" if js_ver else ""),
+        ("stats_pages.js", f"?v={stats_js_ver}" if stats_js_ver else ""),
+        ("explorer.js", f"?v={explorer_js_ver}" if explorer_js_ver else ""),
+    )
+    out = html_text
     if depth <= 0:
-        out = html_text.replace('href="./styles.css"', f'href="./styles.css{css_q}"')
-        out = out.replace("href='./styles.css'", f"href='./styles.css{css_q}'")
-        out = out.replace('src="./app.js"', f'src="./app.js{js_q}"')
-        out = out.replace("src='./app.js'", f"src='./app.js{js_q}'")
+        for fname, query in css_assets:
+            out = out.replace(f'href="./{fname}"', f'href="./{fname}{query}"')
+            out = out.replace(f"href='./{fname}'", f"href='./{fname}{query}'")
+        for fname, query in js_assets:
+            out = out.replace(f'src="./{fname}"', f'src="./{fname}{query}"')
+            out = out.replace(f"src='./{fname}'", f"src='./{fname}{query}'")
         return out
+
     prefix = "../" * depth
-    out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css{css_q}"')
-    out = out.replace('href="./styles.css?', f'href="{prefix}styles.css?')
-    out = out.replace("href='./styles.css'", f"href='{prefix}styles.css{css_q}'")
-    out = out.replace('src="./app.js"', f'src="{prefix}app.js{js_q}"')
-    out = out.replace('src="./app.js?', f'src="{prefix}app.js?')
-    out = out.replace("src='./app.js'", f"src='{prefix}app.js{js_q}'")
+    for fname, query in css_assets:
+        out = out.replace(f'href="./{fname}"', f'href="{prefix}{fname}{query}"')
+        out = out.replace(f'href="./{fname}?', f'href="{prefix}{fname}?')
+        out = out.replace(f"href='./{fname}'", f"href='{prefix}{fname}{query}'")
+    for fname, query in js_assets:
+        out = out.replace(f'src="./{fname}"', f'src="{prefix}{fname}{query}"')
+        out = out.replace(f'src="./{fname}?', f'src="{prefix}{fname}?')
+        out = out.replace(f"src='./{fname}'", f"src='{prefix}{fname}{query}'")
+
     for attr in ("src", "href", "poster", "data-src", "data-online-src", "data-alt-online-src"):
         for folder in ("static/", "data/"):
             out = out.replace(f'{attr}="./{folder}', f'{attr}="{prefix}{folder}')
@@ -403,7 +444,20 @@ def _rewrite_relative_assets(
     out = out.replace('url("./static/', f'url("{prefix}static/')
     out = out.replace("url('./static/", f"url('{prefix}static/")
     out = out.replace("url(./static/", f"url({prefix}static/")
-    for slug in ("tier-list", "emblems", "unlocks", "builder", "patch-notes", "pbe", "player", "live"):
+    for slug in (
+        "tier-list",
+        "units",
+        "items",
+        "traits",
+        "explorer",
+        "emblems",
+        "unlocks",
+        "builder",
+        "patch-notes",
+        "pbe",
+        "player",
+        "live",
+    ):
         out = out.replace(f'href="./{slug}"', f'href="{prefix}{slug}"')
     return out
 
@@ -424,9 +478,16 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
     base_html = index_path.read_text(encoding="utf-8")
     css_ver = _file_short_hash(web_dir / "styles.css")
     js_ver = _file_short_hash(web_dir / "app.js")
+    stats_css_ver = _file_short_hash(web_dir / "stats.css")
+    stats_js_ver = _file_short_hash(web_dir / "stats_pages.js")
+    explorer_js_ver = _file_short_hash(web_dir / "explorer.js")
 
     top_routes: list[tuple[str, str]] = [
         ("tier-list", f"Tier List Đội Hình TFT Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("units", f"Thống Kê Tướng TFT Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("items", f"Thống Kê Trang Bị TFT Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("traits", f"Thống Kê Tộc / Hệ TFT Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("explorer", f"Explorer & Phòng Lab Off-Meta TFT Set 19 (Patch {patch}) — TFT Live Guide"),
         ("emblems", f"Tư Vấn Đội Hình Theo Ấn Set 19 (Patch {patch}) — TFT Live Guide"),
         ("unlocks", f"Mở Khóa Smeech, Collab → Sona & Tướng Đặc Biệt Set 19 (Patch {patch}) — TFT Live Guide"),
         ("builder", f"Bàn Cờ 4x7 & Gợi Ý Đội Hình Set 19 (Patch {patch}) — TFT Live Guide"),
@@ -440,7 +501,15 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
         out_file = web_dir / route_slug / "index.html"
         out_file.parent.mkdir(parents=True, exist_ok=True)
         out_html = _replace_title(
-            _rewrite_relative_assets(base_html, depth=1, css_ver=css_ver, js_ver=js_ver),
+            _rewrite_relative_assets(
+                base_html,
+                depth=1,
+                css_ver=css_ver,
+                js_ver=js_ver,
+                stats_css_ver=stats_css_ver,
+                stats_js_ver=stats_js_ver,
+                explorer_js_ver=explorer_js_ver,
+            ),
             title,
         )
         out_file.write_text(out_html, encoding="utf-8")
@@ -462,7 +531,15 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
         out_file = comp_root / raw_id / "index.html"
         out_file.parent.mkdir(parents=True, exist_ok=True)
         out_html = _replace_title(
-            _rewrite_relative_assets(base_html, depth=2, css_ver=css_ver, js_ver=js_ver),
+            _rewrite_relative_assets(
+                base_html,
+                depth=2,
+                css_ver=css_ver,
+                js_ver=js_ver,
+                stats_css_ver=stats_css_ver,
+                stats_js_ver=stats_js_ver,
+                explorer_js_ver=explorer_js_ver,
+            ),
             comp_title,
         )
         out_file.write_text(out_html, encoding="utf-8")

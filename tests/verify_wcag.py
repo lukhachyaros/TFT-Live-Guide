@@ -26,6 +26,7 @@ SVG_NS_URL = "http://www.w3.org/2000/svg"
 ALLOWED_JS_API_PREFIXES = (
     "https://api.metatft.com/public/profile/",
     "https://api.metatft.com/public/search/",
+    "https://api-hc.metatft.com/",
     "https://matches3.metatft.com/",
     "https://matches2.metatft.com/",
     "https://matches1.metatft.com/",
@@ -331,8 +332,12 @@ def _extract_img_tags_from_js(js_text: str) -> list[str]:
     return re.findall(r"<img\b[^>]*>", js_text, flags=re.IGNORECASE | re.DOTALL)
 
 
-def audit_styles(css_path: Path) -> list[str]:
-    """Verify WCAG AA color contrast ratios in web/styles.css."""
+def audit_styles(
+    css_path: Path,
+    *,
+    base_variables: dict[str, str] | None = None,
+) -> list[str]:
+    """Verify WCAG AA color contrast ratios in a stylesheet."""
     errors: list[str] = []
     if not css_path.exists():
         return [f"Missing stylesheet: {css_path}"]
@@ -342,7 +347,11 @@ def audit_styles(css_path: Path) -> list[str]:
         if not url.startswith(SVG_NS_URL):
             errors.append(f"External URL found in {css_path.name}: {url}")
 
-    variables = parse_css_variables(css_text)
+    if "data:image/" in css_text.lower():
+        errors.append(f"Synthetic data:image URI found in {css_path.name}")
+
+    own_variables = parse_css_variables(css_text)
+    variables = {**(base_variables or {}), **own_variables}
     if not variables:
         return [f"No CSS custom properties found in {css_path}"]
 
@@ -550,8 +559,14 @@ def audit_html_file(html_path: Path) -> list[str]:
     return errors
 
 
-def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
-    """Audit web/app.js for accessible controls, keyboard handlers, lazy imgs, cost borders, and asset hygiene."""
+def audit_js_file(
+    js_path: Path,
+    css_path: Path,
+    *,
+    require_keyboard_shortcuts: bool = True,
+    check_css_cost_classes: bool = True,
+) -> list[str]:
+    """Audit a web JS bundle for accessible controls, keyboard handlers, lazy imgs, cost borders, and asset hygiene."""
     errors: list[str] = []
     if not js_path.exists():
         return [f"Missing JS file: {js_path}"]
@@ -579,11 +594,12 @@ def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
         if "aria-label" not in sec_tag and "aria-labelledby" not in sec_tag:
             errors.append(f"{js_path.name}: dynamic <section> #{idx} missing aria-label/aria-labelledby")
 
-    has_keyboard = any(k in js_text for k in ("keydown", "keyup", "onkeydown")) and (
-        "Escape" in js_text and ("ArrowRight" in js_text or "Enter" in js_text or "Delete" in js_text)
-    )
-    if not has_keyboard:
-        errors.append(f"{js_path.name}: missing keyboard navigation/shortcut handlers")
+    if require_keyboard_shortcuts:
+        has_keyboard = any(k in js_text for k in ("keydown", "keyup", "onkeydown")) and (
+            "Escape" in js_text and ("ArrowRight" in js_text or "Enter" in js_text or "Delete" in js_text)
+        )
+        if not has_keyboard:
+            errors.append(f"{js_path.name}: missing keyboard navigation/shortcut handlers")
 
     img_tags = _extract_img_tags_from_js(js_text)
     if not img_tags:
@@ -600,12 +616,13 @@ def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
         if not re.search(r"""\balt\s*=""", tag, re.IGNORECASE):
             errors.append(f"{js_path.name}: <img> template #{idx} missing alt attribute: {tag[:120]}")
 
-    for cost in range(1, 8):
-        cls_name = f"cost-{cost}"
-        if cls_name not in css_text:
-            errors.append(f"{css_path.name}: missing cost border class .{cls_name}")
-    if "cost-" not in js_text and "costClass(" not in js_text:
-        errors.append(f"{js_path.name}: missing dynamic cost border class helper")
+    if check_css_cost_classes:
+        for cost in range(1, 8):
+            cls_name = f"cost-{cost}"
+            if cls_name not in css_text:
+                errors.append(f"{css_path.name}: missing cost border class .{cls_name}")
+        if "cost-" not in js_text and "costClass(" not in js_text:
+            errors.append(f"{js_path.name}: missing dynamic cost border class helper")
 
     return errors
 
@@ -613,15 +630,40 @@ def audit_js_file(js_path: Path, css_path: Path) -> list[str]:
 def main() -> int:
     """Run all WCAG, HTML, CSS, and JS accessibility & asset audits."""
     css_path = WEB_DIR / "styles.css"
+    stats_css_path = WEB_DIR / "stats.css"
     index_path = WEB_DIR / "index.html"
     guide_path = WEB_DIR / "tft-live-guide.html"
     js_path = WEB_DIR / "app.js"
+    stats_js_path = WEB_DIR / "stats_pages.js"
+    explorer_js_path = WEB_DIR / "explorer.js"
+
+    base_css_vars = parse_css_variables(css_path.read_text(encoding="utf-8")) if css_path.exists() else {}
 
     errors: list[str] = []
     errors.extend(audit_styles(css_path))
+    if stats_css_path.exists():
+        errors.extend(audit_styles(stats_css_path, base_variables=base_css_vars))
     errors.extend(audit_html_file(index_path))
     errors.extend(audit_html_file(guide_path))
     errors.extend(audit_js_file(js_path, css_path))
+    if stats_js_path.exists():
+        errors.extend(
+            audit_js_file(
+                stats_js_path,
+                css_path,
+                require_keyboard_shortcuts=False,
+                check_css_cost_classes=False,
+            )
+        )
+    if explorer_js_path.exists():
+        errors.extend(
+            audit_js_file(
+                explorer_js_path,
+                css_path,
+                require_keyboard_shortcuts=False,
+                check_css_cost_classes=False,
+            )
+        )
     fallback_404 = WEB_DIR / "404.html"
     if fallback_404.exists():
         content_404 = fallback_404.read_text(encoding="utf-8")

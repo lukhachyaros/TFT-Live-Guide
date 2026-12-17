@@ -1958,12 +1958,12 @@ class MultiRouteAndTierListTests(unittest.TestCase):
         app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("restoreRedirectedRouteFromQuery", app_js)
 
-        for slug in ("tier-list", "emblems", "builder", "patch-notes", "pbe", "player"):
+        for slug in ("tier-list", "units", "items", "traits", "explorer", "emblems", "builder", "patch-notes", "pbe", "player"):
             page = ROOT / "web" / slug / "index.html"
             if page.is_file():
                 body = page.read_text(encoding="utf-8")
-                self.assertRegex(body, r'href="\.\./styles\.css(?:\?v=[0-9a-f]{8})?"')
-                self.assertRegex(body, r'src="\.\./app\.js(?:\?v=[0-9a-f]{8})?"')
+                self.assertRegex(body, r"""href=["']\.\./styles\.css(?:\?v=[0-9a-f]+)?["']""")
+                self.assertRegex(body, r"""src=["']\.\./app\.js(?:\?v=[0-9a-f]+)?["']""")
 
 
 class PlayerProfileAndCoachTests(unittest.TestCase):
@@ -5079,6 +5079,243 @@ class HeroAugmentAndAbilityIconsTests(unittest.TestCase):
         self.assertIsNotNone(synth_enriched["synthetic-kda-lillia-hero"].hero_augment)
         assert synth_enriched["synthetic-kda-lillia-hero"].hero_augment is not None
         self.assertEqual(synth_enriched["synthetic-kda-lillia-hero"].hero_augment["augment_id"], "DA_Lillia19_HeroAugment")
+
+
+class StatsAndExplorerTests(unittest.TestCase):
+    """Verify Set 19 Stats Engine (/units, /items, /traits), on-demand details, Explorer queries, fallback, and SPA routes."""
+
+    def test_new_stats_and_explorer_spa_routes(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            for route in (
+                "/units",
+                "/units/",
+                "/items",
+                "/items/",
+                "/traits",
+                "/traits/",
+                "/explorer",
+                "/explorer/",
+            ):
+                resp = client.get(route)
+                self.assertEqual(resp.status_code, 200, f"SPA route {route} failed")
+                self.assertIn("text/html", resp.headers.get("content-type", ""))
+                self.assertIn('<base href="/">', resp.text, f"SPA route {route} missing <base href='/'>")
+
+    def test_stats_units_items_traits_and_detail_endpoints(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            # 1. GET /api/stats/units
+            u_resp = client.get("/api/stats/units")
+            self.assertEqual(u_resp.status_code, 200, u_resp.text)
+            u_data = u_resp.json()
+            self.assertEqual(u_data["set"], 19)
+            self.assertEqual(u_data["rank"], "diamond_plus")
+            self.assertEqual(u_data["rank_label"], "Kim Cương+")
+            self.assertGreater(u_data["total_games"], 1000)
+            self.assertEqual(len(u_data["units"]), 94)
+            units_with_stats = [u for u in u_data["units"] if u["has_stats"]]
+            self.assertEqual(len(units_with_stats), 94)
+            units_with_3star = [u for u in u_data["units"] if "3" in (u.get("star_stats") or {})]
+            self.assertGreaterEqual(len(units_with_3star), 70)
+            for u in u_data["units"]:
+                self.assertTrue(u["icon_url"].startswith("/static/assets/"))
+                self.assertEqual(len(u["places"]), 8)
+                self.assertGreaterEqual(u["avg_place"], 1.0)
+                self.assertLessEqual(u["avg_place"], 8.0)
+
+            # 2. GET /api/stats/units/{unit_id} (valid + 404)
+            ud_resp = client.get("/api/stats/units/DA_19_Ahri")
+            self.assertEqual(ud_resp.status_code, 200, ud_resp.text)
+            ud = ud_resp.json()
+            self.assertEqual(ud["unit_id"], "DA_19_Ahri")
+            self.assertGreater(ud["games"], 100)
+            self.assertTrue({"1", "2", "3"}.issubset(set(ud["levels"].keys())))
+            self.assertGreaterEqual(len(ud["items"]), 5)
+            self.assertGreaterEqual(len(ud["builds"]), 3)
+            self.assertEqual(len(ud["position"]), 28)
+            self.assertEqual(client.get("/api/stats/units/NonExistentChamp999").status_code, 404)
+
+            # 3. GET /api/stats/items
+            i_resp = client.get("/api/stats/items")
+            self.assertEqual(i_resp.status_code, 200, i_resp.text)
+            i_data = i_resp.json()
+            self.assertEqual(len(i_data["items"]), 176)
+            items_with_stats = [i for i in i_data["items"] if i["has_stats"]]
+            self.assertGreaterEqual(len(items_with_stats), 130)
+            items_with_holders = [i for i in items_with_stats if i["best_holders"]]
+            self.assertGreaterEqual(len(items_with_holders), 80)
+            for item in items_with_stats[:20]:
+                self.assertTrue(item["icon_url"].startswith("/static/assets/"))
+                self.assertEqual(len(item["places"]), 8)
+
+            # 4. GET /api/stats/items/{item_id} (valid + 404)
+            id_resp = client.get("/api/stats/items/DA_SpearOfShojin")
+            self.assertEqual(id_resp.status_code, 200, id_resp.text)
+            id_data = id_resp.json()
+            self.assertEqual(id_data["item_id"], "DA_SpearOfShojin")
+            self.assertGreater(id_data["games"], 100)
+            self.assertGreaterEqual(len(id_data["best_holders"]), 10)
+            self.assertEqual(client.get("/api/stats/items/NonExistentItem999").status_code, 404)
+
+            # 5. GET /api/stats/traits
+            t_resp = client.get("/api/stats/traits")
+            self.assertEqual(t_resp.status_code, 200, t_resp.text)
+            t_data = t_resp.json()
+            unique_trait_ids = {row["trait_id"] for row in t_data["tiers"]}
+            self.assertEqual(len(unique_trait_ids), 50)
+            self.assertGreaterEqual(len(t_data["tiers"]), 115)
+            by_trait: dict[str, list[dict[str, Any]]] = {}
+            for row in t_data["tiers"]:
+                by_trait.setdefault(row["trait_id"], []).append(row)
+            self.assertEqual(len(by_trait["DA_Heartsteel19"]), 5)
+            self.assertEqual(len(by_trait["DA_Pentakill19"]), 4)
+            self.assertEqual(len(by_trait["DA_TrueDamage19"]), 6)
+            self.assertEqual(len(by_trait["DA_MysticInstrument19"]), 1)
+
+    def test_explorer_query_live_and_local_fallback(self) -> None:
+        from app.schemas import ExplorerQueryRequest, ExplorerTraitFilter, ExplorerUnitItemFilter
+        from app.stats_engine import StatsEngine
+
+        application = create_app()
+        with TestClient(application) as client:
+            # 1. Unfiltered Explorer query
+            r_base = client.post("/api/explorer/query", json={"tab": "units"})
+            self.assertEqual(r_base.status_code, 200, r_base.text)
+            d_base = r_base.json()
+            self.assertEqual(d_base["mode"], "live")
+            self.assertGreater(d_base["total_games"], 10000)
+            self.assertAlmostEqual(d_base["summary"]["avg_place"], 4.5, places=1)
+            self.assertEqual(len(d_base["rows"]), 94)
+
+            # 2. Include + Exclude (!unit) filter
+            r_filt = client.post(
+                "/api/explorer/query",
+                json={
+                    "rank": "diamond_plus",
+                    "days": 2,
+                    "include_units": ["DA_19_Ahri"],
+                    "exclude_units": ["DA_KSante19"],
+                    "min_games": 10,
+                    "tab": "items",
+                },
+            )
+            self.assertEqual(r_filt.status_code, 200, r_filt.text)
+            d_filt = r_filt.json()
+            self.assertEqual(d_filt["mode"], "live")
+            self.assertGreater(d_filt["summary"]["games"], 100)
+            self.assertIsNotNone(d_filt["summary"]["avg_level"])
+            self.assertGreater(len(d_filt["rows"]), 10)
+            for row in d_filt["rows"][:10]:
+                self.assertGreaterEqual(row["games"], 10)
+                self.assertAlmostEqual(
+                    row["delta"],
+                    round(row["avg_place"] - d_filt["summary"]["avg_place"], 2),
+                    places=2,
+                )
+
+            # 3. Off-meta unit combo + trait/unit_item tabs
+            r_off = client.post(
+                "/api/explorer/query",
+                json={
+                    "include_units": ["DA_Draven19", "DA_19_Ahri"],
+                    "tab": "units",
+                },
+            )
+            self.assertEqual(r_off.status_code, 200, r_off.text)
+            d_off = r_off.json()
+            self.assertEqual(d_off["mode"], "live")
+            self.assertGreaterEqual(d_off["summary"]["games"], 1)
+
+            r_builds = client.post(
+                "/api/explorer/query",
+                json={
+                    "include_traits": [{"trait_id": "DA_KDA19", "tier_index": 2}],
+                    "include_unit_items": [{"unit_id": "DA_19_Ahri", "item_id": "DA_SpearOfShojin"}],
+                    "tab": "unit_builds",
+                },
+            )
+            self.assertEqual(r_builds.status_code, 200, r_builds.text)
+            self.assertGreater(r_builds.json()["summary"]["games"], 10)
+
+        # 4. Honest offline local_fallback & comp-based stats fallback (no network required)
+        class _OfflineClient:
+            async def __aenter__(self) -> "_OfflineClient":
+                return self
+
+            async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+                return None
+
+            async def get_json(self, url: str, **kwargs: Any) -> Any:
+                raise RuntimeError(f"offline test transport blocked {url}")
+
+            async def get_text(self, url: str, **kwargs: Any) -> str:
+                raise RuntimeError(f"offline test transport blocked {url}")
+
+        catalog = load_static_snapshot()
+        raw_comps = json.loads((ROOT / "data" / "snapshots" / "comps_set19.json").read_text(encoding="utf-8"))
+        comps = [Comp.model_validate(c) for c in raw_comps["comps"]]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            offline_cfg = Settings.from_env()
+            offline_cfg.snapshot_dir = Path(tmpdir) / "empty_snaps"
+            offline_cfg.web_dir = Path(tmpdir) / "empty_web"
+            offline_engine = StatsEngine(settings=offline_cfg, client_factory=_OfflineClient)
+
+            fb_bundle = asyncio.run(offline_engine.get_all_stats(catalog, comps))
+            self.assertEqual(len(fb_bundle.units.units), 94)
+            self.assertEqual(len(fb_bundle.items.items), 176)
+            self.assertEqual(len({t.trait_id for t in fb_bundle.traits.tiers}), 50)
+
+            fb_q1 = asyncio.run(
+                offline_engine.query_explorer(
+                    ExplorerQueryRequest(include_units=["DA_19_Ahri"], tab="units"),
+                    catalog,
+                    comps,
+                )
+            )
+            self.assertEqual(fb_q1.mode, "local_fallback")
+            self.assertGreaterEqual(len(fb_q1.rows), 1)
+
+            # Impossible/ultra-niche off-meta combo offline reports games=0 honestly (never fabricated)
+            fb_q_zero = asyncio.run(
+                offline_engine.query_explorer(
+                    ExplorerQueryRequest(
+                        include_units=["DA_Draven19", "DA_19_Ahri", "DA_BaronNashor19"],
+                        include_traits=[ExplorerTraitFilter(trait_id="DA_Heartsteel19", tier_index=4)],
+                        include_unit_items=[ExplorerUnitItemFilter(unit_id="DA_Draven19", item_id="DA_RabadonsDeathcap")],
+                        tab="units",
+                    ),
+                    catalog,
+                    comps,
+                )
+            )
+            self.assertEqual(fb_q_zero.mode, "local_fallback")
+            self.assertEqual(fb_q_zero.summary.games, 0)
+
+    def test_exported_stats_and_explorer_static_json_bundles(self) -> None:
+        data_dir = ROOT / "web" / "data"
+        expected_files = (
+            "stats_units.json",
+            "stats_items.json",
+            "stats_traits.json",
+            "explorer_dataset.json",
+        )
+        for fname in expected_files:
+            path = data_dir / fname
+            self.assertTrue(path.is_file(), f"Missing exported static stats bundle: {path}")
+
+        units_js = json.loads((data_dir / "stats_units.json").read_text(encoding="utf-8"))
+        items_js = json.loads((data_dir / "stats_items.json").read_text(encoding="utf-8"))
+        traits_js = json.loads((data_dir / "stats_traits.json").read_text(encoding="utf-8"))
+        exp_js = json.loads((data_dir / "explorer_dataset.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(len(units_js["units"]), 94)
+        self.assertEqual(len(items_js["items"]), 176)
+        self.assertGreaterEqual(sum(1 for i in items_js["items"] if i["has_stats"]), 130)
+        self.assertEqual(len({t["trait_id"] for t in traits_js["tiers"]}), 50)
+        for key in ("total_games", "baseline_avg", "summary", "units", "items", "traits", "unit_items", "unit_builds", "level", "comps"):
+            self.assertIn(key, exp_js)
 
 
 if __name__ == "__main__":

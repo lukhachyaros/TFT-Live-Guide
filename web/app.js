@@ -727,7 +727,7 @@
     },
     isLoadingInitial: true,
     isSuggestLoading: false,
-    staticMode: false,
+    staticMode: isStaticPagesHost(),
     lastError: null,
     playerAnalysis: null,
     isPlayerLoading: false,
@@ -766,6 +766,23 @@
     liveHostDraft: null,
   };
 
+  Object.defineProperties(state, {
+    comps: {
+      get() {
+        return state.baseComps;
+      },
+      enumerable: true,
+      configurable: true,
+    },
+    kb: {
+      get() {
+        return state.knowledgeBase;
+      },
+      enumerable: true,
+      configurable: true,
+    },
+  });
+
   let suggestTimer = null;
   let suggestAbortController = null;
   let emblemAbortController = null;
@@ -801,10 +818,13 @@
     liveStatusPill: document.getElementById("liveStatusPill"),
     liveStatusLabel: document.getElementById("liveStatusLabel"),
     refreshBtn: document.getElementById("refreshBtn"),
-    navLinks: Array.from(document.querySelectorAll(".view-tabs .view-tab-btn[data-route]")),
+    navLinks: Array.from(document.querySelectorAll(".view-tabs [data-route]")),
+    navDropdowns: Array.from(document.querySelectorAll(".view-tabs .nav-dropdown")),
+    mobileRouteNav: document.querySelector(".mobile-route-nav"),
     mobileRouteLinks: Array.from(document.querySelectorAll(".mobile-route-nav .mobile-route-link[data-route]")),
     tierListTabBadge: document.getElementById("tierListTabBadge"),
     emblemsTabBadge: document.getElementById("emblemsTabBadge"),
+    updatesTabBadge: document.getElementById("updatesTabBadge"),
     patchTabLabel: document.getElementById("patchTabLabel"),
     patchTabBadge: document.getElementById("patchTabBadge"),
     pbeTabLabel: document.getElementById("pbeTabLabel"),
@@ -832,6 +852,10 @@
     mainWorkspace: document.getElementById("mainWorkspace"),
     panels: {
       panelTierList: document.getElementById("panelTierList"),
+      panelUnits: document.getElementById("panelUnits"),
+      panelItems: document.getElementById("panelItems"),
+      panelTraits: document.getElementById("panelTraits"),
+      panelExplorer: document.getElementById("panelExplorer"),
       panelEmblems: document.getElementById("panelEmblems"),
       panelUnlocks: document.getElementById("panelUnlocks"),
       panelCompDetail: document.getElementById("panelCompDetail"),
@@ -3838,6 +3862,22 @@
         return;
       }
     }
+    if (state.activeRoute === "units") {
+      document.title = `Thống Kê Tướng TFT Set ${setNum} (Patch ${patch}) — TFT Live Guide`;
+      return;
+    }
+    if (state.activeRoute === "items") {
+      document.title = `Thống Kê Trang Bị TFT Set ${setNum} (Patch ${patch}) — TFT Live Guide`;
+      return;
+    }
+    if (state.activeRoute === "traits") {
+      document.title = `Thống Kê Tộc/Hệ TFT Set ${setNum} (Patch ${patch}) — TFT Live Guide`;
+      return;
+    }
+    if (state.activeRoute === "explorer") {
+      document.title = `Explorer Đội Hình & Off-Meta TFT Set ${setNum} (Patch ${patch}) — TFT Live Guide`;
+      return;
+    }
     if (state.activeRoute === "emblems") {
       const cnt = state.selectedEmblems.length;
       const prefix = cnt ? `${cnt} Ấn Tộc/Hệ · ` : "";
@@ -3951,6 +3991,12 @@
     }
     if (dom.pbeTabBadge) {
       dom.pbeTabBadge.textContent = String(pbeCount);
+    }
+    if (dom.updatesTabBadge) {
+      const totalChanges = (Number.isFinite(patchCount) ? patchCount : 0) + (Number.isFinite(pbeCount) ? pbeCount : 0);
+      dom.updatesTabBadge.textContent = String(totalChanges);
+      dom.updatesTabBadge.hidden = totalChanges <= 0;
+      dom.updatesTabBadge.title = `Bản ${patchNotesPatch}: ${patchCount} · PBE: ${pbeCount}`;
     }
     window.requestAnimationFrame(syncNavTabIndicator);
   }
@@ -9962,7 +10008,7 @@
 
   function isStaticPagesHost() {
     const host = window.location.hostname || "";
-    return host.endsWith(".github.io") || window.location.protocol === "file:";
+    return host.endsWith(".github.io") || window.location.protocol === "file:" || APP_BASE !== "/";
   }
 
   function classifyMatchLevel(score) {
@@ -12284,6 +12330,7 @@
     } else if (state.activeRoute === "patch-notes" || state.activeRoute === "pbe") {
       renderChangesPanel();
     }
+    window.dispatchEvent(new CustomEvent("tft:catalog-ready", { detail: { route: state.activeRoute } }));
   }
 
   async function ensurePbeCatalogLoaded() {
@@ -12526,6 +12573,7 @@
       } else if (state.activeRoute === "patch-notes" || state.activeRoute === "pbe") {
         renderChangesPanel();
       }
+      window.dispatchEvent(new CustomEvent("tft:catalog-ready", { detail: { route: state.activeRoute } }));
       syncRouteAfterDataReady();
 
       // Start Auto-Sync watcher & run non-blocking background 1:1 check in static mode
@@ -17902,10 +17950,196 @@
   }
 
   // ==========================================================================
-  // Multi-Route Navigation (/tier-list, /emblems, /unlocks, /comp/<id>, /builder, /patch-notes, /pbe, /player)
+  // Multi-Route Navigation (12 Routes + Accessible Nav Dropdowns)
   // ==========================================================================
   let pendingPlayerRoute = null;
   let pendingEmblemRoute = null;
+
+  const NAV_ROUTE_TO_GROUP = {
+    "/units": "stats",
+    "/items": "stats",
+    "/traits": "stats",
+    "/emblems": "tools",
+    "/unlocks": "tools",
+    "/patch-notes": "updates",
+    "/pbe": "updates",
+  };
+
+  let openNavDropdownEl = null;
+  const navDropdownCloseTimers = new WeakMap();
+  const navDropdownPinned = new WeakSet();
+
+  function normalizeRouteAttr(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean) return "";
+    return clean.startsWith("/") ? clean : `/${clean}`;
+  }
+
+  function closeNavDropdownMenu(dd, { returnFocus = false } = {}) {
+    if (!dd) return;
+    const pending = navDropdownCloseTimers.get(dd);
+    if (pending) {
+      clearTimeout(pending);
+      navDropdownCloseTimers.delete(dd);
+    }
+    navDropdownPinned.delete(dd);
+    dd.classList.remove("is-open");
+    const trigger = dd.querySelector(".nav-dropdown-trigger");
+    const menu = dd.querySelector(".nav-dropdown-menu");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    if (menu) menu.hidden = true;
+    if (openNavDropdownEl === dd) openNavDropdownEl = null;
+    if (returnFocus && trigger) trigger.focus();
+  }
+
+  function closeAllNavDropdowns({ returnFocus = false } = {}) {
+    const activeDd = openNavDropdownEl;
+    for (const dd of dom.navDropdowns || []) {
+      closeNavDropdownMenu(dd, { returnFocus: returnFocus && dd === activeDd });
+    }
+  }
+
+  function openNavDropdownMenu(dd, { focusIndex = null, pinned = false } = {}) {
+    if (!dd) return;
+    const pending = navDropdownCloseTimers.get(dd);
+    if (pending) {
+      clearTimeout(pending);
+      navDropdownCloseTimers.delete(dd);
+    }
+    if (openNavDropdownEl && openNavDropdownEl !== dd) {
+      closeNavDropdownMenu(openNavDropdownEl);
+    }
+    if (pinned) navDropdownPinned.add(dd);
+    else navDropdownPinned.delete(dd);
+    dd.classList.add("is-open");
+    const trigger = dd.querySelector(".nav-dropdown-trigger");
+    const menu = dd.querySelector(".nav-dropdown-menu");
+    if (trigger) trigger.setAttribute("aria-expanded", "true");
+    if (menu) menu.hidden = false;
+    openNavDropdownEl = dd;
+    if (focusIndex !== null && menu) {
+      const items = Array.from(menu.querySelectorAll(".nav-dropdown-item"));
+      if (items.length) {
+        const targetIdx = focusIndex < 0 ? items.length - 1 : Math.min(focusIndex, items.length - 1);
+        items[targetIdx].focus();
+      }
+    }
+  }
+
+  function initNavDropdowns() {
+    const dropdowns = dom.navDropdowns || [];
+    if (!dropdowns.length) return;
+    const supportsHover = typeof window.matchMedia === "function" ? window.matchMedia("(hover: hover)").matches : true;
+
+    for (const dd of dropdowns) {
+      const trigger = dd.querySelector(".nav-dropdown-trigger");
+      const menu = dd.querySelector(".nav-dropdown-menu");
+      if (!trigger || !menu) continue;
+
+      if (supportsHover) {
+        dd.addEventListener("mouseenter", () => {
+          const pending = navDropdownCloseTimers.get(dd);
+          if (pending) {
+            clearTimeout(pending);
+            navDropdownCloseTimers.delete(dd);
+          }
+          if (!dd.classList.contains("is-open")) {
+            openNavDropdownMenu(dd, { pinned: false });
+          }
+        });
+        dd.addEventListener("mouseleave", () => {
+          if (navDropdownPinned.has(dd)) return;
+          const pending = navDropdownCloseTimers.get(dd);
+          if (pending) clearTimeout(pending);
+          navDropdownCloseTimers.set(
+            dd,
+            window.setTimeout(() => {
+              navDropdownCloseTimers.delete(dd);
+              if (!navDropdownPinned.has(dd)) {
+                closeNavDropdownMenu(dd);
+              }
+            }, 120)
+          );
+        });
+      }
+
+      trigger.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dd.classList.contains("is-open")) {
+          if (!navDropdownPinned.has(dd)) {
+            const pending = navDropdownCloseTimers.get(dd);
+            if (pending) {
+              clearTimeout(pending);
+              navDropdownCloseTimers.delete(dd);
+            }
+            navDropdownPinned.add(dd);
+          } else {
+            closeNavDropdownMenu(dd);
+          }
+        } else {
+          openNavDropdownMenu(dd, { pinned: true });
+        }
+      });
+
+      trigger.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          openNavDropdownMenu(dd, { focusIndex: 0, pinned: true });
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          openNavDropdownMenu(dd, { focusIndex: -1, pinned: true });
+        } else if (e.key === "Escape" && dd.classList.contains("is-open")) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeNavDropdownMenu(dd, { returnFocus: true });
+        }
+      });
+
+      menu.addEventListener("keydown", (e) => {
+        const items = Array.from(menu.querySelectorAll(".nav-dropdown-item"));
+        if (!items.length) return;
+        const curIdx = items.indexOf(document.activeElement);
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          items[(curIdx + 1) % items.length].focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          items[(curIdx - 1 + items.length) % items.length].focus();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          items[0].focus();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeNavDropdownMenu(dd, { returnFocus: true });
+        } else if (e.key === "Tab") {
+          closeNavDropdownMenu(dd);
+        }
+      });
+
+      menu.addEventListener("click", (e) => {
+        if (e.target.closest(".nav-dropdown-item")) {
+          closeAllNavDropdowns();
+        }
+      });
+    }
+
+    document.addEventListener("click", (e) => {
+      if (openNavDropdownEl && !openNavDropdownEl.contains(e.target)) {
+        closeAllNavDropdowns();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && openNavDropdownEl) {
+        closeAllNavDropdowns({ returnFocus: true });
+      }
+    });
+  }
 
   function extractRelativeRoutePath() {
     if (IS_FILE_PROTOCOL) {
@@ -17926,10 +18160,15 @@
     return `${path}${window.location.search || ""}`;
   }
 
+  function parseRouteFromLocation() {
+    return parseRouteFromPath(extractRelativeRoutePath());
+  }
+
   function parseRouteFromPath(rawPathAndSearch) {
     const rawWithHash = String(rawPathAndSearch || "/tier-list").trim();
     const hashIdx = rawWithHash.indexOf("#");
-    const raw = (hashIdx >= 0 ? rawWithHash.slice(0, hashIdx) : rawWithHash).trim() || "/tier-list";
+    const rawStripped = (hashIdx >= 0 ? rawWithHash.slice(0, hashIdx) : rawWithHash).trim() || "/tier-list";
+    const raw = rawStripped.startsWith("/") ? rawStripped : `/${rawStripped}`;
     const qIdx = raw.indexOf("?");
     const pathOnly = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).replace(/\/+$/, "") || "/";
     const searchStr = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
@@ -17937,6 +18176,46 @@
 
     if (pathOnly === "/" || pathOnly === "/index.html" || pathOnly === "/tft-live-guide.html" || pathOnly === "/tier-list") {
       return { name: "tier-list", workspaceCls: "route-tier-list", navRoute: "/tier-list", canonical: "/tier-list" };
+    }
+    if (pathOnly === "/units" || pathOnly.startsWith("/units/")) {
+      const canonical = searchStr ? `/units?${searchStr}` : "/units";
+      return {
+        name: "units",
+        workspaceCls: "route-units",
+        navRoute: "/units",
+        search: searchStr ? `?${searchStr}` : "",
+        canonical,
+      };
+    }
+    if (pathOnly === "/items" || pathOnly.startsWith("/items/")) {
+      const canonical = searchStr ? `/items?${searchStr}` : "/items";
+      return {
+        name: "items",
+        workspaceCls: "route-items",
+        navRoute: "/items",
+        search: searchStr ? `?${searchStr}` : "",
+        canonical,
+      };
+    }
+    if (pathOnly === "/traits" || pathOnly.startsWith("/traits/")) {
+      const canonical = searchStr ? `/traits?${searchStr}` : "/traits";
+      return {
+        name: "traits",
+        workspaceCls: "route-traits",
+        navRoute: "/traits",
+        search: searchStr ? `?${searchStr}` : "",
+        canonical,
+      };
+    }
+    if (pathOnly === "/explorer" || pathOnly.startsWith("/explorer/")) {
+      const canonical = searchStr ? `/explorer?${searchStr}` : "/explorer";
+      return {
+        name: "explorer",
+        workspaceCls: "route-explorer",
+        navRoute: "/explorer",
+        search: searchStr ? `?${searchStr}` : "",
+        canonical,
+      };
     }
     if (pathOnly === "/emblems") {
       const rawEmbs = (params.get("e") || "").trim();
@@ -18057,7 +18336,7 @@
 
   function syncStaticRouteLinks() {
     for (const el of document.querySelectorAll("a[data-route]")) {
-      const r = el.dataset.route;
+      const r = normalizeRouteAttr(el.dataset.route);
       if (r) el.setAttribute("href", routeHref(r));
     }
     syncStaticAssetUrls();
@@ -18068,15 +18347,19 @@
     if (!ind) return;
     const container = ind.parentElement;
     if (!container) return;
-    const activeLink = container.querySelector('.view-tab-btn[aria-current="page"]');
+    const activeLink =
+      container.querySelector(':scope > .view-tab-btn[aria-current="page"]') ||
+      container.querySelector(".nav-dropdown.is-active-group > .nav-dropdown-trigger");
     if (!activeLink || !activeLink.offsetWidth) {
       ind.style.opacity = "0";
       return;
     }
-    const left = activeLink.offsetLeft;
-    const top = activeLink.offsetTop;
-    const width = activeLink.offsetWidth;
-    const height = activeLink.offsetHeight;
+    const cRect = container.getBoundingClientRect();
+    const tRect = activeLink.getBoundingClientRect();
+    const left = Math.round(tRect.left - cRect.left + container.scrollLeft);
+    const top = Math.round(tRect.top - cRect.top + container.scrollTop);
+    const width = Math.round(tRect.width);
+    const height = Math.round(tRect.height);
     ind.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     ind.style.width = `${width}px`;
     ind.style.height = `${height}px`;
@@ -18097,18 +18380,46 @@
   }
 
   function updateActiveNavLinks(navRoute) {
+    const normRoute = normalizeRouteAttr(navRoute);
+    const activeGroup = NAV_ROUTE_TO_GROUP[normRoute] || "";
+
     for (const link of dom.navLinks) {
-      if (link.dataset.route === navRoute) link.setAttribute("aria-current", "page");
+      if (normalizeRouteAttr(link.dataset.route) === normRoute) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
+
+    for (const dd of dom.navDropdowns || []) {
+      const isActiveGroup = Boolean(activeGroup && dd.dataset.navGroup === activeGroup);
+      dd.classList.toggle("is-active-group", isActiveGroup);
+      const trigger = dd.querySelector(".nav-dropdown-trigger");
+      if (trigger) {
+        trigger.classList.toggle("is-active", isActiveGroup);
+      }
+    }
+
+    let activeMobileLink = null;
     for (const link of dom.mobileRouteLinks) {
-      if (link.dataset.route === navRoute) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
+      if (normalizeRouteAttr(link.dataset.route) === normRoute) {
+        link.setAttribute("aria-current", "page");
+        activeMobileLink = link;
+      } else {
+        link.removeAttribute("aria-current");
+      }
     }
+
+    if (activeMobileLink && typeof activeMobileLink.scrollIntoView === "function") {
+      try {
+        activeMobileLink.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      } catch {
+        activeMobileLink.scrollIntoView({ inline: "center", block: "nearest" });
+      }
+    }
+
     window.requestAnimationFrame(syncNavTabIndicator);
   }
 
   function applyRoute(info) {
+    closeAllNavDropdowns();
     hideChampionTooltip();
     hideTraitTooltip(true);
     hideItemTooltip(true);
@@ -18123,6 +18434,10 @@
       dom.mainWorkspace.className = `workspace ${info.workspaceCls}`;
     }
     if (dom.panels.panelTierList) dom.panels.panelTierList.hidden = info.name !== "tier-list";
+    if (dom.panels.panelUnits) dom.panels.panelUnits.hidden = info.name !== "units";
+    if (dom.panels.panelItems) dom.panels.panelItems.hidden = info.name !== "items";
+    if (dom.panels.panelTraits) dom.panels.panelTraits.hidden = info.name !== "traits";
+    if (dom.panels.panelExplorer) dom.panels.panelExplorer.hidden = info.name !== "explorer";
     if (dom.panels.panelEmblems) dom.panels.panelEmblems.hidden = info.name !== "emblems";
     if (dom.panels.panelUnlocks) dom.panels.panelUnlocks.hidden = info.name !== "unlocks";
     if (dom.panels.panelCompDetail) dom.panels.panelCompDetail.hidden = info.name !== "comp-detail";
@@ -18143,23 +18458,33 @@
           ? [dom.panels.panelCatalog, dom.panels.panelBoard, dom.panels.panelComps]
           : info.name === "tier-list"
             ? [dom.panels.panelTierList]
-            : info.name === "emblems"
-              ? [dom.panels.panelEmblems]
-              : info.name === "unlocks"
-                ? [dom.panels.panelUnlocks]
-                : info.name === "comp-detail"
-                  ? [dom.panels.panelCompDetail]
-                  : info.name === "player"
-                    ? [dom.panels.panelPlayer]
-                    : info.name === "live"
-                      ? [dom.panels.panelLive]
-                      : [dom.panels.panelChanges];
+            : info.name === "units"
+              ? [dom.panels.panelUnits]
+              : info.name === "items"
+                ? [dom.panels.panelItems]
+                : info.name === "traits"
+                  ? [dom.panels.panelTraits]
+                  : info.name === "explorer"
+                    ? [dom.panels.panelExplorer]
+                    : info.name === "emblems"
+                      ? [dom.panels.panelEmblems]
+                      : info.name === "unlocks"
+                        ? [dom.panels.panelUnlocks]
+                        : info.name === "comp-detail"
+                          ? [dom.panels.panelCompDetail]
+                          : info.name === "player"
+                            ? [dom.panels.panelPlayer]
+                            : info.name === "live"
+                              ? [dom.panels.panelLive]
+                              : [dom.panels.panelChanges];
       triggerRouteEnterAnimation(activePanels);
     }
 
     if (info.name === "tier-list") {
       state.routeCompId = null;
       renderTierList();
+    } else if (info.name === "units" || info.name === "items" || info.name === "traits" || info.name === "explorer") {
+      state.routeCompId = null;
     } else if (info.name === "emblems") {
       state.routeCompId = null;
       if (info.emblems && info.emblems.length) {
@@ -18261,6 +18586,15 @@
     }
 
     updateDocumentTitle();
+    window.dispatchEvent(
+      new CustomEvent("tft:route-change", {
+        detail: {
+          route: state.activeRoute,
+          path: window.location.pathname,
+          search: info.search !== undefined ? info.search : window.location.search || "",
+        },
+      })
+    );
   }
 
   function navigateTo(routePath, { replace = false, scrollTop = true } = {}) {
@@ -18592,19 +18926,27 @@
     const link = e.target.closest("a[data-route]");
     if (!link) return;
     if (link.target && link.target !== "_self") return;
-    const targetRoute = link.dataset.route;
+    let targetRoute = link.dataset.route;
     if (!targetRoute) return;
+    if (!targetRoute.includes("?")) {
+      const rawHref = link.getAttribute("href") || "";
+      const qIdx = rawHref.indexOf("?");
+      if (qIdx >= 0) {
+        const hashIdx = rawHref.indexOf("#", qIdx);
+        targetRoute = `${targetRoute}${hashIdx >= 0 ? rawHref.slice(qIdx, hashIdx) : rawHref.slice(qIdx)}`;
+      }
+    }
     e.preventDefault();
     navigateTo(targetRoute);
   });
 
   window.addEventListener("popstate", () => {
-    applyRoute(parseRouteFromPath(extractRelativeRoutePath()));
+    applyRoute(parseRouteFromLocation());
   });
 
   window.addEventListener("hashchange", () => {
     if (IS_FILE_PROTOCOL) {
-      applyRoute(parseRouteFromPath(extractRelativeRoutePath()));
+      applyRoute(parseRouteFromLocation());
     }
   });
 
@@ -19676,7 +20018,11 @@
     if (
       traitEl.closest("#champ-detail-modal") ||
       traitEl.closest("#panelChanges") ||
-      traitEl.closest("#panelPlayer")
+      traitEl.closest("#panelPlayer") ||
+      traitEl.closest("#panelUnits") ||
+      traitEl.closest("#panelItems") ||
+      traitEl.closest("#panelTraits") ||
+      traitEl.closest("#panelExplorer")
     ) {
       return;
     }
@@ -19719,7 +20065,11 @@
     if (
       traitEl.closest("#champ-detail-modal") ||
       traitEl.closest("#panelChanges") ||
-      traitEl.closest("#panelPlayer")
+      traitEl.closest("#panelPlayer") ||
+      traitEl.closest("#panelUnits") ||
+      traitEl.closest("#panelItems") ||
+      traitEl.closest("#panelTraits") ||
+      traitEl.closest("#panelExplorer")
     ) {
       return;
     }
@@ -19800,7 +20150,11 @@
       !traitEl.closest("#champ-detail-modal") &&
       !traitEl.closest(".mp-trait-btn") &&
       !traitEl.closest("#panelChanges") &&
-      !traitEl.closest("#panelPlayer")
+      !traitEl.closest("#panelPlayer") &&
+      !traitEl.closest("#panelUnits") &&
+      !traitEl.closest("#panelItems") &&
+      !traitEl.closest("#panelTraits") &&
+      !traitEl.closest("#panelExplorer")
     ) {
       e.preventDefault();
       toggleTraitLock(traitEl.dataset.traitId, traitEl);
@@ -27344,11 +27698,223 @@
     });
   }
 
+  // ==========================================================================
+  // Public Modular Frontend Bridge (window.TFTStatsBridge)
+  // ==========================================================================
+  function resolveDataUrlBridge(filename) {
+    const clean = String(filename || "").trim().replace(/^\.?\/+/, "");
+    if (!clean) return `${APP_BASE}data/`;
+    if (clean.startsWith("data/")) return `${APP_BASE}${clean}`;
+    return `${APP_BASE}data/${clean}`;
+  }
+
+  function resolveAssetUrlBridge(path, onlineFallback = "") {
+    if (typeof path !== "string") {
+      return onlineFallback ? safeIconUrl("", onlineFallback) : "";
+    }
+    const trimmed = path.trim();
+    if (!trimmed) return onlineFallback ? safeIconUrl("", onlineFallback) : "";
+    const localIcon = normalizeLocalIconPath(trimmed);
+    if (localIcon) return localIcon;
+    const localStatic = normalizeStaticAssetPath(trimmed);
+    if (localStatic) return localStatic;
+    if (trimmed.startsWith("assets/")) return `${APP_BASE}static/${trimmed}`;
+    if (isTrustedCdnUrl(trimmed)) return trimmed;
+    if (onlineFallback) return safeIconUrl("", onlineFallback);
+    return trimmed;
+  }
+
+  function showTraitTooltipBridge(traitId, arg2, arg3, arg4) {
+    if (arg2 && typeof arg2 === "object" && typeof arg2.getBoundingClientRect === "function") {
+      const cnt = Number(arg3) || 0;
+      const bp = arg4 !== undefined ? arg4 : cnt > 0 ? cnt : "";
+      return showTraitTooltip(traitId, cnt, bp, arg2);
+    }
+    return showTraitTooltip(traitId, arg2, arg3, arg4);
+  }
+
+  function renderStaticHexBoardHtmlFromBridge(compLike, opts = {}) {
+    if (compLike && Array.isArray(compLike.units) && !Array.isArray(compLike.champions)) {
+      const champions = [];
+      const positioning = {};
+      const coreItems = {};
+      const starLevels = {};
+      for (const entry of compLike.units) {
+        const rawCid = typeof entry === "string" ? entry : entry?.champion_id || entry?.id || entry?.unit_id || "";
+        const ch = resolveChamp(rawCid);
+        const cid = ch ? ch.id : String(rawCid || "").trim();
+        if (!cid || champions.includes(cid)) continue;
+        champions.push(cid);
+        if (typeof entry === "object" && entry !== null) {
+          const rawHex = entry.hex_index ?? entry.hex ?? entry.slot;
+          const idx = rawHex !== null && rawHex !== undefined && rawHex !== "" ? Number(rawHex) : -1;
+          if (Number.isInteger(idx) && idx >= 0 && idx < BOARD_SIZE) {
+            positioning[cid] = idx;
+          }
+          if (entry.star != null) {
+            starLevels[cid] = clampStarLevel(entry.star, 2);
+          }
+          if (Array.isArray(entry.items) && entry.items.length) {
+            coreItems[cid] = entry.items.slice(0, 3);
+          }
+        }
+      }
+      const normalizedComp = {
+        ...compLike,
+        champions,
+        positioning,
+        core_items: { ...(compLike.core_items || {}), ...coreItems },
+        star_levels: { ...(compLike.star_levels || {}), ...starLevels },
+      };
+      return renderStaticHexBoardHtml(normalizedComp, opts);
+    }
+    return renderStaticHexBoardHtml(compLike || {}, opts);
+  }
+
+  function openBoardInBuilderFromBridge(payload = {}) {
+    const rawUnits = Array.isArray(payload?.units) ? payload.units : [];
+    const itemsMap =
+      payload?.itemsMap && typeof payload.itemsMap === "object"
+        ? payload.itemsMap
+        : payload?.core_items && typeof payload.core_items === "object"
+          ? payload.core_items
+          : {};
+    const compName = String(payload?.compName || payload?.name || "Đội hình Explorer").trim();
+
+    state.board.fill(null);
+    state.boardStars.clear();
+    state.builderBoardItems.clear();
+    state.boardEmblems = [];
+    state.selectedHex = null;
+    state.previewCompId = null;
+
+    const placedSet = new Set();
+    const pendingAutoUnits = [];
+
+    for (const entry of rawUnits) {
+      const rawCid = typeof entry === "string" ? entry : entry?.champion_id || entry?.id || entry?.unit_id || "";
+      const ch = resolveChamp(rawCid);
+      const cid = ch ? ch.id : String(rawCid || "").trim();
+      if (!cid || !state.champById.has(cid) || placedSet.has(cid)) continue;
+
+      const rawHex =
+        typeof entry === "object" && entry !== null ? (entry.hex_index ?? entry.hex ?? entry.slot) : null;
+      const idx = rawHex !== null && rawHex !== undefined && rawHex !== "" ? Number(rawHex) : -1;
+      const star = clampStarLevel(typeof entry === "object" && entry !== null ? entry.star : 2, 2);
+      const entryItems =
+        (typeof entry === "object" && Array.isArray(entry?.items) ? entry.items : null) ||
+        (Array.isArray(itemsMap[cid]) ? itemsMap[cid] : Array.isArray(itemsMap[rawCid]) ? itemsMap[rawCid] : []);
+
+      if (Number.isInteger(idx) && idx >= 0 && idx < BOARD_SIZE && !state.board[idx]) {
+        state.board[idx] = cid;
+        state.boardStars.set(cid, star);
+        if (entryItems.length) {
+          state.builderBoardItems.set(cid, entryItems.slice(0, 3));
+        }
+        placedSet.add(cid);
+      } else {
+        pendingAutoUnits.push({ cid, star, entryItems });
+      }
+    }
+
+    for (const item of pendingAutoUnits) {
+      if (placedSet.has(item.cid)) continue;
+      const slot = findOptimalEmptySlot(item.cid);
+      if (slot !== -1) {
+        state.board[slot] = item.cid;
+        state.boardStars.set(item.cid, item.star);
+        if (item.entryItems.length) {
+          state.builderBoardItems.set(item.cid, item.entryItems.slice(0, 3));
+        }
+        placedSet.add(item.cid);
+      }
+    }
+
+    const extraEmblems = Array.isArray(payload?.emblems) ? payload.emblems : [];
+    const emblemIds = [];
+    for (const eid of extraEmblems) {
+      if (eid && !emblemIds.includes(eid)) emblemIds.push(eid);
+    }
+    for (const [, its] of state.builderBoardItems.entries()) {
+      for (const iid of its) {
+        const itemObj = resolveItem(iid);
+        if (itemObj && (itemObj.category === "emblem" || /_Emblem$/i.test(itemObj.id))) {
+          if (!emblemIds.includes(itemObj.id)) emblemIds.push(itemObj.id);
+        }
+      }
+    }
+    if (emblemIds.length) {
+      state.boardEmblems = emblemIds.slice();
+      for (const eid of emblemIds) {
+        state.ownedItems.add(eid);
+      }
+    }
+
+    const targetLvl = Number(payload?.level) || placedSet.size || 8;
+    state.level = Math.min(10, Math.max(3, targetLvl));
+    if (dom.levelSelect) dom.levelSelect.value = String(state.level);
+
+    renderOwnedPickers();
+    onBoardChanged();
+    navigateTo("/builder");
+    showSyncToast(`Đã lắp "${compName}" (${placedSet.size} tướng kèm cấp sao & trang bị) lên bàn cờ 4×7!`);
+    if (window.innerWidth < 768) {
+      switchMobileTab("panelBoard");
+    }
+    return placedSet.size;
+  }
+
+  window.TFTStatsBridge = Object.freeze({
+    getState: () => state,
+    getAppBase: () => APP_BASE,
+    getApiBase: () => getLiveApiBase(),
+    isStaticMode: () => Boolean(state.staticMode || isStaticPagesHost()),
+    isCatalogReady: () => !state.isLoadingInitial && state.champions.length > 0,
+    resolveDataUrl: resolveDataUrlBridge,
+    resolveAssetUrl: resolveAssetUrlBridge,
+    escapeHtml,
+    foldSearch: normalizeText,
+    navigate: (path, opts) => navigateTo(path, opts),
+    routeHref,
+    openChampionModal: (champId, triggerEl = null) => openChampionModal(champId, triggerEl),
+    openAugmentModal: (augRef, triggerEl = null) => openAugmentModal(augRef, triggerEl),
+    showItemTooltip: (itemId, el) => showItemTooltip(itemId, el),
+    hideItemTooltip: (immediate = true) => hideItemTooltip(immediate),
+    showTraitTooltip: showTraitTooltipBridge,
+    hideTraitTooltip: (immediate = true) => hideTraitTooltip(immediate),
+    renderStaticHexBoardHtml: renderStaticHexBoardHtmlFromBridge,
+    openBoardInBuilder: openBoardInBuilderFromBridge,
+    showToast: (msg, durationMs) => showSyncToast(msg, durationMs),
+    getActiveRoute: () => state.activeRoute,
+    resolveChamp,
+    resolveItem,
+    resolveTrait,
+    getEntityIcons,
+  });
+
   syncStaticRouteLinks();
+  initNavDropdowns();
   initTft3dModels();
-  const initialRoute = parseRouteFromPath(extractRelativeRoutePath());
+  const initialRoute = parseRouteFromLocation();
   // Normalize root "/" cleanly to "/tier-list" in address bar without adding an extra history entry
   navigateTo(initialRoute.canonical, { replace: true, scrollTop: false });
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        window.dispatchEvent(
+          new CustomEvent("tft:route-change", {
+            detail: {
+              route: state.activeRoute,
+              path: window.location.pathname,
+              search: window.location.search || "",
+            },
+          })
+        );
+      },
+      { once: true }
+    );
+  }
   loadInitialData();
   window.setTimeout(syncNavTabIndicator, 80);
 })();

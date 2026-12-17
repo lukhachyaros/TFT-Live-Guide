@@ -45,8 +45,12 @@ from .schemas import (
     EmblemAdvisorRequest,
     EmblemAdvisorResponse,
     EmblemInfo,
+    ExplorerQueryRequest,
+    ExplorerQueryResponse,
     HealthResponse,
     Item,
+    ItemDetailResponse,
+    ItemStatsResponse,
     LiveMatchResponse,
     LiveSessionCreateRequest,
     LiveSessionCreateResponse,
@@ -61,11 +65,15 @@ from .schemas import (
     SuggestRequest,
     SuggestResponse,
     Trait,
+    TraitStatsResponse,
+    UnitDetailResponse,
+    UnitStatsResponse,
     UnlockPlannerRequest,
     UnlockPlannerResponse,
 )
 from .sources import AllSourcesUnavailableError, CompsBundle, CompsPipeline, create_pipeline
 from .static_data import StaticCatalog, norm_text
+from .stats_engine import StatsEngine, create_stats_engine
 from .suggest import suggest_comps
 
 log = logging.getLogger("tft")
@@ -196,16 +204,23 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     cfg = custom_settings or get_settings()
     configure_logging(cfg.log_level)
     local_pipeline = create_pipeline(cfg)
+    local_stats_engine = create_stats_engine(cfg)
 
     def _active_pipeline() -> CompsPipeline:
         if custom_settings is None and "pipeline" in globals():
             return globals()["pipeline"]
         return local_pipeline
 
+    def _active_stats_engine() -> StatsEngine:
+        if custom_settings is None and "stats_engine" in globals():
+            return globals()["stats_engine"]
+        return local_stats_engine
+
     @contextlib.asynccontextmanager
     async def lifespan(application: FastAPI):
         active = _active_pipeline()
         application.state.pipeline = active
+        application.state.stats_engine = _active_stats_engine()
         task: asyncio.Task[None] | None = None
         if _auto_sync_enabled(active.settings):
             task = asyncio.create_task(_live_sync_loop(active))
@@ -224,6 +239,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.pipeline = local_pipeline
+    application.state.stats_engine = local_stats_engine
 
     application.add_middleware(
         CORSMiddleware,
@@ -446,6 +462,98 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return build_unlock_planner_response(req, enriched_comps, catalog, patch=bundle.patch or catalog.patch)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @application.get("/api/stats/units", response_model=UnitStatsResponse)
+    async def get_stats_units(
+        rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = Query(default="diamond_plus"),
+        days: Literal[2, 7] = Query(default=2),
+        refresh: bool = Query(default=False),
+    ) -> UnitStatsResponse:
+        active = _active_pipeline()
+        engine = _active_stats_engine()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        enriched = enrich_comps(bundle.comps, catalog)
+        return await engine.get_unit_stats(catalog, enriched, rank=rank, days=days, force_refresh=refresh)
+
+    @application.get("/api/stats/units/{unit_id}", response_model=UnitDetailResponse)
+    async def get_stats_unit_detail(
+        unit_id: str,
+        rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = Query(default="diamond_plus"),
+        days: Literal[2, 7] = Query(default=2),
+    ) -> UnitDetailResponse:
+        active = _active_pipeline()
+        engine = _active_stats_engine()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        enriched = enrich_comps(bundle.comps, catalog)
+        try:
+            return await engine.fetch_unit_detail(unit_id, catalog, enriched, rank=rank, days=days)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @application.get("/api/stats/items", response_model=ItemStatsResponse)
+    async def get_stats_items(
+        rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = Query(default="diamond_plus"),
+        days: Literal[2, 7] = Query(default=2),
+        refresh: bool = Query(default=False),
+    ) -> ItemStatsResponse:
+        active = _active_pipeline()
+        engine = _active_stats_engine()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        enriched = enrich_comps(bundle.comps, catalog)
+        return await engine.get_item_stats(catalog, enriched, rank=rank, days=days, force_refresh=refresh)
+
+    @application.get("/api/stats/items/{item_id}", response_model=ItemDetailResponse)
+    async def get_stats_item_detail(
+        item_id: str,
+        rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = Query(default="diamond_plus"),
+        days: Literal[2, 7] = Query(default=2),
+    ) -> ItemDetailResponse:
+        active = _active_pipeline()
+        engine = _active_stats_engine()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        enriched = enrich_comps(bundle.comps, catalog)
+        try:
+            return await engine.fetch_item_detail(item_id, catalog, enriched, rank=rank, days=days)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @application.get("/api/stats/traits", response_model=TraitStatsResponse)
+    async def get_stats_traits(
+        rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = Query(default="diamond_plus"),
+        days: Literal[2, 7] = Query(default=2),
+        refresh: bool = Query(default=False),
+    ) -> TraitStatsResponse:
+        active = _active_pipeline()
+        engine = _active_stats_engine()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        enriched = enrich_comps(bundle.comps, catalog)
+        return await engine.get_trait_stats(catalog, enriched, rank=rank, days=days, force_refresh=refresh)
+
+    @application.post("/api/explorer/query", response_model=ExplorerQueryResponse)
+    async def post_explorer_query(req: ExplorerQueryRequest) -> ExplorerQueryResponse:
+        active = _active_pipeline()
+        engine = _active_stats_engine()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        enriched = enrich_comps(bundle.comps, catalog)
+        return await engine.query_explorer(req, catalog, enriched)
 
     @application.get("/api/player/search", response_model=list[PlayerSearchCandidate])
     async def search_players(
@@ -734,6 +842,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     @application.get("/tier-list", include_in_schema=False)
     @application.get("/tier-list/", include_in_schema=False)
+    @application.get("/units", include_in_schema=False)
+    @application.get("/units/", include_in_schema=False)
+    @application.get("/items", include_in_schema=False)
+    @application.get("/items/", include_in_schema=False)
+    @application.get("/traits", include_in_schema=False)
+    @application.get("/traits/", include_in_schema=False)
+    @application.get("/explorer", include_in_schema=False)
+    @application.get("/explorer/", include_in_schema=False)
     @application.get("/emblems", include_in_schema=False)
     @application.get("/emblems/", include_in_schema=False)
     @application.get("/unlocks", include_in_schema=False)
@@ -772,5 +888,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 settings = get_settings()
 app = create_app()
 pipeline: CompsPipeline = app.state.pipeline
+stats_engine: StatsEngine = app.state.stats_engine
 
-__all__ = ["app", "create_app", "pipeline", "settings"]
+__all__ = ["app", "create_app", "pipeline", "settings", "stats_engine"]

@@ -1135,6 +1135,362 @@ class UnlockPlannerResponse(BaseModel):
     plans: list[UnlockPlanCard] = Field(default_factory=list)
 
 
+class UnitStarStat(BaseModel):
+    """Per-star-level (1★/2★/3★) placement and pick share stats for a champion."""
+
+    games: int = 0
+    share: float = 0.0
+    rate: float = 0.0
+    avg_place: float = 4.5
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+
+
+class UnitTopItem(BaseModel):
+    """Top equipped item performance and delta on a specific champion."""
+
+    item_id: str
+    name: str
+    icon_url: str = ""
+    online_icon_url: str = ""
+    games: int = 0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+
+
+class UnitTopBuild(BaseModel):
+    """Top 3-item BiS build performance and delta on a specific champion."""
+
+    items: list[str] = Field(default_factory=list)
+    item_names: list[str] = Field(default_factory=list)
+    item_icons: list[str] = Field(default_factory=list)
+    games: int = 0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+
+
+class UnitBestPair(BaseModel):
+    """Best co-occurring champion partner for a unit."""
+
+    unit_id: str
+    name: str
+    cost: int = 1
+    icon_url: str = ""
+    online_icon_url: str = ""
+    games: int = 0
+    avg_place: float = 4.5
+    delta: float = 0.0
+
+
+class StatsCompRef(BaseModel):
+    """Compact reference to a meta composition featuring a unit or trait."""
+
+    id: str
+    name: str
+    tier: str = "A"
+    avg_placement: float = 4.5
+
+
+class UnitStatRow(BaseModel):
+    """Aggregated Set 19 champion statistical row for /units."""
+
+    id: str
+    name: str
+    name_vi: str = ""
+    name_en: str = ""
+    cost: int = 1
+    traits: list[str] = Field(default_factory=list)
+    trait_names: list[str] = Field(default_factory=list)
+    icon_url: str = ""
+    online_icon_url: str = ""
+    role: str = ""
+    role_vi: str = ""
+    damage_type: str = "magic"
+    is_unlockable: bool = False
+    has_stats: bool = True
+    games: int = 0
+    pick_rate: float = 0.0
+    play_pct: float = 0.0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+    star_stats: dict[str, UnitStarStat] = Field(default_factory=dict)
+    top_items: list[UnitTopItem] = Field(default_factory=list)
+    top_builds: list[UnitTopBuild] = Field(default_factory=list)
+    best_pairs: list[UnitBestPair] = Field(default_factory=list)
+    top_comps: list[StatsCompRef] = Field(default_factory=list)
+
+
+class UnitStatsResponse(BaseModel):
+    """Response payload for GET /api/stats/units and web/data/stats_units.json."""
+
+    set: int = 19
+    patch: str = ""
+    rank: str = "diamond_plus"
+    rank_label: str = "Kim Cương+"
+    days: int = 2
+    total_games: int = 0
+    updated_at: str = ""
+    units: list[UnitStatRow] = Field(default_factory=list)
+
+
+class UnitPositionCell(BaseModel):
+    """Hex cell placement frequency and combat win rate for a champion."""
+
+    cell: int
+    position: str
+    count: int = 0
+    win: int = 0
+    win_rate: float = 0.0
+
+
+class UnitDetailResponse(BaseModel):
+    """On-demand detailed unit breakdown returned by GET /api/stats/units/{unit_id}."""
+
+    unit_id: str
+    name: str
+    cost: int = 1
+    icon_url: str = ""
+    patch: str = ""
+    rank: str = "diamond_plus"
+    rank_label: str = "Kim Cương+"
+    days: int = 2
+    mode: Literal["live", "fallback"] = "live"
+    games: int = 0
+    avg_place: float = 4.5
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+    levels: dict[str, UnitStarStat] = Field(default_factory=dict)
+    items: list[UnitTopItem] = Field(default_factory=list)
+    builds: list[UnitTopBuild] = Field(default_factory=list)
+    position: list[UnitPositionCell] = Field(default_factory=list)
+
+
+class ItemHolderStat(BaseModel):
+    """Champion holder performance and baseline-adjusted delta for an item."""
+
+    unit_id: str
+    name: str
+    cost: int = 1
+    icon_url: str = ""
+    online_icon_url: str = ""
+    games: int = 0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+
+
+class ItemStatRow(BaseModel):
+    """Aggregated Set 19 item statistical row for /items."""
+
+    id: str
+    name: str
+    name_vi: str = ""
+    name_en: str = ""
+    category: str = "craftable"
+    icon_url: str = ""
+    online_icon_url: str = ""
+    components: list[str] = Field(default_factory=list)
+    component_icons: list[str] = Field(default_factory=list)
+    desc_vi: str = ""
+    stats: list[dict[str, Any]] = Field(default_factory=list)
+    has_stats: bool = False
+    games: int = 0
+    pick_rate: float = 0.0
+    play_pct: float = 0.0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    adj_delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+    best_holders: list[ItemHolderStat] = Field(default_factory=list)
+
+
+class ItemStatsResponse(BaseModel):
+    """Response payload for GET /api/stats/items and web/data/stats_items.json."""
+
+    set: int = 19
+    patch: str = ""
+    rank: str = "diamond_plus"
+    rank_label: str = "Kim Cương+"
+    days: int = 2
+    total_games: int = 0
+    updated_at: str = ""
+    items: list[ItemStatRow] = Field(default_factory=list)
+
+
+class ItemDetailResponse(BaseModel):
+    """On-demand detailed item holder breakdown returned by GET /api/stats/items/{item_id}."""
+
+    item_id: str
+    name: str
+    category: str = "craftable"
+    icon_url: str = ""
+    patch: str = ""
+    rank: str = "diamond_plus"
+    rank_label: str = "Kim Cương+"
+    days: int = 2
+    mode: Literal["live", "fallback"] = "live"
+    games: int = 0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    adj_delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+    best_holders: list[ItemHolderStat] = Field(default_factory=list)
+
+
+class TraitUnitRef(BaseModel):
+    """Compact champion reference belonging to a trait."""
+
+    id: str
+    name: str
+    cost: int = 1
+    icon_url: str = ""
+    online_icon_url: str = ""
+
+
+class TraitTierStatRow(BaseModel):
+    """Per-breakpoint statistical row for a Set 19 trait tier on /traits."""
+
+    key: str
+    trait_id: str
+    name: str
+    name_vi: str = ""
+    name_en: str = ""
+    icon_url: str = ""
+    online_icon_url: str = ""
+    tier_index: int = 1
+    min_units: int = 1
+    tier_label: str = ""
+    style: int = 1
+    is_unique: bool = False
+    has_emblem: bool = False
+    has_stats: bool = False
+    games: int = 0
+    pick_rate: float = 0.0
+    play_pct: float = 0.0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+    breakpoints: list[int] = Field(default_factory=list)
+    effect_desc: str = ""
+    units: list[TraitUnitRef] = Field(default_factory=list)
+    top_comps: list[StatsCompRef] = Field(default_factory=list)
+
+
+class TraitStatsResponse(BaseModel):
+    """Response payload for GET /api/stats/traits and web/data/stats_traits.json."""
+
+    set: int = 19
+    patch: str = ""
+    rank: str = "diamond_plus"
+    rank_label: str = "Kim Cương+"
+    days: int = 2
+    total_games: int = 0
+    updated_at: str = ""
+    tiers: list[TraitTierStatRow] = Field(default_factory=list)
+
+
+class ExplorerUnitItemFilter(BaseModel):
+    """Filter requiring or excluding a specific item equipped on a specific champion."""
+
+    unit_id: str = Field(..., min_length=1, max_length=80)
+    item_id: str = Field(..., min_length=1, max_length=80)
+
+
+class ExplorerTraitFilter(BaseModel):
+    """Filter requiring or excluding a trait (optionally pinned to a specific tier_index)."""
+
+    trait_id: str = Field(..., min_length=1, max_length=80)
+    tier_index: int | None = Field(default=None, ge=1, le=10)
+
+
+class ExplorerQueryRequest(BaseModel):
+    """Input payload for POST /api/explorer/query (unlimited include/exclude filters)."""
+
+    rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = "diamond_plus"
+    days: Literal[2, 7] = 2
+    include_units: list[str] = Field(default_factory=list, max_length=12)
+    exclude_units: list[str] = Field(default_factory=list, max_length=12)
+    include_items: list[str] = Field(default_factory=list, max_length=12)
+    exclude_items: list[str] = Field(default_factory=list, max_length=12)
+    include_unit_items: list[ExplorerUnitItemFilter] = Field(default_factory=list, max_length=12)
+    exclude_unit_items: list[ExplorerUnitItemFilter] = Field(default_factory=list, max_length=12)
+    include_traits: list[ExplorerTraitFilter] = Field(default_factory=list, max_length=12)
+    exclude_traits: list[ExplorerTraitFilter] = Field(default_factory=list, max_length=12)
+    level: int | None = Field(default=None, ge=4, le=11)
+    min_games: int = Field(default=0, ge=0, le=50000)
+    tab: Literal["units", "items", "traits", "unit_items", "unit_builds", "level"] = "units"
+
+
+class ExplorerSummary(BaseModel):
+    """Filtered cohort KPI summary returned by Explorer."""
+
+    games: int = 0
+    pick_rate: float = 0.0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+    avg_level: float | None = None
+
+
+class ExplorerRow(BaseModel):
+    """Single conditional breakdown row inside an Explorer tab."""
+
+    id: str
+    secondary_id: str | None = None
+    build_items: list[str] | None = None
+    build_item_names: list[str] | None = None
+    build_item_icons: list[str] | None = None
+    tier_index: int | None = None
+    min_units: int | None = None
+    style: int | None = None
+    name: str
+    sub_label: str | None = None
+    cost: int | None = None
+    category: str | None = None
+    icon_url: str = ""
+    online_icon_url: str = ""
+    secondary_icon_url: str | None = None
+    games: int = 0
+    pick_rate: float = 0.0
+    avg_place: float = 4.5
+    delta: float = 0.0
+    top4_rate: float = 50.0
+    win_rate: float = 12.5
+    places: list[int] = Field(default_factory=lambda: [0] * 8)
+
+
+class ExplorerQueryResponse(BaseModel):
+    """Response payload for POST /api/explorer/query."""
+
+    mode: Literal["live", "local_fallback"] = "live"
+    patch: str = ""
+    rank: str = "diamond_plus"
+    rank_label: str = "Kim Cương+"
+    days: int = 2
+    total_games: int = 0
+    baseline_avg: float = 4.5
+    summary: ExplorerSummary
+    tab: str = "units"
+    rows: list[ExplorerRow] = Field(default_factory=list)
+
+
 __all__ = [
     "Augment",
     "Champion",
@@ -1151,8 +1507,18 @@ __all__ = [
     "EmblemInfo",
     "EmblemSwapPlan",
     "EmblemTraitProgress",
+    "ExplorerQueryRequest",
+    "ExplorerQueryResponse",
+    "ExplorerRow",
+    "ExplorerSummary",
+    "ExplorerTraitFilter",
+    "ExplorerUnitItemFilter",
     "HealthResponse",
     "Item",
+    "ItemDetailResponse",
+    "ItemHolderStat",
+    "ItemStatRow",
+    "ItemStatsResponse",
     "LevelStep",
     "LiveLobbyContestedComp",
     "LiveLobbyContestedUnit",
@@ -1176,11 +1542,23 @@ __all__ = [
     "RadarAxisGrade",
     "RatingPoint",
     "SourceStatus",
+    "StatsCompRef",
     "SuggestRequest",
     "SuggestResponse",
     "SuggestedComp",
     "Trait",
     "TraitEffect",
+    "TraitStatsResponse",
+    "TraitTierStatRow",
+    "TraitUnitRef",
+    "UnitBestPair",
+    "UnitDetailResponse",
+    "UnitPositionCell",
+    "UnitStarStat",
+    "UnitStatRow",
+    "UnitStatsResponse",
+    "UnitTopBuild",
+    "UnitTopItem",
     "UnlockPlanCard",
     "UnlockPlannerRequest",
     "UnlockPlannerResponse",
