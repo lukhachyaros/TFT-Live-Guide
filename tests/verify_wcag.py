@@ -26,6 +26,9 @@ SVG_NS_URL = "http://www.w3.org/2000/svg"
 ALLOWED_JS_API_PREFIXES = (
     "https://api.metatft.com/public/profile/",
     "https://api.metatft.com/public/search/",
+    "https://matches3.metatft.com/",
+    "https://matches2.metatft.com/",
+    "https://matches1.metatft.com/",
     "https://ddragon.leagueoflegends.com/",
     "https://data.metatft.com/",
     "https://cdn.metatft.com/",

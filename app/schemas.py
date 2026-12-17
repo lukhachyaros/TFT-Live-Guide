@@ -409,6 +409,7 @@ class PlayerMatch(BaseModel):
     round_label: str = ""
     gold_left: int = 0
     damage_dealt: int = 0
+    players_eliminated: int = 0
     duration_seconds: int = 0
     queue_id: int = 1100
     queue_name: str = "Xếp hạng"
@@ -417,6 +418,8 @@ class PlayerMatch(BaseModel):
     avg_star: float = 1.0
     player_rating: str = ""
     player_rating_numeric: int | None = None
+    lobby_avg_rating: str = ""
+    match_data_shard: str = ""
     matched_comp_id: str | None = None
     matched_comp_name: str | None = None
     bis_alignment: float | None = None
@@ -424,6 +427,59 @@ class PlayerMatch(BaseModel):
     traits: list[MatchTrait] = Field(default_factory=list)
     augments: list[str] = Field(default_factory=list)
     augment_ids: list[str] = Field(default_factory=list)
+
+
+class MatchLobbyParticipant(BaseModel):
+    """Full participant row (Top 1 to Top 8) inside a detailed match breakdown."""
+
+    placement: int
+    puuid: str = ""
+    riot_id: str
+    game_name: str
+    tag_line: str = ""
+    region: str = "vn"
+    profile_icon_id: int = 29
+    profile_icon_url: str = ""
+    summoner_level: int = 0
+    rank_text: str = ""
+    rank_tier: str = ""
+    rank_icon_url: str = ""
+    is_focused_player: bool = False
+    level: int = 7
+    last_round: int = 0
+    round_label: str = ""
+    time_eliminated: int = 0
+    time_label: str = ""
+    gold_left: int = 0
+    damage_dealt: int = 0
+    players_eliminated: int = 0
+    team_cost: int = 0
+    avg_star: float = 1.0
+    matched_comp_id: str | None = None
+    matched_comp_name: str | None = None
+    bis_alignment: float | None = None
+    team_planner_code: str = ""
+    units: list[MatchUnit] = Field(default_factory=list)
+    traits: list[MatchTrait] = Field(default_factory=list)
+    augments: list[str] = Field(default_factory=list)
+    augment_ids: list[str] = Field(default_factory=list)
+
+
+class MatchDetailResponse(BaseModel):
+    """Full 8-player (Top 1 to Top 8) detailed match lobby breakdown."""
+
+    match_id: str
+    region: str = "vn"
+    patch: str = ""
+    queue_id: int = 1100
+    queue_name: str = "Xếp hạng"
+    played_at: str = ""
+    duration_seconds: int = 0
+    duration_label: str = ""
+    lobby_avg_rating: str = ""
+    avg_team_cost: float = 0.0
+    max_round_label: str = ""
+    participants: list[MatchLobbyParticipant] = Field(default_factory=list)
 
 
 class PlaystyleMetric(BaseModel):
@@ -619,6 +675,8 @@ __all__ = [
     "HealthResponse",
     "Item",
     "LevelStep",
+    "MatchDetailResponse",
+    "MatchLobbyParticipant",
     "MatchTrait",
     "MatchUnit",
     "MostPlayedEntry",

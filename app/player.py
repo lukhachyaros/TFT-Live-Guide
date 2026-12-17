@@ -25,6 +25,8 @@ from .knowledge_base import (
 from .schemas import (
     CoachingTip,
     Comp,
+    MatchDetailResponse,
+    MatchLobbyParticipant,
     MatchTrait,
     MatchUnit,
     MostPlayedEntry,
@@ -44,6 +46,13 @@ log = logging.getLogger("tft.player")
 _NEXT_F_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
 _NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
 _TRAILING_TIER_RE = re.compile(r"_(\d+)$")
+_VALID_MATCH_ID_RE = re.compile(r"^[A-Za-z0-9]{2,8}_\d{5,16}$")
+_VALID_MATCH_DATA_URL_RE = re.compile(
+    r"^https://matches(\d*)\.metatft\.com/[A-Za-z0-9]{2,8}_\d{5,16}\.json$"
+)
+_MATCH_DETAIL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_MATCH_DETAIL_CACHE_TTL_SEC = 900.0
+_MATCH_DETAIL_CACHE_MAX = 120
 
 REGION_MAP: dict[str, tuple[str, str]] = {
     "vn": ("vn", "VN2"),
@@ -504,7 +513,7 @@ def _parse_rating_text(rating_text: str | None) -> tuple[str | None, str | None,
         return None, None, 0
     m = re.match(
         r"^(IRON|BRONZE|SILVER|GOLD|PLATINUM|EMERALD|DIAMOND|MASTER|GRANDMASTER|CHALLENGER)"
-        r"(?:\s+(I|II|III|IV))?(?:\s+(-?\d+)\s*LP)?",
+        r"(?:\s+(IV|III|II|I)(?=\s|$))?(?:\s+(-?\d+)\s*LP)?",
         text.upper(),
     )
     if not m:
@@ -718,12 +727,15 @@ def _normalize_raw_matches_and_ranks(
                 "last_round": int(m.get("lastRound") or 0),
                 "gold_left": int(m.get("goldLeft") or 0),
                 "damage_dealt": int(m.get("damage") or 0),
+                "players_eliminated": int(m.get("playersEliminated") or 0),
                 "duration_seconds": int(round(float(m.get("durationSeconds") or 0))),
                 "queue_id": q_id,
                 "queue_name": _QUEUE_ID_LABELS.get(q_id, q_name),
                 "patch": str(m.get("version") or ""),
                 "player_rating": "",
                 "player_rating_numeric": None,
+                "lobby_avg_rating": "",
+                "match_data_shard": "",
                 "units": units_parsed,
                 "traits": traits_parsed,
                 "augments": [str(a) for a in (m.get("augments") or []) if a],
@@ -796,6 +808,11 @@ def _normalize_raw_matches_and_ranks(
                 if summary.get("player_rating_numeric") is not None
                 else None
             )
+            raw_m_url = str(m.get("match_data_url") or "").strip()
+            shard_m = _VALID_MATCH_DATA_URL_RE.match(raw_m_url)
+            safe_shard = shard_m.group(1) if shard_m else ""
+            lobby_avg = _localize_rating_text(str(m.get("avg_rating") or ""))
+            mt_elims = int(summary.get("players_eliminated") or 0)
             if mid in matches_by_id:
                 existing = matches_by_id[mid]
                 existing["queue_id"] = q_id
@@ -804,6 +821,12 @@ def _normalize_raw_matches_and_ranks(
                     existing["player_rating"] = p_rating
                 if p_rating_num is not None:
                     existing["player_rating_numeric"] = p_rating_num
+                if lobby_avg:
+                    existing["lobby_avg_rating"] = lobby_avg
+                if safe_shard:
+                    existing["match_data_shard"] = safe_shard
+                if mt_elims > existing.get("players_eliminated", 0):
+                    existing["players_eliminated"] = mt_elims
                 if mt_units:
                     # MetaTFT reliably gives exact unit star tiers (1..3)
                     mt_star_by_key = {}
@@ -824,12 +847,15 @@ def _normalize_raw_matches_and_ranks(
                     "last_round": int(summary.get("last_round") or 0),
                     "gold_left": 0,
                     "damage_dealt": int(summary.get("total_damage_to_players") or 0),
+                    "players_eliminated": mt_elims,
                     "duration_seconds": int(round(float(m.get("game_duration") or summary.get("time_eliminated") or 0))),
                     "queue_id": q_id,
                     "queue_name": _QUEUE_ID_LABELS.get(q_id, "Xếp hạng"),
                     "patch": str(m.get("patch") or ""),
                     "player_rating": p_rating,
                     "player_rating_numeric": p_rating_num,
+                    "lobby_avg_rating": lobby_avg,
+                    "match_data_shard": safe_shard,
                     "units": mt_units,
                     "traits": mt_traits,
                     "augments": mt_augs,
@@ -1444,6 +1470,7 @@ async def build_player_analysis(
                 round_label=_format_tft_round(last_rnd),
                 gold_left=int(rm.get("gold_left") or 0),
                 damage_dealt=int(rm.get("damage_dealt") or 0),
+                players_eliminated=int(rm.get("players_eliminated") or 0),
                 duration_seconds=int(round(float(rm.get("duration_seconds") or 0))),
                 queue_id=q_id,
                 queue_name=q_name,
@@ -1452,6 +1479,8 @@ async def build_player_analysis(
                 avg_star=avg_star_match,
                 player_rating=str(rm.get("player_rating") or ""),
                 player_rating_numeric=rm.get("player_rating_numeric"),
+                lobby_avg_rating=str(rm.get("lobby_avg_rating") or ""),
+                match_data_shard=str(rm.get("match_data_shard") or ""),
                 matched_comp_id=matched_comp.id if matched_comp else None,
                 matched_comp_name=matched_comp.name if matched_comp else None,
                 bis_alignment=bis_align,
@@ -2398,13 +2427,398 @@ async def build_player_analysis(
     )
 
 
+def _format_duration_mmss(seconds: int | float | None) -> str:
+    """Format duration seconds as MM:SS."""
+    if not seconds:
+        return "—"
+    total = max(0, int(round(float(seconds))))
+    mins, secs = divmod(total, 60)
+    return f"{mins}:{secs:02d}"
+
+
+def _localize_rating_text(rating_text: str | None) -> str:
+    """Translate Riot tier string like 'GOLD I 66 LP' into Vietnamese 'Vàng I · 66 LP'."""
+    if not rating_text:
+        return ""
+    tier, div, lp = _parse_rating_text(rating_text)
+    if not tier:
+        return rating_text.strip()
+    vi_tier = _TIER_TIERS_VI.get(tier.upper(), tier.title())
+    parts = [vi_tier]
+    if div:
+        parts.append(div)
+    base = " ".join(parts)
+    return f"{base} · {lp} LP" if lp > 0 or "LP" in rating_text.upper() else base
+
+
+def _region_code_from_match_or_server(raw_server: str | None, fallback: str = "vn") -> str:
+    """Normalize a Riot server prefix (e.g. VN2, KR, NA1) into a short region slug."""
+    if raw_server:
+        key = raw_server.strip().lower().split("_")[0]
+        if key in REGION_MAP:
+            return REGION_MAP[key][0]
+    fb = (fallback or "vn").strip().lower()
+    return REGION_MAP.get(fb, ("vn", "VN2"))[0]
+
+
+async def fetch_raw_match_detail(
+    match_id: str,
+    *,
+    match_data_shard: str = "",
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Fetch full 8-player Riot Match v5 JSON for a Set 19 match with strict shard allowlist & TTL cache."""
+    clean_id = (match_id or "").strip()
+    if not _VALID_MATCH_ID_RE.match(clean_id):
+        raise ValueError(f"Mã trận đấu không hợp lệ: '{match_id}'")
+
+    now = time.monotonic()
+    cached = _MATCH_DETAIL_CACHE.get(clean_id)
+    if cached and (now - cached[0]) < _MATCH_DETAIL_CACHE_TTL_SEC:
+        return cached[1]
+
+    candidate_urls: list[str] = []
+    clean_shard = (match_data_shard or "").strip()
+    shard_order: list[str] = []
+    if clean_shard in {"1", "2", "3"}:
+        shard_order.append(clean_shard)
+    for host_num in ("3", "2", "1", ""):
+        if host_num not in shard_order:
+            shard_order.append(host_num)
+    for host_num in shard_order:
+        candidate_urls.append(f"https://matches{host_num}.metatft.com/{clean_id}.json")
+
+    cfg = settings or get_settings()
+    last_err: Exception | None = None
+    async with PoliteHttpClient(
+        timeout=min(cfg.source_timeout_seconds, 12.0),
+        max_retries=1,
+    ) as client:
+        for url in candidate_urls:
+            try:
+                payload = await client.get_json(url)
+                if isinstance(payload, dict) and isinstance(payload.get("info"), dict):
+                    if len(_MATCH_DETAIL_CACHE) >= _MATCH_DETAIL_CACHE_MAX:
+                        oldest_key = min(_MATCH_DETAIL_CACHE, key=lambda k: _MATCH_DETAIL_CACHE[k][0])
+                        _MATCH_DETAIL_CACHE.pop(oldest_key, None)
+                    _MATCH_DETAIL_CACHE[clean_id] = (now, payload)
+                    return payload
+            except UpstreamHttpError as exc:
+                last_err = exc
+                if exc.status_code == 404:
+                    continue
+            except Exception as exc:
+                last_err = exc
+                continue
+
+    if isinstance(last_err, UpstreamHttpError) and last_err.status_code == 404:
+        raise PlayerNotFoundError(f"Không tìm thấy dữ liệu chi tiết cho trận đấu {clean_id}.")
+    raise PlayerLookupUnavailableError(f"Không thể tải chi tiết trận đấu {clean_id} lúc này.")
+
+
+def build_match_detail_response(
+    match_id: str,
+    raw_match: dict[str, Any],
+    comps: list[Comp],
+    catalog: StaticCatalog,
+    *,
+    region: str = "vn",
+    focus_riot_id: str = "",
+) -> MatchDetailResponse:
+    """Normalize an 8-player match payload into Top 1..8 MatchDetailResponse with authentic Set 19 assets."""
+    info = raw_match.get("info") if isinstance(raw_match.get("info"), dict) else {}
+    meta_extra = raw_match.get("_metatft") if isinstance(raw_match.get("_metatft"), dict) else {}
+
+    pinfo_by_puuid: dict[str, dict[str, Any]] = {}
+    for pi in meta_extra.get("participant_info") or []:
+        if isinstance(pi, dict) and pi.get("puuid"):
+            pinfo_by_puuid[str(pi["puuid"])] = pi
+
+    focus_norm = focus_riot_id.strip().lower()
+    default_region = _region_code_from_match_or_server(match_id, fallback=region)
+
+    participants_out: list[MatchLobbyParticipant] = []
+    rating_nums: list[int] = []
+    max_last_round = 0
+
+    raw_parts = info.get("participants") or []
+    for rp in raw_parts:
+        if not isinstance(rp, dict):
+            continue
+        puuid = str(rp.get("puuid") or "")
+        pinfo = pinfo_by_puuid.get(puuid) or {}
+
+        g_name = str(rp.get("riotIdGameName") or "").strip()
+        t_line = str(rp.get("riotIdTagline") or "").strip()
+        if not g_name and pinfo.get("riot_id"):
+            full_r = str(pinfo["riot_id"])
+            if "#" in full_r:
+                g_name, t_line = full_r.split("#", 1)
+            else:
+                g_name = full_r
+        if not g_name:
+            g_name = "Người chơi"
+        riot_id_full = f"{g_name}#{t_line}" if t_line else g_name
+
+        p_region = _region_code_from_match_or_server(
+            str(pinfo.get("summoner_region") or ""),
+            fallback=default_region,
+        )
+        icon_id = int(pinfo.get("profile_icon_id") or 29)
+        s_level = int(pinfo.get("summoner_level") or 0)
+
+        ranked_obj = pinfo.get("ranked") if isinstance(pinfo.get("ranked"), dict) else {}
+        raw_r_text = str(ranked_obj.get("rating_text") or "")
+        r_tier, _, _ = _parse_rating_text(raw_r_text)
+        r_text_vi = _localize_rating_text(raw_r_text)
+        if ranked_obj.get("rating_numeric") is not None:
+            try:
+                rating_nums.append(int(ranked_obj["rating_numeric"]))
+            except (TypeError, ValueError):
+                pass
+
+        units_out: list[MatchUnit] = []
+        unit_ids: list[str] = []
+        unit_items_by_id: dict[str, list[str]] = {}
+        team_cost = 0
+        star_sum = 0
+
+        for ru in rp.get("units") or []:
+            if not isinstance(ru, dict):
+                continue
+            raw_cid = str(ru.get("character_id") or ru.get("key") or "")
+            champ = catalog.resolve_champion(raw_cid) or (
+                catalog.resolve_champion(str(ru.get("name") or "")) if ru.get("name") else None
+            )
+            cid = champ.id if champ else raw_cid
+            if not cid:
+                continue
+            cname = champ.name if champ else str(ru.get("name") or cid)
+            ccost = champ.cost if champ else max(1, int(ru.get("rarity") or 0) + 1)
+            cicon = champ.icon_url if champ else ""
+            conline = champ.online_icon_url if champ else ""
+            star = max(1, min(3, int(ru.get("tier") or ru.get("star") or 1)))
+            mult = 1 if star == 1 else (3 if star == 2 else 9)
+            team_cost += ccost * mult
+            star_sum += star
+
+            item_ids: list[str] = []
+            item_names: list[str] = []
+            item_icons: list[str] = []
+            item_online_icons: list[str] = []
+            for raw_item in ru.get("itemNames") or ru.get("items") or []:
+                it = catalog.resolve_item(str(raw_item))
+                if it is not None:
+                    item_ids.append(it.id)
+                    item_names.append(it.name)
+                    item_icons.append(it.icon_url)
+                    item_online_icons.append(it.online_icon_url)
+                elif raw_item:
+                    item_ids.append(str(raw_item))
+                    item_names.append(str(raw_item))
+                    item_icons.append("")
+                    item_online_icons.append("")
+
+            if cid not in unit_ids:
+                unit_ids.append(cid)
+            if item_ids:
+                unit_items_by_id[cid] = item_ids
+
+            units_out.append(
+                MatchUnit(
+                    id=cid,
+                    name=cname,
+                    cost=ccost,
+                    star=star,
+                    icon_url=cicon,
+                    online_icon_url=conline,
+                    items=item_ids,
+                    item_names=item_names,
+                    item_icons=item_icons,
+                    item_online_icons=item_online_icons,
+                )
+            )
+
+        # Sort units cleanly: highest star & cost & itemized first
+        units_out.sort(key=lambda u: (-len(u.items), -u.cost, -u.star, u.name))
+        avg_star = round(star_sum / len(units_out), 2) if units_out else 1.0
+
+        # Active traits via StaticCatalog (plus fallback to raw participant traits)
+        computed_traits = catalog.compute_traits(unit_ids)
+        traits_out: list[MatchTrait] = []
+        if computed_traits:
+            for tr in computed_traits:
+                if tr.active_breakpoint is not None:
+                    style = (
+                        3
+                        if tr.breakpoints and tr.active_breakpoint >= tr.breakpoints[-1]
+                        else (2 if len(tr.breakpoints) >= 2 and tr.active_breakpoint >= tr.breakpoints[1] else 1)
+                    )
+                    traits_out.append(
+                        MatchTrait(
+                            id=tr.id,
+                            name=tr.name,
+                            count=tr.count,
+                            style=style,
+                            icon_url=tr.icon_url,
+                            online_icon_url=tr.online_icon_url,
+                        )
+                    )
+        if not traits_out:
+            for rtr in rp.get("traits") or []:
+                if not isinstance(rtr, dict) or int(rtr.get("tier_current") or 0) <= 0:
+                    continue
+                t_obj = catalog.resolve_trait(str(rtr.get("name") or ""))
+                traits_out.append(
+                    MatchTrait(
+                        id=t_obj.id if t_obj else str(rtr.get("name") or ""),
+                        name=t_obj.name if t_obj else str(rtr.get("name") or ""),
+                        count=int(rtr.get("num_units") or 1),
+                        style=int(rtr.get("style") or rtr.get("tier_current") or 1),
+                        icon_url=t_obj.icon_url if t_obj else "",
+                        online_icon_url=t_obj.online_icon_url if t_obj else "",
+                    )
+                )
+        traits_out.sort(key=lambda t: (-t.style, -t.count, t.name))
+
+        augments_resolved: list[str] = []
+        augment_ids_resolved: list[str] = []
+        for raw_aug in rp.get("augments") or []:
+            aug_obj = catalog.resolve_augment_obj(str(raw_aug)) if hasattr(catalog, "resolve_augment_obj") else None
+            if aug_obj is not None:
+                augments_resolved.append(aug_obj.name)
+                augment_ids_resolved.append(aug_obj.id)
+            elif raw_aug:
+                augments_resolved.append(catalog.resolve_augment(str(raw_aug)))
+                augment_ids_resolved.append(str(raw_aug))
+
+        matched_comp, bis_align = _match_game_to_comp(unit_ids, unit_items_by_id, comps, catalog)
+        last_rnd = int(rp.get("last_round") or 0)
+        max_last_round = max(max_last_round, last_rnd)
+        time_elim = int(round(float(rp.get("time_eliminated") or 0)))
+
+        is_focus = False
+        if focus_norm:
+            if riot_id_full.lower() == focus_norm or g_name.lower() == focus_norm:
+                is_focus = True
+
+        participants_out.append(
+            MatchLobbyParticipant(
+                placement=max(1, min(8, int(rp.get("placement") or 8))),
+                puuid=puuid,
+                riot_id=riot_id_full,
+                game_name=g_name,
+                tag_line=t_line,
+                region=p_region,
+                profile_icon_id=icon_id,
+                profile_icon_url=_profile_icon_url(icon_id),
+                summoner_level=s_level,
+                rank_text=r_text_vi,
+                rank_tier=r_tier or "",
+                rank_icon_url=_rank_icon_url(r_tier),
+                is_focused_player=is_focus,
+                level=int(rp.get("level") or 7),
+                last_round=last_rnd,
+                round_label=_format_tft_round(last_rnd),
+                time_eliminated=time_elim,
+                time_label=_format_duration_mmss(time_elim),
+                gold_left=int(rp.get("gold_left") or 0),
+                damage_dealt=int(rp.get("total_damage_to_players") or 0),
+                players_eliminated=int(rp.get("players_eliminated") or 0),
+                team_cost=team_cost,
+                avg_star=avg_star,
+                matched_comp_id=matched_comp.id if matched_comp else None,
+                matched_comp_name=matched_comp.name if matched_comp else None,
+                bis_alignment=bis_align,
+                team_planner_code=catalog.build_team_planner_code(unit_ids),
+                units=units_out,
+                traits=traits_out[:8],
+                augments=augments_resolved,
+                augment_ids=augment_ids_resolved,
+            )
+        )
+
+    participants_out.sort(key=lambda pt: (pt.placement, -pt.last_round, -pt.team_cost))
+
+    # Derive lobby average rank text from median ranked participant if available
+    lobby_avg_rating = ""
+    if rating_nums:
+        avg_r = sum(rating_nums) / len(rating_nums)
+        # Pick participant whose rating_numeric is closest to the lobby mean
+        best_r_text = ""
+        best_diff = 1e9
+        for pi in pinfo_by_puuid.values():
+            rk = pi.get("ranked") if isinstance(pi.get("ranked"), dict) else {}
+            if rk.get("rating_numeric") is not None and rk.get("rating_text"):
+                diff = abs(int(rk["rating_numeric"]) - avg_r)
+                if diff < best_diff:
+                    best_diff = diff
+                    best_r_text = str(rk["rating_text"])
+        if best_r_text:
+            lobby_avg_rating = _localize_rating_text(best_r_text)
+
+    q_id = int(info.get("queue_id") or info.get("queueId") or 1100)
+    duration_sec = int(round(float(info.get("game_length") or 0)))
+    if not duration_sec and participants_out:
+        duration_sec = max(pt.time_eliminated for pt in participants_out)
+    avg_cost = (
+        round(sum(pt.team_cost for pt in participants_out) / len(participants_out), 1)
+        if participants_out
+        else 0.0
+    )
+
+    return MatchDetailResponse(
+        match_id=match_id,
+        region=default_region,
+        patch=str(meta_extra.get("patch") or catalog.patch or ""),
+        queue_id=q_id,
+        queue_name=_QUEUE_ID_LABELS.get(q_id, "Xếp hạng"),
+        played_at=_timestamp_to_iso(info.get("game_datetime") or info.get("gameCreation")),
+        duration_seconds=duration_sec,
+        duration_label=_format_duration_mmss(duration_sec),
+        lobby_avg_rating=lobby_avg_rating,
+        avg_team_cost=avg_cost,
+        max_round_label=_format_tft_round(max_last_round) if max_last_round else "",
+        participants=participants_out,
+    )
+
+
+async def fetch_and_build_match_detail(
+    match_id: str,
+    comps: list[Comp],
+    catalog: StaticCatalog,
+    *,
+    region: str = "vn",
+    focus_riot_id: str = "",
+    match_data_shard: str = "",
+    settings: Settings | None = None,
+) -> MatchDetailResponse:
+    """Fetch and normalize full 8-player (Top 1..8) match breakdown."""
+    raw = await fetch_raw_match_detail(
+        match_id,
+        match_data_shard=match_data_shard,
+        settings=settings,
+    )
+    return build_match_detail_response(
+        match_id,
+        raw,
+        comps,
+        catalog,
+        region=region,
+        focus_riot_id=focus_riot_id,
+    )
+
+
 __all__ = [
     "AUTO_REGION_ORDER",
     "PlayerLookupUnavailableError",
     "PlayerNotFoundError",
     "REGION_MAP",
+    "build_match_detail_response",
     "build_player_analysis",
+    "fetch_and_build_match_detail",
     "fetch_player_raw",
+    "fetch_raw_match_detail",
     "normalize_region",
     "parse_riot_id",
     "search_players_by_name",

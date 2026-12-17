@@ -385,6 +385,10 @@
     playerSelectedRadarAxis: "flexibility",
     playerMatchesVisible: 15,
     playerHighlightedMatchId: null,
+    matchDetailCache: new Map(),
+    expandedMatchIds: new Set(),
+    matchDetailLoadingIds: new Set(),
+    matchDetailErrors: new Map(),
   };
 
   let suggestTimer = null;
@@ -557,7 +561,6 @@
     playerDetailStatsCard: document.getElementById("playerDetailStatsCard"),
     playerAiPlaybookCard: document.getElementById("playerAiPlaybookCard"),
     playerTipsCard: document.getElementById("playerTipsCard"),
-    playerRecsCard: document.getElementById("playerRecsCard"),
     playerMatchesCard: document.getElementById("playerMatchesCard"),
   };
 
@@ -10327,6 +10330,7 @@
           round_label: formatTftRoundClient(lastRound),
           gold_left: 0,
           damage_dealt: Number(summary.total_damage_to_players || 0),
+          players_eliminated: Number(summary.players_eliminated || 0),
           duration_seconds: Math.round(Number(m.game_duration || summary.time_eliminated || 0)),
           queue_id: qId,
           queue_name: PLAYER_QUEUE_LABELS[qId] || "Xếp hạng",
@@ -10335,6 +10339,8 @@
           avg_star: avgStar,
           player_rating: String(summary.player_rating || ""),
           player_rating_numeric: summary.player_rating_numeric != null ? Number(summary.player_rating_numeric) : null,
+          lobby_avg_rating: localizeRatingTextClient(m.avg_rating || ""),
+          match_data_shard: (String(m.match_data_url || "").match(/matches(\d*)\./) || [])[1] || "",
           matched_comp_id: matchedComp ? matchedComp.id : null,
           matched_comp_name: matchedComp ? matchedComp.name : null,
           bis_alignment: bisAlign,
@@ -10481,7 +10487,10 @@
 
     const ranks = [];
     if (ranked.rating_text || totalGames > 0) {
-      const rm = String(ranked.rating_text || "").match(/^([A-Z]+)(?:\s+(I|II|III|IV))?(?:\s+(-?\d+)\s*LP)?/);
+      const rm = String(ranked.rating_text || "")
+        .trim()
+        .toUpperCase()
+        .match(/^([A-Z]+)(?:\s+(IV|III|II|I)(?=\s|$))?(?:\s+(-?\d+)\s*LP)?/);
       ranks.push({
         queue_type: "RANKED_TFT",
         queue_label: "Xếp hạng Đơn/Đôi",
@@ -12327,7 +12336,7 @@
     // Band 4: Illustrated AI Coaching & Flex Playbook
     renderAiPlaybookCard(p, view);
 
-    // Band 5A: Coaching Tips
+    // Band 5: Full-Width Personalized Coaching Tips (Generic Comps Recs Removed)
     const tipsHtml = (p.coaching_tips || [])
       .map(
         (tip) => `
@@ -12341,76 +12350,17 @@
       `
       )
       .join("");
-    dom.playerTipsCard.innerHTML = `
-      <h3 class="coach-card-title">
-        <span>Nhận Xét &amp; Hành Động Cải Thiện</span>
-        <span class="panel-meta">${(p.coaching_tips || []).length} nhận xét</span>
-      </h3>
-      ${tipsHtml}
-    `;
+    if (dom.playerTipsCard) {
+      dom.playerTipsCard.innerHTML = `
+        <h3 class="coach-card-title">
+          <span>Nhận Xét &amp; Hành Động Cải Thiện</span>
+          <span class="panel-meta">${(p.coaching_tips || []).length} nhận xét</span>
+        </h3>
+        <div class="coach-tips-grid">${tipsHtml}</div>
+      `;
+    }
 
-    // Band 5B: Personalized Comps Recommendations
-    const recsHtml = (p.recommended_comps || [])
-      .map((rec) => {
-        const comp = rec.comp;
-        const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
-        const miniUnits = (comp.champions || [])
-          .slice(0, 6)
-          .map((cid) => {
-            const ch = resolveChamp(cid);
-            if (!ch) return "";
-            const ic = getEntityIcons(ch, "champions", ch.id);
-            return `<img class="rec-mini-avatar ${costClass(ch.cost)}" src="${escapeHtml(ic.src)}" alt="${escapeHtml(champDisplayName(ch))}" title="${escapeHtml(champDisplayName(ch))}" width="26" height="26" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
-          })
-          .join("");
-        return `
-          <div class="player-rec-item">
-            <div class="player-rec-top">
-              <div class="comp-title-wrap">
-                <span class="tier-badge ${tierClass(comp.tier)}">${escapeHtml(comp.tier)}</span>
-                <a href="${escapeHtml(routeHref(compRoute))}" data-route="${escapeHtml(compRoute)}" class="ta-comp-link">${escapeHtml(comp.name)}</a>
-              </div>
-              <span class="rec-cat-pill">${escapeHtml(rec.category_label)} · ${Math.round(rec.fit_score)}%</span>
-            </div>
-            ${miniUnits ? `<div class="rec-mini-strip">${miniUnits}</div>` : ""}
-            <p class="rec-rationale">${escapeHtml(rec.rationale)}</p>
-            <div class="comp-actions">
-              <button
-                type="button"
-                class="btn btn-sm btn-team-code"
-                data-copy-team-code-comp="${escapeHtml(comp.id)}"
-                aria-label="Sao chép mã Team Planner đội hình ${escapeHtml(comp.name)}"
-                title="Sao chép mã Team Planner (dán thẳng vào game TFT)"
-              >
-                Mã Team
-              </button>
-              <button
-                type="button"
-                class="btn btn-sm"
-                data-coach-preview="${escapeHtml(comp.id)}"
-                aria-label="Lắp thử đội hình ${escapeHtml(comp.name)} lên bàn cờ"
-              >
-                Lắp thử lên bàn cờ
-              </button>
-              <a
-                href="${escapeHtml(routeHref(compRoute))}"
-                data-route="${escapeHtml(compRoute)}"
-                class="btn btn-sm btn-primary"
-                aria-label="Mở trang hướng dẫn chi tiết đội hình ${escapeHtml(comp.name)}"
-              >
-                Chi tiết →
-              </a>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-    dom.playerRecsCard.innerHTML = `
-      <h3 class="coach-card-title"><span>Đội Hình Phù Hợp Lối Chơi Của Bạn</span></h3>
-      ${recsHtml || '<div class="empty-state"><span>Chưa có đề xuất đội hình.</span></div>'}
-    `;
-
-    // Band 6: Full Match History (filtered by Queue Tab + Load More)
+    // Band 6: Full Match History with Expandable Top 1-8 Lobby Details
     const filteredMatches = view.matches;
     const visLimit = state.playerMatchesVisible || 15;
     const shownMatches = filteredMatches.slice(0, visLimit);
@@ -12422,6 +12372,7 @@
             const origIdx = allMatchesRef.indexOf(m);
             const pCls = placementBadgeClass(m.placement);
             const isHighlighted = state.playerHighlightedMatchId && state.playerHighlightedMatchId === m.id;
+            const isExpanded = state.expandedMatchIds.has(m.id);
             const augIds = Array.isArray(m.augment_ids) ? m.augment_ids : [];
             const augLabels = Array.isArray(m.augments) ? m.augments : [];
             const augCount = Math.max(augIds.length, augLabels.length);
@@ -12527,6 +12478,7 @@
             const metaBits = [
               `Lv.${m.level}`,
               m.round_label ? `Vòng ${m.round_label}` : "",
+              m.duration_seconds ? formatDurationMmSs(m.duration_seconds) : "",
               m.team_cost ? `${m.team_cost}g` : "",
               m.avg_star ? `${formatNumber(m.avg_star, 1)}★` : "",
               m.queue_name,
@@ -12535,16 +12487,28 @@
               .filter(Boolean)
               .join(" · ");
 
+            const drawerHtml = isExpanded ? renderMatchLobbyDrawer(m, p) : "";
+
             return `
-              <div class="match-row ${isHighlighted ? "is-highlighted" : ""}" data-match-id="${escapeHtml(m.id)}">
+              <div class="match-row ${isHighlighted ? "is-highlighted" : ""} ${isExpanded ? "is-expanded" : ""}" data-match-id="${escapeHtml(m.id)}">
                 <div class="match-row-head">
                   <div class="comp-title-wrap">
                     <span class="match-place-pill ${pCls}">Top #${escapeHtml(m.placement)}</span>
                     <span class="match-meta-text">${escapeHtml(metaBits)}</span>
+                    ${m.lobby_avg_rating ? `<span class="match-lobby-pill">Phòng <strong>${escapeHtml(m.lobby_avg_rating)}</strong></span>` : ""}
                     ${m.matched_comp_name ? `<span class="patch-pill">${escapeHtml(m.matched_comp_name)}</span>` : ""}
                     ${m.bis_alignment != null ? `<span class="match-meta-text">BIS ${Math.round(m.bis_alignment)}%</span>` : ""}
                   </div>
                   <div class="comp-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-match-detail-toggle"
+                      data-toggle-match-detail="${escapeHtml(m.id)}"
+                      aria-expanded="${isExpanded ? "true" : "false"}"
+                      aria-label="${isExpanded ? "Thu gọn" : "Xem"} chi tiết bảng xếp hạng Top 1 đến Top 8 trận này"
+                    >
+                      ${isExpanded ? "Thu gọn Top 1–8 ▴" : "Chi tiết Top 1–8 ▾"}
+                    </button>
                     <button
                       type="button"
                       class="btn btn-sm btn-team-code"
@@ -12566,11 +12530,12 @@
                 </div>
                 ${augmentsStrip}
                 <div class="match-units-strip">${unitsStrip}</div>
+                ${drawerHtml}
               </div>
             `;
           })
           .join("")
-      : `<div class="empty-state"><span>Không có trận nào trong chế độ này. Hãy chuyển tab chế độ hoặc thử chọn một đội hình gợi ý ở trên!</span></div>`;
+      : `<div class="empty-state"><span>Không có trận nào trong chế độ này. Hãy chuyển tab chế độ ở phía trên!</span></div>`;
 
     const remaining = filteredMatches.length - shownMatches.length;
     const loadMoreHtml =
@@ -12586,12 +12551,662 @@
 
     dom.playerMatchesCard.innerHTML = `
       <h3 class="coach-card-title">
-        <span>Lịch Sử Đấu Chi Tiết Mùa 19</span>
+        <span>Lịch Sử Đấu Chi Tiết Mùa 19 (Nhấn “Chi tiết Top 1–8” để soi đủ 8 nhà)</span>
         <span class="panel-meta">Hiển thị ${shownMatches.length} / ${filteredMatches.length} trận</span>
       </h3>
       <div class="player-matches-list">${matchesHtml}</div>
       ${loadMoreHtml}
     `;
+  }
+
+  function formatDurationMmSs(seconds) {
+    const n = Math.max(0, Math.round(Number(seconds) || 0));
+    if (!n) return "—";
+    const mins = Math.floor(n / 60);
+    const secs = n % 60;
+    return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
+  }
+
+  function localizeRatingTextClient(rawText) {
+    const txt = String(rawText || "").trim();
+    if (!txt) return "";
+    const m = txt
+      .toUpperCase()
+      .match(/^(IRON|BRONZE|SILVER|GOLD|PLATINUM|EMERALD|DIAMOND|MASTER|GRANDMASTER|CHALLENGER)(?:\s+(IV|III|II|I)(?=\s|$))?(?:\s+(-?\d+)\s*LP)?/);
+    if (!m) return txt;
+    const viTier = TIER_VI_MAP[m[1]] || m[1];
+    const div = m[2] || "";
+    const lp = m[3] != null ? Number(m[3]) : null;
+    const base = div ? `${viTier} ${div}` : viTier;
+    return lp != null ? `${base} · ${lp} LP` : base;
+  }
+
+  function parseRawMatchDetailStatic(matchId, rawPayload, regionFallback = "vn", focusRiotId = "") {
+    const info = rawPayload && typeof rawPayload.info === "object" ? rawPayload.info : {};
+    const metaExtra = rawPayload && typeof rawPayload._metatft === "object" ? rawPayload._metatft : {};
+    const pinfoByPuuid = new Map();
+    for (const pi of metaExtra.participant_info || []) {
+      if (pi && pi.puuid) pinfoByPuuid.set(String(pi.puuid), pi);
+    }
+
+    const prefix = String(matchId || "").split("_")[0].toLowerCase();
+    const serverToReg = {
+      vn2: "vn", vn: "vn", sg2: "sg", sg: "sg", tw2: "tw", tw: "tw", ph2: "ph", ph: "ph",
+      th2: "th", th: "th", kr: "kr", na1: "na", na: "na", euw1: "euw", euw: "euw",
+      eun1: "eune", eune: "eune", jp1: "jp", jp: "jp", oc1: "oce", oce: "oce",
+    };
+    const defaultRegion = serverToReg[prefix] || regionFallback || "vn";
+    const focusNorm = String(focusRiotId || "").trim().toLowerCase();
+    const ratingNums = [];
+    let maxLastRound = 0;
+
+    const participants = (info.participants || [])
+      .filter((rp) => rp && typeof rp === "object")
+      .map((rp) => {
+        const puuid = String(rp.puuid || "");
+        const pinfo = pinfoByPuuid.get(puuid) || {};
+        let gName = String(rp.riotIdGameName || "").trim();
+        let tLine = String(rp.riotIdTagline || "").trim();
+        if (!gName && pinfo.riot_id) {
+          const parts = String(pinfo.riot_id).split("#");
+          gName = (parts[0] || "").trim();
+          tLine = (parts[1] || "").trim();
+        }
+        if (!gName) gName = "Người chơi";
+        const riotIdFull = tLine ? `${gName}#${tLine}` : gName;
+        const pReg = serverToReg[String(pinfo.summoner_region || "").toLowerCase()] || defaultRegion;
+        const iconId = Number(pinfo.profile_icon_id || 29);
+        const sLevel = Number(pinfo.summoner_level || 0);
+        const rk = pinfo.ranked && typeof pinfo.ranked === "object" ? pinfo.ranked : {};
+        const rawRating = String(rk.rating_text || "");
+        const rankTextVi = localizeRatingTextClient(rawRating);
+        const tierMatch = rawRating.toUpperCase().match(/^(IRON|BRONZE|SILVER|GOLD|PLATINUM|EMERALD|DIAMOND|MASTER|GRANDMASTER|CHALLENGER)/);
+        const rankTier = tierMatch ? tierMatch[1] : "";
+        if (rk.rating_numeric != null && !Number.isNaN(Number(rk.rating_numeric))) {
+          ratingNums.push(Number(rk.rating_numeric));
+        }
+
+        const unitIds = [];
+        const unitItemsById = new Map();
+        let teamCost = 0;
+        let starSum = 0;
+        const units = [];
+
+        for (const ru of rp.units || []) {
+          if (!ru || typeof ru !== "object") continue;
+          const rawCid = String(ru.character_id || ru.key || "");
+          const ch = resolveChamp(rawCid) || (ru.name ? resolveChamp(ru.name) : null);
+          const cid = ch ? ch.id : rawCid;
+          if (!cid) continue;
+          const cost = ch ? Number(ch.cost || 1) : Math.max(1, Number(ru.rarity || 0) + 1);
+          const star = Math.max(1, Math.min(3, Number(ru.tier || ru.star || 1)));
+          const mult = star === 1 ? 1 : star === 2 ? 3 : 9;
+          teamCost += cost * mult;
+          starSum += star;
+
+          const itemIds = [];
+          const itemNames = [];
+          const itemIcons = [];
+          const itemOnlineIcons = [];
+          for (const rawIt of ru.itemNames || ru.items || []) {
+            if (!rawIt) continue;
+            const it = resolveItem(String(rawIt));
+            if (it) {
+              itemIds.push(it.id);
+              itemNames.push(itemDisplayName(it));
+              itemIcons.push(it.icon_url || "");
+              itemOnlineIcons.push(it.online_icon_url || "");
+            } else {
+              itemIds.push(String(rawIt));
+              itemNames.push(String(rawIt));
+              itemIcons.push("");
+              itemOnlineIcons.push("");
+            }
+          }
+          if (!unitIds.includes(cid)) unitIds.push(cid);
+          if (itemIds.length) unitItemsById.set(cid, itemIds);
+          units.push({
+            id: cid,
+            name: ch ? champDisplayName(ch) : String(ru.name || cid),
+            cost,
+            star,
+            icon_url: ch?.icon_url || "",
+            online_icon_url: ch?.online_icon_url || "",
+            items: itemIds,
+            item_names: itemNames,
+            item_icons: itemIcons,
+            item_online_icons: itemOnlineIcons,
+          });
+        }
+        units.sort((a, b) => b.items.length - a.items.length || b.cost - a.cost || b.star - a.star || a.name.localeCompare(b.name));
+        const avgStar = units.length ? Math.round((starSum / units.length) * 100) / 100 : 1.0;
+
+        const computedTraits = computeActiveTraits(unitIds)
+          .filter((t) => t.active_breakpoint != null)
+          .map((t) => ({
+            id: t.id,
+            name: t.name,
+            count: t.count,
+            style: t.breakpoints && t.active_breakpoint >= t.breakpoints[t.breakpoints.length - 1] ? 3 : 2,
+            icon_url: t.icon_url || "",
+            online_icon_url: t.online_icon_url || "",
+          }));
+
+        let bestComp = null;
+        let bestOverlap = 0;
+        for (const comp of state.comps || []) {
+          const cSet = new Set(comp.champions || []);
+          let overlap = 0;
+          for (const uid of unitIds) if (cSet.has(uid)) overlap += 1;
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            bestComp = comp;
+          }
+        }
+        if (bestOverlap < 3) bestComp = null;
+        let bisAlign = null;
+        if (bestComp && bestComp.core_items) {
+          let hits = 0;
+          let totalSlots = 0;
+          for (const [rawU, rawIts] of Object.entries(bestComp.core_items)) {
+            const chR = resolveChamp(rawU);
+            const uid = chR ? chR.id : rawU;
+            const built = unitItemsById.get(uid);
+            if (!built || !built.length) continue;
+            const targetSet = new Set((rawIts || []).map((ri) => resolveItem(ri)?.id || ri));
+            totalSlots += Math.min(3, built.length);
+            for (const bi of built) if (targetSet.has(bi)) hits += 1;
+          }
+          if (totalSlots > 0) bisAlign = Math.round((hits / totalSlots) * 1000) / 10;
+        }
+
+        const lastRnd = Number(rp.last_round || 0);
+        if (lastRnd > maxLastRound) maxLastRound = lastRnd;
+        const timeElim = Math.round(Number(rp.time_eliminated || 0));
+        const isFocus =
+          Boolean(focusNorm) && (riotIdFull.toLowerCase() === focusNorm || gName.toLowerCase() === focusNorm);
+
+        const rawAugs = Array.isArray(rp.augments) ? rp.augments.filter(Boolean) : [];
+        return {
+          placement: Math.max(1, Math.min(8, Number(rp.placement || 8))),
+          puuid,
+          riot_id: riotIdFull,
+          game_name: gName,
+          tag_line: tLine,
+          region: pReg,
+          profile_icon_id: iconId,
+          profile_icon_url: `https://ddragon.leagueoflegends.com/cdn/16.24.1/img/profileicon/${iconId}.png`,
+          summoner_level: sLevel,
+          rank_text: rankTextVi,
+          rank_tier: rankTier,
+          rank_icon_url: "",
+          is_focused_player: isFocus,
+          level: Number(rp.level || 7),
+          last_round: lastRnd,
+          round_label: formatTftRoundClient(lastRnd),
+          time_eliminated: timeElim,
+          time_label: formatDurationMmSs(timeElim),
+          gold_left: Number(rp.gold_left || 0),
+          damage_dealt: Number(rp.total_damage_to_players || 0),
+          players_eliminated: Number(rp.players_eliminated || 0),
+          team_cost: teamCost,
+          avg_star: avgStar,
+          matched_comp_id: bestComp ? bestComp.id : null,
+          matched_comp_name: bestComp ? bestComp.name : null,
+          bis_alignment: bisAlign,
+          team_planner_code: buildTeamPlannerCode(unitIds),
+          units,
+          traits: computedTraits.slice(0, 8),
+          augments: rawAugs.map((a) => augmentDisplayName(a)),
+          augment_ids: rawAugs,
+        };
+      })
+      .sort((a, b) => a.placement - b.placement || b.last_round - a.last_round || b.team_cost - a.team_cost);
+
+    let lobbyAvgRating = "";
+    if (ratingNums.length) {
+      const avgR = ratingNums.reduce((s, v) => s + v, 0) / ratingNums.length;
+      let bestText = "";
+      let bestDiff = 1e9;
+      for (const pi of pinfoByPuuid.values()) {
+        const rk = pi && typeof pi.ranked === "object" ? pi.ranked : {};
+        if (rk.rating_numeric != null && rk.rating_text) {
+          const diff = Math.abs(Number(rk.rating_numeric) - avgR);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestText = String(rk.rating_text);
+          }
+        }
+      }
+      if (bestText) lobbyAvgRating = localizeRatingTextClient(bestText);
+    }
+
+    const qId = Number(info.queue_id || info.queueId || 1100);
+    const durSec = Math.round(Number(info.game_length || 0)) || (participants.length ? Math.max(...participants.map((x) => x.time_eliminated)) : 0);
+    const avgTeamCost = participants.length
+      ? Math.round((participants.reduce((s, x) => s + x.team_cost, 0) / participants.length) * 10) / 10
+      : 0;
+
+    return {
+      match_id: matchId,
+      region: defaultRegion,
+      patch: String(metaExtra.patch || state.syncMeta.livePatch || ""),
+      queue_id: qId,
+      queue_name: PLAYER_QUEUE_LABELS[qId] || "Xếp hạng",
+      played_at: info.game_datetime ? new Date(info.game_datetime).toISOString() : "",
+      duration_seconds: durSec,
+      duration_label: formatDurationMmSs(durSec),
+      lobby_avg_rating: lobbyAvgRating,
+      avg_team_cost: avgTeamCost,
+      max_round_label: maxLastRound ? formatTftRoundClient(maxLastRound) : "",
+      participants,
+    };
+  }
+
+  async function fetchMatchDetail(matchObj) {
+    if (!matchObj || !matchObj.id) return;
+    const mid = matchObj.id;
+    if (state.matchDetailCache.has(mid) || state.matchDetailLoadingIds.has(mid)) return;
+
+    state.matchDetailLoadingIds.add(mid);
+    state.matchDetailErrors.delete(mid);
+    renderPlayerCoach();
+
+    const focusRiotId = state.playerAnalysis?.riot_id || "";
+    const region = state.playerAnalysis?.region || state.lastSearchedRegion || "vn";
+    const shardHint = ["1", "2", "3"].includes(String(matchObj.match_data_shard || "").trim())
+      ? String(matchObj.match_data_shard).trim()
+      : "";
+
+    try {
+      let detail = null;
+      if (!state.staticMode) {
+        try {
+          const qs = new URLSearchParams({ region, focus_riot_id: focusRiotId });
+          if (shardHint) qs.set("shard", shardHint);
+          const payload = await fetchJson(`/api/match/${encodeURIComponent(mid)}?${qs.toString()}`);
+          if (payload && Array.isArray(payload.participants) && payload.participants.length) {
+            detail = payload;
+          }
+        } catch {
+          // Fall through to direct CORS fetch for static GitHub Pages parity
+        }
+      }
+
+      if (!detail) {
+        const baseByShard = {
+          "3": "https://matches3.metatft.com/",
+          "2": "https://matches2.metatft.com/",
+          "1": "https://matches1.metatft.com/",
+        };
+        const orderedBases = [];
+        if (shardHint && baseByShard[shardHint]) orderedBases.push(baseByShard[shardHint]);
+        for (const base of [
+          "https://matches3.metatft.com/",
+          "https://matches2.metatft.com/",
+          "https://matches1.metatft.com/",
+        ]) {
+          if (!orderedBases.includes(base)) orderedBases.push(base);
+        }
+        const directUrls = orderedBases.map((base) => `${base}${encodeURIComponent(mid)}.json`);
+        for (const u of directUrls) {
+          try {
+            const resp = await fetch(u, { headers: { Accept: "application/json" } });
+            if (resp.ok) {
+              const raw = await resp.json();
+              if (raw && raw.info && Array.isArray(raw.info.participants)) {
+                detail = parseRawMatchDetailStatic(mid, raw, region, focusRiotId);
+                break;
+              }
+            }
+          } catch {
+            continue;
+          }
+        }
+      }
+
+      if (!detail || !Array.isArray(detail.participants) || !detail.participants.length) {
+        throw new Error("Không tải được bảng chi tiết 8 người chơi của trận đấu này.");
+      }
+      state.matchDetailCache.set(mid, detail);
+    } catch (err) {
+      state.matchDetailErrors.set(mid, err?.message || "Không thể tải chi tiết trận đấu lúc này.");
+    } finally {
+      state.matchDetailLoadingIds.delete(mid);
+      renderPlayerCoach();
+    }
+  }
+
+  function toggleMatchDetail(matchId) {
+    if (!matchId) return;
+    if (state.expandedMatchIds.has(matchId)) {
+      state.expandedMatchIds.delete(matchId);
+      renderPlayerCoach();
+      return;
+    }
+    state.expandedMatchIds.add(matchId);
+    const matchObj = (state.playerAnalysis?.matches || []).find((m) => m.id === matchId);
+    if (matchObj && !state.matchDetailCache.has(matchId)) {
+      fetchMatchDetail(matchObj);
+    } else {
+      renderPlayerCoach();
+    }
+  }
+
+  function renderMatchLobbyDrawer(matchObj, playerAnalysis) {
+    const mid = matchObj.id;
+    if (state.matchDetailLoadingIds.has(mid)) {
+      return `
+        <div class="match-lobby-drawer" role="region" aria-label="Đang tải chi tiết Top 1 đến Top 8">
+          <div class="match-lobby-loading">
+            <span>Đang tải chi tiết toàn bộ 8 người chơi (Top 1 – Top 8) của trận đấu…</span>
+          </div>
+        </div>
+      `;
+    }
+    const errMsg = state.matchDetailErrors.get(mid);
+    if (errMsg) {
+      return `
+        <div class="match-lobby-drawer" role="region" aria-label="Lỗi tải chi tiết trận đấu">
+          <div class="match-lobby-error">
+            <span>${escapeHtml(errMsg)}</span>
+            <button type="button" class="btn btn-sm" data-retry-match-detail="${escapeHtml(mid)}" aria-label="Thử tải lại chi tiết trận đấu">Thử lại</button>
+          </div>
+        </div>
+      `;
+    }
+    const detail = state.matchDetailCache.get(mid);
+    if (!detail || !Array.isArray(detail.participants) || !detail.participants.length) {
+      return "";
+    }
+
+    const focusNorm = String(playerAnalysis?.riot_id || "").trim().toLowerCase();
+    const parts = detail.participants;
+    const top1 = parts[0] || null;
+    const me =
+      parts.find((pt) => pt.is_focused_player) ||
+      parts.find((pt) => String(pt.riot_id || "").trim().toLowerCase() === focusNorm) ||
+      parts.find((pt) => pt.placement === matchObj.placement) ||
+      null;
+
+    let compareHtml = "";
+    if (me && top1) {
+      if (me.placement === 1) {
+        compareHtml = `
+          <div class="match-lobby-compare is-winner">
+            <span class="match-lobby-compare-title">Top 1 trận đấu!</span>
+            <div class="match-lobby-compare-stats">
+              <span>Cấp <strong>Lv.${me.level}</strong></span>
+              <span>Giá trị bàn cờ <strong>${me.team_cost}g</strong> (TB phòng ${detail.avg_team_cost}g)</span>
+              <span>Vòng chốt <strong>${escapeHtml(me.round_label || detail.max_round_label || "—")}</strong></span>
+              ${me.matched_comp_name ? `<span>Bài đấu <strong>${escapeHtml(me.matched_comp_name)}</strong></span>` : ""}
+            </div>
+          </div>
+        `;
+      } else {
+        const costDiff = me.team_cost - top1.team_cost;
+        const costDiffStr = costDiff >= 0 ? `+${costDiff}g` : `${costDiff}g`;
+        compareHtml = `
+          <div class="match-lobby-compare">
+            <span class="match-lobby-compare-title">So sánh nhanh: Bạn (#${me.placement}) vs Top 1 (${escapeHtml(top1.game_name)})</span>
+            <div class="match-lobby-compare-stats">
+              <span>Cấp: <strong>Lv.${me.level}</strong> vs <strong>Lv.${top1.level}</strong></span>
+              <span>Giá trị đội: <strong>${me.team_cost}g</strong> vs <strong>${top1.team_cost}g</strong> (${costDiffStr})</span>
+              <span>Vòng dừng: <strong>${escapeHtml(me.round_label || "—")}</strong> vs <strong>${escapeHtml(top1.round_label || "—")}</strong></span>
+              <span>Vàng dư: <strong>${me.gold_left}g</strong> vs <strong>${top1.gold_left}g</strong></span>
+              ${top1.matched_comp_name ? `<span>Bài Top 1: <strong>${escapeHtml(top1.matched_comp_name)}</strong></span>` : ""}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    const rowsHtml = parts
+      .map((pt, pIdx) => {
+        const isMe = Boolean(
+          pt.is_focused_player ||
+            (focusNorm && String(pt.riot_id || "").trim().toLowerCase() === focusNorm)
+        );
+        const rowTone = pt.placement === 1 ? "is-top1" : pt.placement <= 4 ? "is-top4" : "is-bot4";
+        const badgeCls = pt.placement === 1 ? "place-1" : pt.placement <= 4 ? "place-top4" : "";
+        const avatarUrl =
+          pt.profile_icon_url ||
+          `https://ddragon.leagueoflegends.com/cdn/16.24.1/img/profileicon/${pt.profile_icon_id || 29}.png`;
+
+        const goldWarn = pt.placement >= 5 && pt.gold_left >= 20;
+        const statChips = [
+          `<span class="lobby-stat-chip"><strong>Lv.${escapeHtml(pt.level)}</strong></span>`,
+          pt.round_label ? `<span class="lobby-stat-chip">Vòng <strong>${escapeHtml(pt.round_label)}</strong></span>` : "",
+          pt.time_label && pt.time_label !== "—" ? `<span class="lobby-stat-chip">${escapeHtml(pt.time_label)}</span>` : "",
+          `<span class="lobby-stat-chip">Đội <strong>${escapeHtml(pt.team_cost)}g</strong></span>`,
+          `<span class="lobby-stat-chip">${formatNumber(pt.avg_star, 1)}★</span>`,
+          `<span class="lobby-stat-chip ${goldWarn ? "is-gold-warn" : ""}" title="Vàng còn thừa khi kết thúc trận">Dư <strong>${escapeHtml(pt.gold_left)}g</strong></span>`,
+          pt.damage_dealt > 0 ? `<span class="lobby-stat-chip">DMG <strong>${escapeHtml(pt.damage_dealt)}</strong></span>` : "",
+          pt.players_eliminated > 0 ? `<span class="lobby-stat-chip">Loại <strong>${escapeHtml(pt.players_eliminated)}</strong></span>` : "",
+        ]
+          .filter(Boolean)
+          .join("");
+
+        const traitsHtml = (pt.traits || [])
+          .slice(0, 7)
+          .map((tr) => {
+            const trMeta = state.traitById.get(tr.id);
+            const tIcons = getEntityIcons(
+              {
+                id: tr.id,
+                icon_url: tr.icon_url || trMeta?.icon_url,
+                online_icon_url: tr.online_icon_url || trMeta?.online_icon_url,
+              },
+              "traits",
+              tr.id
+            );
+            const tierCls = tr.style >= 3 ? "tier-gold" : "";
+            return `
+              <span class="lobby-trait-pill ${tierCls}" title="${escapeHtml(tr.name)} (${tr.count})">
+                ${
+                  tIcons.src
+                    ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(tr.name)}" width="13" height="13" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>`
+                    : ""
+                }
+                <span>${escapeHtml(tr.count)} ${escapeHtml(tr.name)}</span>
+              </span>
+            `;
+          })
+          .join("");
+
+        const unitsHtml = (pt.units || [])
+          .map((u) => {
+            const chMeta = resolveChamp(u.id) || resolveChamp(u.name);
+            const cIcons = getEntityIcons(
+              {
+                id: u.id || chMeta?.id,
+                icon_url: u.icon_url || chMeta?.icon_url,
+                online_icon_url: u.online_icon_url || chMeta?.online_icon_url,
+              },
+              "champions",
+              u.id
+            );
+            const itemsHtml = (u.items || [])
+              .slice(0, 3)
+              .map((iid, iIdx) => {
+                const itMeta = resolveItem(iid);
+                const iName = (u.item_names && u.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
+                const iIcons = getEntityIcons(
+                  {
+                    id: iid || itMeta?.id,
+                    icon_url: (u.item_icons && u.item_icons[iIdx]) || itMeta?.icon_url,
+                    online_icon_url: (u.item_online_icons && u.item_online_icons[iIdx]) || itMeta?.online_icon_url,
+                  },
+                  "items",
+                  iid
+                );
+                return `
+                  <img
+                    src="${escapeHtml(iIcons.src)}"
+                    alt="${escapeHtml(iName)}"
+                    title="${escapeHtml(iName)}"
+                    width="12"
+                    height="12"
+                    loading="lazy"
+                    draggable="false"
+                    ${onlineAttrs(iIcons)}
+                  >
+                `;
+              })
+              .join("");
+
+            return `
+              <div class="lobby-unit-chip" title="${escapeHtml(u.name)} (${u.star}★)">
+                <div class="lobby-unit-avatar ${costClass(u.cost)}">
+                  <img
+                    src="${escapeHtml(cIcons.src)}"
+                    alt="${escapeHtml(u.name)}"
+                    width="34"
+                    height="34"
+                    loading="lazy"
+                    draggable="false"
+                    ${onlineAttrs(cIcons)}
+                  >
+                  <span class="lobby-unit-star ${u.star >= 3 ? "is-3star" : ""}">${escapeHtml(u.star)}★</span>
+                </div>
+                ${itemsHtml ? `<div class="lobby-unit-items">${itemsHtml}</div>` : ""}
+              </div>
+            `;
+          })
+          .join("");
+
+        const teamCode = pt.team_planner_code || buildTeamPlannerCode(pt.units || []);
+
+        return `
+          <div class="lobby-player-row ${rowTone} ${isMe ? "is-me" : ""}">
+            <div class="lobby-col-player">
+              <span class="lobby-place-badge ${badgeCls}">#${escapeHtml(pt.placement)}</span>
+              <img
+                class="lobby-avatar"
+                src="${escapeHtml(avatarUrl)}"
+                alt="${escapeHtml(pt.riot_id)}"
+                width="28"
+                height="28"
+                loading="lazy"
+                draggable="false"
+              >
+              <div class="lobby-identity">
+                <div class="lobby-name-line">
+                  <button
+                    type="button"
+                    class="lobby-scout-btn"
+                    data-scout-player="${escapeHtml(pt.riot_id)}"
+                    data-scout-region="${escapeHtml(pt.region || detail.region || "vn")}"
+                    title="Tra cứu hồ sơ ${escapeHtml(pt.riot_id)}"
+                    aria-label="Tra cứu hồ sơ người chơi ${escapeHtml(pt.riot_id)}"
+                  >
+                    ${escapeHtml(pt.riot_id)}
+                  </button>
+                  ${isMe ? '<span class="lobby-me-tag">BẠN</span>' : ""}
+                </div>
+                <span class="lobby-rank-line">
+                  ${escapeHtml(pt.rank_text || (pt.summoner_level ? `Cấp tài khoản ${pt.summoner_level}` : "Chưa xếp hạng"))}
+                </span>
+              </div>
+            </div>
+
+            <div class="lobby-col-stats">
+              <div class="lobby-stat-chips">${statChips}</div>
+              ${
+                pt.matched_comp_name
+                  ? `<span class="lobby-comp-tag">${escapeHtml(pt.matched_comp_name)}${pt.bis_alignment != null ? ` · BIS ${Math.round(pt.bis_alignment)}%` : ""}</span>`
+                  : ""
+              }
+            </div>
+
+            <div class="lobby-col-board">
+              ${traitsHtml ? `<div class="lobby-traits-row">${traitsHtml}</div>` : ""}
+              <div class="lobby-units-strip">${unitsHtml}</div>
+            </div>
+
+            <div class="lobby-col-actions">
+              ${
+                teamCode
+                  ? `<button
+                      type="button"
+                      class="btn btn-sm btn-team-code"
+                      data-copy-team-code-raw="${escapeHtml(teamCode)}"
+                      data-copy-team-label="Top #${escapeHtml(pt.placement)} · ${escapeHtml(pt.game_name)}"
+                      aria-label="Sao chép mã Team Planner của Top #${escapeHtml(pt.placement)} ${escapeHtml(pt.riot_id)}"
+                      title="Sao chép mã Team Planner dán thẳng vào game TFT"
+                    >
+                      Mã Team
+                    </button>`
+                  : ""
+              }
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-load-lobby-board="${escapeHtml(mid)}"
+                data-lobby-pidx="${pIdx}"
+                aria-label="Lắp bàn cờ của Top #${escapeHtml(pt.placement)} ${escapeHtml(pt.riot_id)} lên bàn cờ 4x7"
+              >
+                Lắp bàn cờ
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    const lobbyRank = detail.lobby_avg_rating || matchObj.lobby_avg_rating || "";
+
+    return `
+      <div class="match-lobby-drawer" role="region" aria-label="Chi tiết bảng xếp hạng Top 1 đến Top 8 của trận đấu">
+        <div class="match-lobby-header">
+          <div class="match-lobby-title">
+            <span>Bảng Xếp Hạng Trận Đấu (Top 1 – Top ${parts.length})</span>
+            ${detail.patch ? `<span class="patch-pill">Patch ${escapeHtml(detail.patch)}</span>` : ""}
+          </div>
+          <div class="match-lobby-meta-pills">
+            <span class="match-lobby-pill">Chế độ: <strong>${escapeHtml(detail.queue_name || matchObj.queue_name)}</strong></span>
+            ${lobbyRank ? `<span class="match-lobby-pill">Rank TB phòng: <strong>${escapeHtml(lobbyRank)}</strong></span>` : ""}
+            ${detail.duration_label && detail.duration_label !== "—" ? `<span class="match-lobby-pill">Thời lượng: <strong>${escapeHtml(detail.duration_label)}</strong></span>` : ""}
+            ${detail.max_round_label ? `<span class="match-lobby-pill">Vòng cuối: <strong>${escapeHtml(detail.max_round_label)}</strong></span>` : ""}
+            ${detail.avg_team_cost ? `<span class="match-lobby-pill">Giá trị TB: <strong>${escapeHtml(detail.avg_team_cost)}g</strong></span>` : ""}
+          </div>
+        </div>
+        ${compareHtml}
+        <div class="match-lobby-rows">${rowsHtml}</div>
+      </div>
+    `;
+  }
+
+  function loadLobbyParticipantOntoBoard(matchId, pIdx) {
+    const detail = state.matchDetailCache.get(matchId);
+    const pt = detail?.participants?.[Number(pIdx)];
+    if (!pt) return;
+
+    state.board.fill(null);
+    state.selectedHex = null;
+    state.previewCompId = null;
+
+    const loadedIds = [];
+    for (const u of pt.units || []) {
+      const champ = resolveChamp(u.id) || resolveChamp(u.name);
+      if (champ && !loadedIds.includes(champ.id)) {
+        loadedIds.push(champ.id);
+      }
+    }
+    loadedIds.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));
+    for (const cid of loadedIds) {
+      const slot = findOptimalEmptySlot(cid);
+      if (slot !== -1) state.board[slot] = cid;
+    }
+    state.level = Math.min(10, Math.max(3, Number(pt.level) || 8));
+    if (dom.levelSelect) dom.levelSelect.value = String(state.level);
+    onBoardChanged();
+
+    navigateTo("/builder");
+    showSyncToast(`Đã lắp đội hình Top #${pt.placement} (${pt.game_name}) lên bàn cờ 4×7!`);
+    if (window.innerWidth < 768) {
+      switchMobileTab("panelBoard");
+    }
   }
 
   function hideAllPlayerSuggests() {
@@ -12740,6 +13355,8 @@
     state.playerSelectedMostPlayed = null;
     state.playerMatchesVisible = 15;
     state.playerHighlightedMatchId = null;
+    state.expandedMatchIds.clear();
+    state.matchDetailErrors.clear();
     if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = true;
     if (dom.playerPageSubmitBtn) dom.playerPageSubmitBtn.disabled = true;
     if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = true;
@@ -13106,16 +13723,34 @@
       navigateTo("/player");
     });
   }
-  if (dom.playerRecsCard) {
-    dom.playerRecsCard.addEventListener("click", (e) => {
-      const prevBtn = e.target.closest("[data-coach-preview]");
-      if (prevBtn) {
-        togglePreviewComp(prevBtn.dataset.coachPreview, { jumpToBuilder: true });
-      }
-    });
-  }
   if (dom.playerMatchesCard) {
     dom.playerMatchesCard.addEventListener("click", (e) => {
+      const toggleBtn = e.target.closest("[data-toggle-match-detail]");
+      if (toggleBtn) {
+        toggleMatchDetail(toggleBtn.dataset.toggleMatchDetail);
+        return;
+      }
+      const retryBtn = e.target.closest("[data-retry-match-detail]");
+      if (retryBtn) {
+        const mid = retryBtn.dataset.retryMatchDetail;
+        const mObj = (state.playerAnalysis?.matches || []).find((m) => m.id === mid);
+        if (mObj) fetchMatchDetail(mObj);
+        return;
+      }
+      const scoutBtn = e.target.closest("[data-scout-player]");
+      if (scoutBtn) {
+        const rid = scoutBtn.dataset.scoutPlayer || "";
+        const reg = scoutBtn.dataset.scoutRegion || state.lastSearchedRegion || "vn";
+        if (rid) {
+          handlePlayerLookup(false, { rawId: rid, region: reg });
+        }
+        return;
+      }
+      const loadLobbyBtn = e.target.closest("[data-load-lobby-board]");
+      if (loadLobbyBtn) {
+        loadLobbyParticipantOntoBoard(loadLobbyBtn.dataset.loadLobbyBoard, loadLobbyBtn.dataset.lobbyPidx);
+        return;
+      }
       const loadBtn = e.target.closest("[data-load-match]");
       if (loadBtn) {
         loadMatchOntoBoard(loadBtn.dataset.loadMatch);

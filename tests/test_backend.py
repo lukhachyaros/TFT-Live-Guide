@@ -2031,6 +2031,42 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                 for tr in rec["comp"].get("traits", []):
                     self.assertTrue(tr["icon_url"].startswith("/static/assets/"))
 
+            # Verify live Top 1-8 match detail endpoint using the first match returned for Iplay2134
+            self.assertEqual(client.get("/api/match/bad-match!!").status_code, 422)
+            live_matches = pdata.get("matches") or []
+            if live_matches:
+                first_m = live_matches[0]
+                m_resp = client.get(
+                    f"/api/match/{first_m['id']}",
+                    params={
+                        "region": "vn",
+                        "focus_riot_id": pdata["riot_id"],
+                        "shard": first_m.get("match_data_shard", ""),
+                    },
+                )
+                self.assertEqual(m_resp.status_code, 200, m_resp.text)
+                md = m_resp.json()
+                self.assertEqual(md["match_id"], first_m["id"])
+                parts = md["participants"]
+                self.assertEqual(len(parts), 8)
+                self.assertEqual([pt["placement"] for pt in parts], [1, 2, 3, 4, 5, 6, 7, 8])
+                self.assertTrue(any(pt["is_focused_player"] for pt in parts))
+                code_re = re.compile(r"^02[0-9a-f]{30}TFTSet19$")
+                for pt in parts:
+                    self.assertTrue(pt["riot_id"])
+                    self.assertGreaterEqual(len(pt["units"]), 1)
+                    self.assertRegex(pt["team_planner_code"], code_re)
+                    self.assertGreaterEqual(pt["team_cost"], 1)
+
+            # Verify Roman numeral division parsing (IV/III/II/I) does not misparse IV as I
+            from app.player import _localize_rating_text, _parse_rating_text
+
+            self.assertEqual(_parse_rating_text("PLATINUM IV 41 LP"), ("PLATINUM", "IV", 41))
+            self.assertEqual(_parse_rating_text("GOLD III 88 LP"), ("GOLD", "III", 88))
+            self.assertEqual(_parse_rating_text("EMERALD II 12 LP"), ("EMERALD", "II", 12))
+            self.assertEqual(_parse_rating_text("MASTER 310 LP"), ("MASTER", None, 310))
+            self.assertEqual(_localize_rating_text("PLATINUM IV 41 LP"), "Bạch Kim IV · 41 LP")
+
     def test_build_player_analysis_multi_match_coach_and_recommendations(self) -> None:
         catalog = _build_synthetic_catalog()
         comp_kda = Comp(

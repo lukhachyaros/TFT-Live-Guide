@@ -26,6 +26,7 @@ from .player import (
     PlayerLookupUnavailableError,
     PlayerNotFoundError,
     build_player_analysis,
+    fetch_and_build_match_detail,
     fetch_player_raw,
     search_players_by_name,
 )
@@ -38,6 +39,7 @@ from .schemas import (
     EmblemInfo,
     HealthResponse,
     Item,
+    MatchDetailResponse,
     PbeCatalogResponse,
     PbeChangesResponse,
     PlayerAnalysisResponse,
@@ -453,6 +455,36 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog,
             gemini_api_key=active.settings.gemini_api_key,
         )
+
+    @application.get("/api/match/{match_id}", response_model=MatchDetailResponse)
+    async def get_match_detail(
+        match_id: str,
+        region: str = Query(default="vn", max_length=10, description="Region slug"),
+        focus_riot_id: str = Query(default="", max_length=60, description="Focused player Riot ID to highlight"),
+        shard: str = Query(default="", max_length=4, description="Optional match shard hint"),
+    ) -> MatchDetailResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+
+        try:
+            return await fetch_and_build_match_detail(
+                match_id=match_id,
+                comps=bundle.comps,
+                catalog=catalog,
+                region=region,
+                focus_riot_id=focus_riot_id,
+                match_data_shard=shard,
+                settings=active.settings,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except PlayerNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except PlayerLookupUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
 
     @application.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
