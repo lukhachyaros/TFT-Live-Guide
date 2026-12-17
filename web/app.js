@@ -3039,9 +3039,13 @@
     const fallbackLocal = sid
       ? `/static/assets/abilities/${sid}${isHeroMode ? "_HeroAugment" : ""}.webp`
       : "";
-    const localSrc = safeIconUrl(skillObj?.icon_url || fallbackLocal, skillObj?.online_icon_url || "");
-    const online = safeOnlineUrl(skillObj?.online_icon_url || "");
-    return { src: localSrc, online };
+    const declaredOnline =
+      skillObj && isTrustedCdnUrl(skillObj.online_icon_url)
+        ? skillObj.online_icon_url.trim()
+        : "";
+    const src = safeIconUrl(skillObj?.icon_url || fallbackLocal, declaredOnline);
+    const onlineSrc = declaredOnline && declaredOnline !== src ? declaredOnline : "";
+    return { src, onlineSrc, altOnlineSrc: "" };
   }
 
   function renderAbilityIconHtml(skillObj, champId, opts = {}) {
@@ -6486,7 +6490,7 @@
     const isHeroPreview = Boolean(ha && anchorEl?.dataset?.heroMode === "1");
     const name = champDisplayName(champ);
     const enLabel = champ.name_en && champ.name_en !== name ? ` (${champ.name_en})` : "";
-    const roleVi = isHeroPreview ? ha.role_vi || formatRoleViJs(ha.role) : getRoleVi(champ);
+    const roleVi = isHeroPreview ? getRoleVi({ role: ha.role, role_vi: ha.role_vi, range: ha.range }) : getRoleVi(champ);
     const dmgType = isHeroPreview ? ha.damage_type || inferChampDamageType(champ) : inferChampDamageType(champ);
     const traitsText = (champ.traits || []).map((tid) => traitDisplayName(tid)).join(" · ");
     const skill = isHeroPreview && ha.skill ? ha.skill : champ.skill || {};
@@ -7247,7 +7251,7 @@
     const isHeroMode = Boolean(ha && state.champModal.heroMode);
     const name = champDisplayName(champ);
     const enLabel = champ.name_en && champ.name_en !== name ? champ.name_en : "";
-    const roleVi = isHeroMode ? ha.role_vi || formatRoleViJs(ha.role) : getRoleVi(champ);
+    const roleVi = isHeroMode ? getRoleVi({ role: ha.role, role_vi: ha.role_vi, range: ha.range }) : getRoleVi(champ);
     const manaHint = getRoleManaHint(isHeroMode ? { ...champ, role: ha.role || champ.role } : champ);
     const dmgType = isHeroMode ? ha.damage_type || inferChampDamageType(champ) : inferChampDamageType(champ);
     const icons = getEntityIcons(champ, "champions", champ.id);
@@ -7346,7 +7350,7 @@
                 <div class="hero-aug-switch-info">
                   <div class="hero-aug-switch-kicker">
                     <span class="hero-aug-tier-chip ${tierCls}">Lõi Anh Hùng · ${escapeHtml(tierVi)}</span>
-                    <span class="hero-aug-role-shift">${escapeHtml(getRoleVi(champ))} → <strong>${escapeHtml(ha.role_vi || formatRoleViJs(ha.role))}</strong></span>
+                    <span class="hero-aug-role-shift">${escapeHtml(getRoleVi(champ))} → <strong>${escapeHtml(getRoleVi({ role: ha.role, role_vi: ha.role_vi, range: ha.range }))}</strong></span>
                   </div>
                   <div class="hero-aug-switch-title">
                     ${escapeHtml(haName)}${haNameEn ? ` <span class="panel-meta">(${escapeHtml(haNameEn)})</span>` : ""}
