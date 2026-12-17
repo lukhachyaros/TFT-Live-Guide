@@ -6,6 +6,7 @@ data/snapshots/
 .DS_Store
 web/data/
 web/tier-list/
+web/emblems/
 web/builder/
 web/patch-notes/
 web/pbe/

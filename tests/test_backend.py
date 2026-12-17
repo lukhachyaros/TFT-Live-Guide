@@ -1898,6 +1898,8 @@ class MultiRouteAndTierListTests(unittest.TestCase):
             for route in (
                 "/tier-list",
                 "/tier-list/",
+                "/emblems",
+                "/emblems/",
                 "/builder",
                 "/patch-notes",
                 "/pbe",
@@ -1911,6 +1913,7 @@ class MultiRouteAndTierListTests(unittest.TestCase):
                 self.assertIn("text/html", resp.headers.get("content-type", ""))
                 self.assertIn('<base href="/">', resp.text, f"Route {route} missing <base href='/'>")
                 self.assertIn('id="panelTierList"', resp.text)
+                self.assertIn('id="panelEmblems"', resp.text)
                 self.assertIn('id="panelCompDetail"', resp.text)
 
     def test_ui_hides_data_source_panels_and_tags(self) -> None:
@@ -1936,7 +1939,7 @@ class MultiRouteAndTierListTests(unittest.TestCase):
         self.assertNotIn("http://", text_404)
         self.assertNotIn("https://", text_404)
 
-        for slug in ("tier-list", "builder", "patch-notes", "pbe", "player"):
+        for slug in ("tier-list", "emblems", "builder", "patch-notes", "pbe", "player"):
             page = ROOT / "web" / slug / "index.html"
             if page.is_file():
                 body = page.read_text(encoding="utf-8")
@@ -2146,6 +2149,129 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
                     self.assertTrue(icon.startswith("/static/assets/"))
                 for online_icon in u.item_online_icons:
                     self.assertTrue(online_icon.startswith(TRUSTED_ONLINE_CDN_PREFIXES))
+
+
+class EmblemAdvisorTests(unittest.TestCase):
+    """Verify 1-5 emblem advisor endpoints, TFT holder rules, vertical focus, and Builder integration."""
+
+    def test_emblems_catalog_and_advisor_1_to_5_emblems(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            emb_resp = client.get("/api/emblems")
+            self.assertEqual(emb_resp.status_code, 200, emb_resp.text)
+            emblems = emb_resp.json()
+            self.assertGreaterEqual(len(emblems), 20)
+            emblem_by_id = {e["id"]: e for e in emblems}
+            self.assertIn("DA_Manager19_Emblem", emblem_by_id)
+            self.assertIn("TFT_Emblem_CHANGEME", emblem_by_id)
+            self.assertEqual(emblem_by_id["TFT_Emblem_CHANGEME"]["trait_id"], "DA_Prodigy19")
+            self.assertEqual(emblem_by_id["DA_Oceansong19_Emblem"]["trait_id"], "DA_OceanSong19")
+            self.assertEqual(emblem_by_id["DA_IllBeats19_Emblem"]["trait_id"], "DA_Illbeats19")
+
+            # Fetch champion catalog for strict native-trait conflict verification
+            champs_resp = client.get("/api/champions")
+            self.assertEqual(champs_resp.status_code, 200)
+            champ_traits = {c["id"]: set(c["traits"]) for c in champs_resp.json()}
+
+            # Validation boundaries: 0 emblems, 6 emblems, unknown emblem -> 422
+            self.assertEqual(client.post("/api/emblem-advisor", json={"emblems": []}).status_code, 422)
+            self.assertEqual(
+                client.post(
+                    "/api/emblem-advisor",
+                    json={"emblems": ["DA_KDA19_Emblem"] * 6},
+                ).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.post(
+                    "/api/emblem-advisor",
+                    json={"emblems": ["NON_EXISTENT_EMBLEM_XYZ"]},
+                ).status_code,
+                422,
+            )
+
+            scenarios = [
+                # 1 emblem unlocking emblem-gated 4 Manager prismatic breakpoint
+                (["DA_Manager19_Emblem"], 8, "optimal", "DA_Manager19", 4),
+                # 2 stacked K/DA emblems -> 7+ K/DA or 10 K/DA prismatic chase
+                (["DA_KDA19_Emblem", "DA_KDA19_Emblem"], 8, "vertical", "DA_KDA19", 7),
+                # 2 mixed emblems -> focused duo-vertical using bridge unit Viego
+                (["DA_Pentakill19_Emblem", "DA_Mosher19_Emblem"], 8, "optimal", "DA_Pentakill19", 5),
+                # 3 stacked Ionic Spark emblems -> 10 Ionic Spark prismatic chase
+                (["DA_IonicSpark19_Emblem"] * 3, 9, "optimal", "DA_IonicSpark19", 7),
+                # 5 stacked Bodyguard emblems -> 6 Bodyguard max with 5 distinct non-Bodyguard holders
+                (["DA_Bodyguard19_Emblem"] * 5, 8, "optimal", "DA_Bodyguard19", 6),
+                # 5 distinct emblems -> meta / cohesive combo activating multiple traits cleanly
+                (
+                    [
+                        "DA_KDA19_Emblem",
+                        "DA_Arcanist19_Emblem",
+                        "DA_Bodyguard19_Emblem",
+                        "DA_Manager19_Emblem",
+                        "TFT_Emblem_CHANGEME",
+                    ],
+                    9,
+                    "meta",
+                    "DA_Bodyguard19",
+                    2,
+                ),
+            ]
+
+            for emb_ids, lvl, mode, expected_tid, min_bp in scenarios:
+                resp = client.post(
+                    "/api/emblem-advisor",
+                    json={
+                        "emblems": emb_ids,
+                        "target_level": lvl,
+                        "focus_mode": mode,
+                        "max_results": 6,
+                    },
+                )
+                self.assertEqual(resp.status_code, 200, f"Scenario {emb_ids} failed: {resp.text}")
+                payload = resp.json()
+                self.assertEqual(len(payload["selected_emblems"]), len(emb_ids))
+                self.assertGreaterEqual(len(payload["results"]), 1, f"No results for {emb_ids}")
+
+                top = payload["results"][0]
+                prog_by_tid = {p["trait_id"]: p for p in top["emblem_trait_progress"]}
+                self.assertIn(expected_tid, prog_by_tid)
+                self.assertGreaterEqual(prog_by_tid[expected_tid]["active_breakpoint"] or 0, min_bp)
+
+                # Enforce strict TFT emblem holder & positioning rules across EVERY recommendation
+                for rec in payload["results"]:
+                    pos_vals = list(rec["positioning"].values())
+                    self.assertEqual(len(pos_vals), len(set(pos_vals)), f"Duplicate hex slot in {rec['name']}")
+                    for slot in pos_vals:
+                        self.assertTrue(0 <= slot < 28)
+
+                    for holder in rec["emblem_holders"]:
+                        cid = holder["champion_id"]
+                        self.assertIn(cid, rec["champions"])
+                        eids = holder["emblem_ids"]
+                        self.assertLessEqual(len(eids), 3)
+                        self.assertEqual(len(eids), len(set(eids)), f"Duplicate identical emblem on {cid}")
+                        for eid in eids:
+                            tid = emblem_by_id[eid]["trait_id"]
+                            self.assertNotIn(
+                                tid,
+                                champ_traits.get(cid, set()),
+                                f"Holder {cid} already natively has trait {tid}",
+                            )
+
+            # Verify Builder /api/suggest also folds owned emblems into active_traits
+            sug_resp = client.post(
+                "/api/suggest",
+                json={
+                    "champions": ["DA_Alune19", "DA_Leona19", "DA_DrMundo19", "DA_Ahri19"],
+                    "items": ["DA_Manager19_Emblem"],
+                    "level": 8,
+                },
+            )
+            self.assertEqual(sug_resp.status_code, 200, sug_resp.text)
+            active_by_id = {t["id"]: t for t in sug_resp.json()["active_traits"]}
+            self.assertIn("DA_Manager19", active_by_id)
+            self.assertEqual(active_by_id["DA_Manager19"]["count"], 4)
+            self.assertEqual(active_by_id["DA_Manager19"]["active_breakpoint"], 4)
 
 
 if __name__ == "__main__":

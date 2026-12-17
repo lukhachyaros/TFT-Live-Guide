@@ -102,6 +102,16 @@
         <span class="view-tab-badge" id="tierListTabBadge">0</span>
       </a>
       <a
+        href="./emblems"
+        class="view-tab-btn"
+        id="navLinkEmblems"
+        data-route="/emblems"
+        aria-label="Mở tư vấn đội hình tối ưu theo 1 đến 5 Ấn tộc hệ"
+      >
+        <span>Ấn Tộc/Hệ</span>
+        <span class="view-tab-badge" id="emblemsTabBadge">1–5</span>
+      </a>
+      <a
         href="./builder"
         class="view-tab-btn"
         id="navLinkBuilder"
@@ -197,6 +207,7 @@
 
   <nav class="mobile-route-nav" aria-label="Chuyển trang nhanh trên di động">
     <a href="./tier-list" class="mobile-route-link" data-route="/tier-list" aria-current="page">Tier List</a>
+    <a href="./emblems" class="mobile-route-link" data-route="/emblems">Ấn 1–5</a>
     <a href="./builder" class="mobile-route-link" data-route="/builder">Bàn cờ</a>
     <a href="./patch-notes" class="mobile-route-link" data-route="/patch-notes">Patch</a>
     <a href="./pbe" class="mobile-route-link" data-route="/pbe">PBE</a>
@@ -288,6 +299,9 @@
         </div>
         <div class="tier-list-hero-actions">
           <span class="panel-meta" id="tierListCount">Đang tải…</span>
+          <a href="./emblems" data-route="/emblems" class="btn btn-sm" aria-label="Mở tư vấn đội hình tối ưu theo 1 đến 5 Ấn tộc hệ">
+            Gợi ý theo Ấn (1–5)
+          </a>
           <a href="./builder" data-route="/builder" class="btn btn-sm btn-primary" aria-label="Mở Bàn cờ 4x7 để ghép đội hình theo tướng đang có">
             Mở Bàn Cờ 4×7 →
           </a>
@@ -352,6 +366,120 @@
         class="tier-list-container"
         role="region"
         aria-label="Danh sách bài đấu phân chia theo từng bậc S A B C"
+      ></div>
+    </section>
+
+    <!-- Route /emblems: Optimal Composition Advisor by Emblems (1-5 Emblems) -->
+    <section
+      id="panelEmblems"
+      class="panel panel-emblems"
+      aria-label="Tư vấn đội hình tối ưu theo Ấn tộc hệ từ 1 đến 5 ấn"
+      hidden
+    >
+      <div class="tier-list-hero">
+        <div class="tier-list-hero-text">
+          <h2 class="tier-list-title">Chơi Gì Khi Có Ấn? (1–5 Ấn Tộc/Hệ)</h2>
+          <p class="tier-list-subtitle">Chọn 1 đến 5 Ấn bạn nhận được (có thể chọn trùng nhiều Ấn cùng hệ). Hệ thống tìm đội hình thuần hệ tối đa &amp; tối ưu nhất mà không ép flex nhiều hệ.</p>
+        </div>
+        <div class="tier-list-hero-actions">
+          <span class="panel-meta" id="emblemSelectedCountPill">0 / 5 Ấn</span>
+          <button
+            type="button"
+            id="copyEmblemLinkBtn"
+            class="btn btn-sm"
+            aria-label="Sao chép đường dẫn tổ hợp Ấn hiện tại"
+            disabled
+          >
+            Sao chép link
+          </button>
+          <button
+            type="button"
+            id="clearEmblemsBtn"
+            class="btn btn-sm btn-danger-outline"
+            aria-label="Xoá toàn bộ Ấn đã chọn"
+            disabled
+          >
+            Xoá hết Ấn
+          </button>
+        </div>
+      </div>
+
+      <div class="emblem-workbench">
+        <div class="emblem-tray-card">
+          <div class="emblem-tray-head">
+            <span class="emblem-tray-title">Ấn bạn đang có (nhấn vào ô hoặc nút + để thêm trùng, tối đa 5)</span>
+            <div class="emblem-options-bar">
+              <div class="emblem-opt-group">
+                <label for="emblemLevelSelect" class="emblem-opt-label">Cấp mục tiêu</label>
+                <select id="emblemLevelSelect" class="tier-sort-select" aria-label="Chọn cấp độ mục tiêu khi ghép đội hình theo Ấn">
+                  <option value="7">Cấp 7</option>
+                  <option value="8" selected>Cấp 8</option>
+                  <option value="9">Cấp 9</option>
+                  <option value="10">Cấp 10</option>
+                </select>
+              </div>
+              <div class="emblem-mode-group" id="emblemFocusModeGroup" role="group" aria-label="Chọn chế độ ưu tiên ghép đội hình theo Ấn">
+                <button type="button" class="chip-btn" data-emblem-mode="optimal" aria-pressed="true" aria-label="Ưu tiên đội hình tối ưu tổng thể theo Ấn">Tối ưu nhất</button>
+                <button type="button" class="chip-btn" data-emblem-mode="vertical" aria-pressed="false" aria-label="Ưu tiên đội hình thuần tộc hệ tối đa">Thuần hệ tối đa</button>
+                <button type="button" class="chip-btn" data-emblem-mode="meta" aria-pressed="false" aria-label="Ưu tiên nâng cấp bài Meta hạng S và A">Nâng cấp Meta</button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            id="emblemSelectedSlots"
+            class="emblem-selected-slots"
+            role="region"
+            aria-label="5 ô chứa Ấn tộc hệ đã chọn"
+          ></div>
+
+          <div class="emblem-presets-row" id="emblemPresetsRow" aria-label="Chọn nhanh một số tình huống Ấn phổ biến">
+            <span class="emblem-presets-label">Thử nhanh:</span>
+            <button type="button" class="chip-btn" data-emblem-preset="DA_Manager19_Emblem" aria-label="Thử nhanh 1 Ấn Quản Lý">1× Quản Lý</button>
+            <button type="button" class="chip-btn" data-emblem-preset="DA_KDA19_Emblem,DA_KDA19_Emblem" aria-label="Thử nhanh 2 Ấn K/DA">2× K/DA</button>
+            <button type="button" class="chip-btn" data-emblem-preset="DA_Pentakill19_Emblem,DA_Mosher19_Emblem" aria-label="Thử nhanh Ấn Pentakill và Đồ Tể">Pentakill + Đồ Tể</button>
+            <button type="button" class="chip-btn" data-emblem-preset="DA_IonicSpark19_Emblem,DA_IonicSpark19_Emblem,DA_IonicSpark19_Emblem" aria-label="Thử nhanh 3 Ấn Ionic Spark">3× Ionic Spark</button>
+            <button type="button" class="chip-btn" data-emblem-preset="DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem,DA_Bodyguard19_Emblem" aria-label="Thử nhanh 5 Ấn Vệ Sĩ">5× Vệ Sĩ</button>
+          </div>
+        </div>
+
+        <div class="emblem-picker-card">
+          <div class="emblem-picker-controls">
+            <div class="emblem-craft-filters" id="emblemCraftFilters" role="group" aria-label="Lọc danh sách Ấn theo cách ghép">
+              <button type="button" class="chip-btn" data-emblem-craft="all" aria-pressed="true" aria-label="Hiện tất cả 22 Ấn tộc hệ">Tất cả Ấn</button>
+              <button type="button" class="chip-btn" data-emblem-craft="spatula" aria-pressed="false" aria-label="Chỉ hiện Ấn ghép từ Xẻng Vàng">Ghép Xẻng</button>
+              <button type="button" class="chip-btn" data-emblem-craft="pan" aria-pressed="false" aria-label="Chỉ hiện Ấn ghép từ Chảo Vàng">Ghép Chảo</button>
+              <button type="button" class="chip-btn" data-emblem-craft="elusive" aria-pressed="false" aria-label="Chỉ hiện Ấn Độc Nhất không ghép được">Ấn Độc Nhất</button>
+            </div>
+            <div class="search-box emblem-search-box">
+              <label for="emblemSearch" class="sr-only">Tìm kiếm Ấn tộc hệ</label>
+              <input
+                type="search"
+                id="emblemSearch"
+                class="search-input"
+                placeholder="Tìm Ấn (vd: K/DA, Vệ Sĩ, Pháp Sư, Quản Lý)…"
+                autocomplete="off"
+                aria-label="Tìm kiếm Ấn tộc hệ theo tên tiếng Việt hoặc tiếng Anh"
+              >
+            </div>
+          </div>
+
+          <div
+            id="emblemPickerGrid"
+            class="emblem-picker-grid"
+            role="region"
+            aria-label="Lưới 22 Ấn tộc hệ Set 19 — nhấn để thêm vào danh sách Ấn đang có"
+          ></div>
+        </div>
+      </div>
+
+      <div id="emblemSummaryBanner" class="emblem-summary-banner" role="status" aria-live="polite" hidden></div>
+
+      <div
+        id="emblemResultsList"
+        class="emblem-results-list"
+        role="region"
+        aria-label="Danh sách đội hình tối ưu nhất cho các Ấn đã chọn"
       ></div>
     </section>
 

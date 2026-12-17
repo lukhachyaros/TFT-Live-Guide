@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from scripts.verify_assets import verify_assets_integrity
 
 from .config import Settings, get_settings
+from .emblem_advisor import list_emblem_infos, recommend_emblem_comps
 from .logging_config import configure_logging
 from .player import (
     PlayerLookupUnavailableError,
@@ -30,6 +31,9 @@ from .schemas import (
     Augment,
     Champion,
     Comp,
+    EmblemAdvisorRequest,
+    EmblemAdvisorResponse,
+    EmblemInfo,
     HealthResponse,
     Item,
     PbeCatalogResponse,
@@ -362,6 +366,29 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             raise HTTPException(503, f"Recommendation data unavailable: {exc}") from exc
         return suggest_comps(req, bundle.comps, catalog, patch=bundle.patch or catalog.patch)
 
+    @application.get("/api/emblems", response_model=list[EmblemInfo])
+    async def get_emblems(
+        env: Literal["live", "pbe"] = Query(default="live"),
+    ) -> list[EmblemInfo]:
+        active = _active_pipeline()
+        try:
+            catalog = await active.get_catalog(env=env)
+        except Exception as exc:
+            raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
+        return list_emblem_infos(catalog)
+
+    @application.post("/api/emblem-advisor", response_model=EmblemAdvisorResponse)
+    async def emblem_advisor(req: EmblemAdvisorRequest) -> EmblemAdvisorResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Emblem advisor data unavailable: {exc}") from exc
+        try:
+            return recommend_emblem_comps(req, bundle.comps, catalog, patch=bundle.patch or catalog.patch)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @application.get("/api/player", response_model=PlayerAnalysisResponse)
     async def analyze_player(
         riot_id: str = Query(..., min_length=3, max_length=60, description="Riot ID formatted as Name#Tag"),
@@ -470,6 +497,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     @application.get("/tier-list", include_in_schema=False)
     @application.get("/tier-list/", include_in_schema=False)
+    @application.get("/emblems", include_in_schema=False)
+    @application.get("/emblems/", include_in_schema=False)
     @application.get("/builder", include_in_schema=False)
     @application.get("/builder/", include_in_schema=False)
     @application.get("/patch-notes", include_in_schema=False)

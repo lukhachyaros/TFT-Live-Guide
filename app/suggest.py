@@ -540,6 +540,74 @@ def score_comp(
     )
 
 
+def _merge_emblem_traits(
+    base_traits: list[CompTraitSummary],
+    unique_board_ids: list[str],
+    owned_items: Counter[str],
+    catalog: CatalogProtocol,
+) -> list[CompTraitSummary]:
+    """Fold owned emblem items into active trait summaries without mutating base list."""
+    from .emblem_advisor import resolve_emblem_trait
+
+    emblem_additions: Counter[str] = Counter()
+    for item_id, qty in owned_items.items():
+        if qty <= 0:
+            continue
+        item_obj = catalog.items.get(item_id)
+        if item_obj is None:
+            continue
+        if item_obj.category != "emblem" and "emblem" not in item_obj.id.lower():
+            continue
+        trait = resolve_emblem_trait(item_obj, catalog)
+        if trait is not None:
+            emblem_additions[trait.id] += qty
+
+    if not emblem_additions:
+        return base_traits
+
+    by_id: dict[str, CompTraitSummary] = {t.id: t.model_copy() for t in base_traits}
+    for tid, qty in emblem_additions.items():
+        trait = catalog.traits.get(tid)
+        if trait is None:
+            continue
+        if unique_board_ids:
+            non_native = sum(
+                1 for cid in unique_board_ids if cid in catalog.champions and tid not in catalog.champions[cid].traits
+            )
+            add_cnt = min(qty, max(1, non_native)) if non_native > 0 else 0
+        else:
+            add_cnt = qty
+        if add_cnt <= 0:
+            continue
+        existing = by_id.get(tid)
+        new_count = (existing.count if existing else 0) + add_cnt
+        bps = list(trait.breakpoints or [])
+        active_bp = None
+        for bp in sorted(bps):
+            if new_count >= bp:
+                active_bp = bp
+        by_id[tid] = CompTraitSummary(
+            id=tid,
+            name=trait.name_vi or trait.name or trait.name_en or tid,
+            count=new_count,
+            active_breakpoint=active_bp,
+            breakpoints=bps,
+            icon_url=trait.icon_url,
+            online_icon_url=trait.online_icon_url or "",
+        )
+
+    merged = list(by_id.values())
+    merged.sort(
+        key=lambda t: (
+            0 if t.active_breakpoint is not None else 1,
+            -(t.active_breakpoint or 0),
+            -t.count,
+            t.name,
+        )
+    )
+    return merged
+
+
 def suggest_comps(
     req: SuggestRequest,
     comps: list[Comp],
@@ -549,8 +617,9 @@ def suggest_comps(
     """Score, filter, and sort meta compositions by win_rate descending."""
     resolved_patch = patch or getattr(catalog, "patch", "") or (comps[0].patch if comps else "")
     slot_ids, unique_board_ids = _resolve_board(catalog, req.champions)
-    active_traits = catalog.compute_traits(unique_board_ids) if unique_board_ids else []
+    base_traits = catalog.compute_traits(unique_board_ids) if unique_board_ids else []
     owned_items, owned_item_names = _resolve_owned_items(catalog, req.items)
+    active_traits = _merge_emblem_traits(base_traits, unique_board_ids, owned_items, catalog)
     owned_augments = _resolve_owned_augments(catalog, req.augments)
 
     scored = [

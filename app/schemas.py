@@ -414,6 +414,114 @@ class PlayerAnalysisResponse(BaseModel):
     coach_method: str
 
 
+class EmblemInfo(BaseModel):
+    """Canonical Set 19 emblem item paired with its granted trait metadata."""
+
+    id: str
+    name: str
+    name_en: str = ""
+    name_vi: str = ""
+    icon_url: str
+    online_icon_url: str = ""
+    components: list[str] = Field(default_factory=list)
+    craft_type: Literal["spatula", "pan", "elusive"] = "elusive"
+    desc: str = ""
+    trait_id: str
+    trait_name: str
+    trait_icon_url: str = ""
+    trait_online_icon_url: str = ""
+    trait_breakpoints: list[int] = Field(default_factory=list)
+    native_unit_count: int = 0
+
+
+class EmblemAdvisorRequest(BaseModel):
+    """Input payload for 1-5 emblem optimal composition recommendation."""
+
+    emblems: list[str] = Field(..., min_length=1, max_length=5)
+    target_level: int = Field(default=8, ge=6, le=10)
+    focus_mode: Literal["optimal", "vertical", "meta"] = "optimal"
+    max_results: int = Field(default=12, ge=1, le=20)
+
+
+class EmblemHolderAssignment(BaseModel):
+    """Optimal non-native champion assigned to carry one or more emblems."""
+
+    champion_id: str
+    champion_name: str
+    cost: int = 1
+    emblem_ids: list[str] = Field(default_factory=list)
+    emblem_names: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
+class EmblemTraitProgress(BaseModel):
+    """Before/after breakpoint impact of the player's emblems on a target trait."""
+
+    trait_id: str
+    trait_name: str
+    icon_url: str = ""
+    online_icon_url: str = ""
+    emblem_count: int = 0
+    native_count: int = 0
+    total_count: int = 0
+    base_breakpoint: int | None = None
+    active_breakpoint: int | None = None
+    max_breakpoint: int = 0
+    breakpoints: list[int] = Field(default_factory=list)
+    is_max: bool = False
+    is_prismatic: bool = False
+    upgraded: bool = False
+
+
+class EmblemSwapPlan(BaseModel):
+    """Champion swap plan when upgrading a meta comp with emblems."""
+
+    cut: list[str] = Field(default_factory=list)
+    add: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
+class EmblemCompRecommendation(BaseModel):
+    """Optimal focused or meta-upgraded composition tailored to 1-5 emblems."""
+
+    id: str
+    name: str
+    strategy_type: Literal["prismatic", "vertical", "duo_vertical", "meta_upgrade", "cap_swap"]
+    strategy_label: str
+    tier: str
+    fit_score: float
+    based_on_comp_id: str | None = None
+    based_on_comp_name: str | None = None
+    avg_placement: float | None = None
+    win_rate: float | None = None
+    top4_rate: float | None = None
+    target_level: int = 8
+    board_size: int = 8
+    champions: list[str] = Field(default_factory=list)
+    core_items: dict[str, list[str]] = Field(default_factory=dict)
+    traits: list[CompTraitSummary] = Field(default_factory=list)
+    emblem_holders: list[EmblemHolderAssignment] = Field(default_factory=list)
+    emblem_trait_progress: list[EmblemTraitProgress] = Field(default_factory=list)
+    swaps: EmblemSwapPlan = Field(default_factory=EmblemSwapPlan)
+    reasons: list[str] = Field(default_factory=list)
+    positioning: dict[str, int] = Field(default_factory=dict)
+    playstyle: str = "Thuần hệ"
+    is_synthesized: bool = False
+
+
+class EmblemAdvisorResponse(BaseModel):
+    """Output payload returned by POST /api/emblem-advisor."""
+
+    patch: str = ""
+    target_level: int = 8
+    focus_mode: str = "optimal"
+    selected_emblems: list[EmblemInfo] = Field(default_factory=list)
+    headline: str = ""
+    summary: str = ""
+    total_candidates: int = 0
+    results: list[EmblemCompRecommendation] = Field(default_factory=list)
+
+
 __all__ = [
     "Augment",
     "Champion",
@@ -423,6 +531,13 @@ __all__ = [
     "Comp",
     "CompTraitSummary",
     "DiffField",
+    "EmblemAdvisorRequest",
+    "EmblemAdvisorResponse",
+    "EmblemCompRecommendation",
+    "EmblemHolderAssignment",
+    "EmblemInfo",
+    "EmblemSwapPlan",
+    "EmblemTraitProgress",
     "HealthResponse",
     "Item",
     "LevelStep",

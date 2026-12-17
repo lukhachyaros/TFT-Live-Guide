@@ -327,7 +327,7 @@ def _rewrite_relative_assets(html_text: str, depth: int) -> str:
     prefix = "../" * depth
     out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css"')
     out = out.replace('src="./app.js"', f'src="{prefix}app.js"')
-    for slug in ("tier-list", "builder", "patch-notes", "pbe", "player"):
+    for slug in ("tier-list", "emblems", "builder", "patch-notes", "pbe", "player"):
         out = out.replace(f'href="./{slug}"', f'href="{prefix}{slug}"')
     return out
 
@@ -349,6 +349,7 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
 
     top_routes: list[tuple[str, str]] = [
         ("tier-list", f"Tier List Đội Hình TFT Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("emblems", f"Tư Vấn Đội Hình Theo Ấn (1–5 Ấn) Set 19 (Patch {patch}) — TFT Live Guide"),
         ("builder", f"Bàn Cờ 4x7 & Gợi Ý Đội Hình Set 19 (Patch {patch}) — TFT Live Guide"),
         ("patch-notes", f"Bản Cập Nhật TFT {patch} — TFT Live Guide"),
         ("pbe", "Cập Nhật PBE TFT Set 19 — TFT Live Guide"),
