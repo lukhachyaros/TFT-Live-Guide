@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="TFT Live Guide Set 19 Prismatic Tour — Tier List đội hình theo đánh giá S/A/B/C, bàn cờ 4x7 kéo thả, hướng dẫn chi tiết từng bài đấu, cập nhật Live 1:1 và PBE.">
   <title>TFT Live Guide — Tier List &amp; Bàn Cờ Set 19</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%236857EE'/%3E%3Cpath d='M12 3.5L19.4 7.75V16.25L12 20.5L4.6 16.25V7.75L12 3.5Z' stroke='%23FFFFFF' stroke-width='2' fill='none'/%3E%3Cpath d='M12 7.5L15.9 9.75V14.25L12 16.5L8.1 14.25V9.75L12 7.5Z' fill='%23FFFFFF'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23091428' stroke='%23C8AA6E' stroke-width='1.5'/%3E%3Cpath d='M12 3.5L19.4 7.75V16.25L12 20.5L4.6 16.25V7.75L12 3.5Z' stroke='%23C8AA6E' stroke-width='2' fill='none'/%3E%3Cpath d='M12 7.5L15.9 9.75V14.25L12 16.5L8.1 14.25V9.75L12 7.5Z' fill='%23E5C175'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -13,24 +13,11 @@
 
   <header class="app-header">
     <a class="brand-group brand-link" href="./tier-list" data-route="/tier-list" aria-label="Trang chủ TFT Live Guide — Tier List Đội Hình">
-      <div class="brand-icon brand-icon--mascot" aria-hidden="true">
-        <img
-          id="brandMascotImg"
-          class="brand-mascot-img"
-          src="./static/assets/mascots/pengu.webp"
-          alt=""
-          width="38"
-          height="38"
-          loading="lazy"
-        >
-        <img
-          class="brand-spatula-charm"
-          src="./static/assets/items/DA_Component_Spatula.webp"
-          alt=""
-          width="16"
-          height="16"
-          loading="lazy"
-        >
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" stroke="currentColor" stroke-width="2.2" fill="none"/>
+          <path d="M12 7L16.33 9.5V14.5L12 17L7.67 14.5V9.5L12 7Z" fill="currentColor"/>
+        </svg>
       </div>
       <div class="brand-text">
         <h1 class="brand-title">TFT Live Guide</h1>
@@ -342,19 +329,39 @@
       class="panel panel-tier-list"
       aria-label="Bảng xếp hạng đội hình Meta theo bậc đánh giá S A B C"
     >
-      <div class="tier-list-hero">
+      <div class="tier-list-hero has-tft3d">
         <div class="tier-list-hero-text">
           <div class="hero-title-with-mascots">
             <h2 class="tier-list-title" id="tierListTitle">Tier List Đội Hình Meta</h2>
             <span class="hero-relic-duo" aria-hidden="true">
-              <img class="gold-charm-icon is-gleaming" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="22" height="22" loading="lazy">
-              <img class="gold-charm-icon is-gleaming is-delay-1" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="22" height="22" loading="lazy">
+              <img class="gold-charm-icon" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="20" height="20" loading="lazy">
+              <img class="gold-charm-icon" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="20" height="20" loading="lazy">
             </span>
           </div>
           <p class="tier-list-subtitle" id="tierListSubtitle">Xếp hạng theo bậc đánh giá S · A · B · C · Sắp xếp theo hiệu quả leo rank</p>
         </div>
+        <div
+          id="tft3dTierStage"
+          class="tft3d-stage tft3d-stage--trio"
+          data-tft3d-stage="tier-list"
+          data-tft3d-count="3"
+          aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên"
+        >
+          <img class="tft3d-model" src="./static/assets/mascots/3d/pengu.webp" alt="Hiệp Sĩ Pengu 3D" width="76" height="76" loading="lazy">
+          <img class="tft3d-model is-center" src="./static/assets/mascots/3d/gwen.webp" alt="Gwen Tí Nị 3D" width="84" height="84" loading="lazy">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/choncc.webp" alt="Choncc 3D" width="76" height="76" loading="lazy">
+        </div>
         <div class="tier-list-hero-actions">
           <span class="panel-meta" id="tierListCount">Đang tải…</span>
+          <button
+            type="button"
+            id="shuffleTft3dBtn"
+            class="btn btn-sm"
+            aria-label="Đổi ngẫu nhiên các mô hình 3D Linh Thú trên màn hình"
+            title="Random lại các model 3D Linh Thú"
+          >
+            Đổi Linh Thú 3D
+          </button>
           <a href="./emblems" data-route="/emblems" class="btn btn-sm" aria-label="Mở tư vấn đội hình tối ưu theo Ấn tộc hệ">
             Gợi ý theo Ấn
           </a>
@@ -363,72 +370,6 @@
           </a>
         </div>
       </div>
-
-      <!-- Interactive TFT Mascots & Beginner Welcome Ribbon -->
-      <aside id="mascotWelcomeStrip" class="mascot-welcome-strip" aria-label="Góc Linh Thú Tí Nị và mẹo nhanh cho người mới ĐTCL">
-        <div class="mascot-strip-head">
-          <div class="mascot-strip-title-group">
-            <div class="mascot-golden-trio" aria-hidden="true">
-              <img class="gold-charm-icon is-gleaming" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="24" height="24" loading="lazy">
-              <img class="gold-charm-icon is-gleaming is-delay-1" src="./static/assets/items/DA_TacticiansCrown.webp" alt="" width="26" height="26" loading="lazy">
-              <img class="gold-charm-icon is-gleaming is-delay-2" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="24" height="24" loading="lazy">
-            </div>
-            <div class="mascot-strip-heading-copy">
-              <span class="mascot-strip-title">Góc Tí Nị &amp; Người Mới</span>
-              <span class="mascot-strip-sub">Chọn một Linh Thú yêu thích để đồng hành cùng bạn và xem mẹo leo rank nhanh!</span>
-            </div>
-          </div>
-          <button
-            type="button"
-            id="mascotStripToggleBtn"
-            class="btn btn-sm mascot-strip-toggle"
-            aria-expanded="true"
-            aria-controls="mascotStripBody"
-            aria-label="Thu gọn hoặc mở rộng Góc Tí Nị và mẹo người mới"
-          >
-            Thu gọn
-          </button>
-        </div>
-
-        <div id="mascotStripBody" class="mascot-strip-body">
-          <div
-            id="mascotSquadGrid"
-            class="mascot-squad-grid"
-            role="group"
-            aria-label="Chọn Linh Thú Tí Nị đồng hành: Pengu, Choncc, Poro, Gwen Tí Nị, Yasuo Tí Nị, Rùa Vinh Quang, Ossia, Đuôi Xù và nhiều Tí Nị khác"
-          ></div>
-
-          <div class="mascot-tip-banner" id="mascotTipBanner" aria-live="polite">
-            <div class="mascot-tip-avatar-wrap">
-              <img
-                id="mascotTipAvatar"
-                class="mascot-tip-avatar"
-                src="./static/assets/mascots/pengu.webp"
-                alt="Hiệp Sĩ Pengu"
-                width="44"
-                height="44"
-                loading="lazy"
-              >
-            </div>
-            <div class="mascot-tip-copy">
-              <div class="mascot-tip-top">
-                <strong id="mascotTipName" class="mascot-tip-name">Hiệp Sĩ Pengu</strong>
-                <span id="mascotTipRole" class="mascot-tip-role">Bạn đồng hành · Mẹo người mới</span>
-              </div>
-              <p id="mascotTipText" class="mascot-tip-text">Mới chơi ĐTCL? Cứ chọn 1 bài bậc S hoặc A ở dưới, tích đủ 50 vàng lấy lợi tức rồi bấm vào thẻ bài để xem cách xếp đội hình nhé!</p>
-            </div>
-            <a
-              id="mascotTipActionLink"
-              href="./builder"
-              data-route="/builder"
-              class="btn btn-sm mascot-tip-cta"
-              aria-label="Mở trang gợi ý tương ứng với mẹo của Linh Thú"
-            >
-              Mở Bàn Cờ →
-            </a>
-          </div>
-        </div>
-      </aside>
 
       <div class="tier-list-controls">
         <div class="tier-controls-top">
@@ -519,24 +460,21 @@
       aria-label="Tư vấn đội hình tối ưu theo Ấn tộc hệ không giới hạn số lượng"
       hidden
     >
-      <div class="tier-list-hero has-route-mascot">
+      <div class="tier-list-hero has-tft3d">
         <div class="tier-list-hero-text">
           <div class="hero-title-with-mascots">
             <h2 class="tier-list-title">Chơi Gì Khi Có Ấn?</h2>
             <span class="hero-relic-duo" aria-hidden="true">
-              <img class="gold-charm-icon is-gleaming" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="24" height="24" loading="lazy">
-              <img class="gold-charm-icon is-gleaming is-delay-1" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="24" height="24" loading="lazy">
-              <img class="gold-charm-icon is-gleaming is-delay-2" src="./static/assets/items/DA_TacticiansCrown.webp" alt="" width="24" height="24" loading="lazy">
+              <img class="gold-charm-icon" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="22" height="22" loading="lazy">
+              <img class="gold-charm-icon" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="22" height="22" loading="lazy">
+              <img class="gold-charm-icon" src="./static/assets/items/DA_TacticiansCrown.webp" alt="" width="22" height="22" loading="lazy">
             </span>
           </div>
           <p class="tier-list-subtitle">Tự do thêm bất kỳ số lượng Ấn bạn nhận được (có thể chọn trùng nhiều Ấn cùng hệ, không giới hạn). Hệ thống tìm đội hình thuần hệ tối đa &amp; tối ưu nhất mà không ép flex nhiều hệ.</p>
         </div>
-        <div class="route-mascot-host" aria-hidden="true">
-          <div class="route-mascot-pair">
-            <img class="route-mascot-avatar is-float" src="./static/assets/mascots/choncc.webp" alt="" width="54" height="54" loading="lazy" data-mascot-trigger="choncc">
-            <img class="route-mascot-avatar is-float is-delay-1 is-secondary" src="./static/assets/mascots/duoi_xu.webp" alt="" width="44" height="44" loading="lazy" data-mascot-trigger="duoi_xu">
-          </div>
-          <span class="route-mascot-caption">Choncc &amp; Đuôi Xù · Lò Rèn Ấn</span>
+        <div class="tft3d-stage tft3d-stage--duo" data-tft3d-stage="emblems" data-tft3d-count="2" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/choncc.webp" alt="Choncc 3D" width="76" height="76" loading="lazy">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/duoi_xu.webp" alt="Đuôi Xù 3D" width="76" height="76" loading="lazy">
         </div>
         <div class="tier-list-hero-actions">
           <span class="panel-meta" id="emblemSelectedCountPill">0 Ấn đã chọn</span>
@@ -661,17 +599,14 @@
       aria-label="Công cụ tạo đội hình mở khóa Smeech, Collab Sona, Baron, Rakan và các tướng mở khóa Set 19"
       hidden
     >
-      <div class="tier-list-hero has-route-mascot">
+      <div class="tier-list-hero has-tft3d">
         <div class="tier-list-hero-text">
           <h2 class="tier-list-title">Mở Khóa Tướng Đặc Biệt &amp; Đội Hình Collab</h2>
           <p class="tier-list-subtitle">Xây dựng đội hình chuẩn điều kiện mở khóa Set 19: <strong>Smeech</strong> (9 tộc/hệ không duy nhất ở Cấp 9), <strong>40 Nhóm Collab → Sona</strong> (Cấp 10), <strong>Baron Nashor</strong>, <strong>Rakan</strong> và toàn bộ tướng 5 vàng / 4 vàng mở khóa — cân bằng Tank &amp; Dame, không xung đột lộ trình.</p>
         </div>
-        <div class="route-mascot-host" aria-hidden="true">
-          <div class="route-mascot-pair">
-            <img class="route-mascot-avatar is-float" src="./static/assets/mascots/sona_chibi.webp" alt="" width="54" height="54" loading="lazy" data-mascot-trigger="sona_chibi">
-            <img class="route-mascot-avatar is-float is-delay-1 is-secondary" src="./static/assets/mascots/gwen_cafe.webp" alt="" width="44" height="44" loading="lazy" data-mascot-trigger="gwen_cafe">
-          </div>
-          <span class="route-mascot-caption">Sona &amp; Gwen Tí Nị · Sân Khấu Collab</span>
+        <div class="tft3d-stage tft3d-stage--duo" data-tft3d-stage="unlocks" data-tft3d-count="2" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/sona.webp" alt="Sona Tí Nị 3D" width="76" height="76" loading="lazy">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/gwen.webp" alt="Gwen Tí Nị 3D" width="76" height="76" loading="lazy">
         </div>
         <div class="tier-list-hero-actions">
           <a href="./emblems" data-route="/emblems" class="btn btn-sm" aria-label="Quay lại trang Tư vấn Ấn tộc hệ">
@@ -1007,10 +942,9 @@
       <div class="panel-head">
         <div class="panel-title-with-mascots">
           <h2 class="panel-title">Bàn cờ 4x7 &amp; Vị trí</h2>
-          <span class="panel-mascot-mini-pair" aria-hidden="true">
-            <img class="panel-mascot-mini is-float" src="./static/assets/mascots/yasuo_chibi.webp" alt="" width="28" height="28" loading="lazy" data-mascot-trigger="yasuo_chibi">
-            <img class="panel-mascot-mini is-float is-delay-1" src="./static/assets/mascots/duoi_xu.webp" alt="" width="28" height="28" loading="lazy" data-mascot-trigger="duoi_xu">
-          </span>
+          <div class="tft3d-stage tft3d-stage--mini" data-tft3d-stage="builder" data-tft3d-count="1" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+            <img class="tft3d-model is-mini" src="./static/assets/mascots/3d/yasuo.webp" alt="Yasuo Tí Nị 3D" width="44" height="44" loading="lazy">
+          </div>
         </div>
         <span class="board-count-pill is-ok" id="boardCounter" aria-live="polite">0 / 7 tướng</span>
       </div>
@@ -1225,17 +1159,14 @@
       aria-label="Chi tiết bản cập nhật mới nhất và thay đổi trên máy chủ PBE"
       hidden
     >
-      <div class="changes-header has-route-mascot">
+      <div class="changes-header has-tft3d">
         <div class="changes-title-block">
           <h2 class="changes-title" id="changesMainTitle">Bản cập nhật mới nhất &amp; Thay đổi PBE</h2>
           <p class="changes-subtitle" id="changesSubtitle">Đang tải dữ liệu bản cập nhật và so sánh 1:1 Live → PBE…</p>
         </div>
-        <div class="route-mascot-host" aria-hidden="true">
-          <div class="route-mascot-pair">
-            <img class="route-mascot-avatar is-float" src="./static/assets/mascots/dango.webp" alt="" width="50" height="50" loading="lazy" data-mascot-trigger="dango">
-            <img class="route-mascot-avatar is-float is-delay-1 is-secondary" src="./static/assets/mascots/cao_tien.webp" alt="" width="42" height="42" loading="lazy" data-mascot-trigger="cao_tien">
-          </div>
-          <span class="route-mascot-caption">Dango &amp; Cáo Tiên · Soi Bản Cập Nhật</span>
+        <div class="tft3d-stage tft3d-stage--duo" data-tft3d-stage="changes" data-tft3d-count="2" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/dango.webp" alt="Dango 3D" width="72" height="72" loading="lazy">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/ahri.webp" alt="Ahri Tí Nị 3D" width="72" height="72" loading="lazy">
         </div>
         <div class="changes-summary-stats" id="changesSummaryStats" aria-label="Tổng hợp số lượng thay đổi"></div>
       </div>
@@ -1321,12 +1252,9 @@
             <h2 class="tier-list-title">Tra Cứu Người Chơi &amp; AI Coach Chuyên Sâu</h2>
             <p class="tier-list-subtitle">Chỉ cần nhập tên người chơi (không bắt buộc <strong>#Tag</strong> phía sau) — xem Rank, 20 trận gần nhất, biểu đồ tiến trình LP, Radar 5 trục, chỉ số chi tiết và giáo án AI Coaching + cách xoay bài Flex.</p>
           </div>
-          <div class="route-mascot-host" aria-hidden="true">
-            <div class="route-mascot-pair">
-              <img class="route-mascot-avatar is-float is-victorious" src="./static/assets/mascots/rua_vinh_quang.webp" alt="" width="56" height="56" loading="lazy" data-mascot-trigger="rua_vinh_quang">
-              <img class="route-mascot-avatar is-float is-delay-1 is-secondary" src="./static/assets/mascots/gwen_chibi.webp" alt="" width="44" height="44" loading="lazy" data-mascot-trigger="gwen_chibi">
-            </div>
-            <span class="route-mascot-caption">Rùa Vinh Quang &amp; Gwen Tí Nị · Leo Rank</span>
+          <div class="tft3d-stage tft3d-stage--duo" data-tft3d-stage="player" data-tft3d-count="2" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+            <img class="tft3d-model" src="./static/assets/mascots/3d/rua_vinh_quang.webp" alt="Rùa Vinh Quang 3D" width="80" height="80" loading="lazy">
+            <img class="tft3d-model" src="./static/assets/mascots/3d/gwen.webp" alt="Gwen Tí Nị 3D" width="80" height="80" loading="lazy">
           </div>
         </div>
         <form class="player-page-form" id="playerPageSearchForm" role="search" aria-label="Tra cứu hồ sơ người chơi trên trang Tra Cứu Acc">
@@ -1496,12 +1424,9 @@
             Chiếu trực tiếp trạng thái <strong>Online / Đang trong trận</strong>, giờ vào trận, <strong>Vàng, Máu, Cấp, 3 Lõi Công Nghệ, Trang bị, Bàn cờ 4×7</strong>, diễn biến từng vòng đấu và <strong>tỉ lệ thắng + AI chỉ lỗi xử lý theo thời gian thực</strong> qua WebSocket &amp; PC Companion.
           </p>
         </div>
-        <div class="route-mascot-host" aria-hidden="true">
-          <div class="route-mascot-pair">
-            <img class="route-mascot-avatar is-float" src="./static/assets/mascots/dj_ossia.webp" alt="" width="54" height="54" loading="lazy" data-mascot-trigger="dj_ossia">
-            <img class="route-mascot-avatar is-float is-delay-1 is-secondary" src="./static/assets/mascots/poro.webp" alt="" width="44" height="44" loading="lazy" data-mascot-trigger="poro">
-          </div>
-          <span class="route-mascot-caption">DJ Ossia &amp; Poro · Sân Khấu Live</span>
+        <div class="tft3d-stage tft3d-stage--duo" data-tft3d-stage="live" data-tft3d-count="2" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/ossia.webp" alt="Ossia 3D" width="76" height="76" loading="lazy">
+          <img class="tft3d-model" src="./static/assets/mascots/3d/poro.webp" alt="Poro 3D" width="76" height="76" loading="lazy">
         </div>
         <div class="live-hub-hero-actions">
           <a
@@ -1603,115 +1528,30 @@
     </section>
   </main>
 
-  <!-- Cozy TFT Tacticians & Golden Relics Parade Footer -->
-  <footer class="tft-mascot-footer" aria-label="Đội hình Linh Thú Tí Nị và Trang Bị Hoàng Kim Đấu Trường Chân Lý">
-    <div class="tft-footer-relics-row" aria-hidden="true">
-      <span class="tft-footer-line"></span>
-      <div class="tft-footer-relic-cluster">
-        <img class="gold-charm-icon is-gleaming" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="24" height="24" loading="lazy">
-        <img class="gold-charm-icon is-gleaming is-delay-1" src="./static/assets/items/DA_TacticiansCrown.webp" alt="" width="26" height="26" loading="lazy">
-        <img class="gold-charm-icon is-gleaming is-delay-2" src="./static/assets/items/DA_TacticiansCape.webp" alt="" width="26" height="26" loading="lazy">
-        <img class="gold-charm-icon is-gleaming is-delay-3" src="./static/assets/items/DA_TacticiansShield.webp" alt="" width="26" height="26" loading="lazy">
-        <img class="gold-charm-icon is-gleaming is-delay-1" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="24" height="24" loading="lazy">
+  <!-- Clean Static TFT Hextech Footer with Random 3D Tacticians -->
+  <footer class="tft-mascot-footer" aria-label="Chân trang TFT Live Guide và mô hình 3D Linh Thú Đấu Trường Chân Lý">
+    <div class="tft-footer-inner">
+      <div class="tft3d-stage tft3d-stage--footer" data-tft3d-stage="footer-left" data-tft3d-count="1" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+        <img class="tft3d-model is-footer" src="./static/assets/mascots/3d/poro.webp" alt="Poro 3D" width="68" height="68" loading="lazy">
       </div>
-      <span class="tft-footer-line"></span>
+      <div class="tft-footer-center">
+        <div class="tft-footer-relic-cluster" aria-hidden="true">
+          <img class="gold-charm-icon" src="./static/assets/items/DA_Component_Spatula.webp" alt="" width="20" height="20" loading="lazy">
+          <img class="gold-charm-icon" src="./static/assets/items/DA_TacticiansCrown.webp" alt="" width="22" height="22" loading="lazy">
+          <img class="gold-charm-icon" src="./static/assets/items/DA_Component_FryingPan.webp" alt="" width="20" height="20" loading="lazy">
+        </div>
+        <p class="tft-footer-note">
+          <strong>TFT Live Guide · Set 19 Prismatic Tour</strong> — Bấm vào bất kỳ mô hình 3D Linh Thú nào để đổi ngẫu nhiên.
+        </p>
+      </div>
+      <div class="tft3d-stage tft3d-stage--footer" data-tft3d-stage="footer-right" data-tft3d-count="1" aria-label="Mô hình 3D Linh Thú ĐTCL ngẫu nhiên">
+        <img class="tft3d-model is-footer" src="./static/assets/mascots/3d/yasuo.webp" alt="Yasuo Tí Nị 3D" width="68" height="68" loading="lazy">
+      </div>
     </div>
-
-    <div
-      id="mascotFooterParade"
-      class="mascot-footer-parade"
-      role="group"
-      aria-label="Toàn bộ 16 Linh Thú Tí Nị đồng hành ĐTCL — nhấn để chọn bạn đồng hành"
-    ></div>
-
-    <p class="tft-footer-note">
-      <strong>TFT Live Guide · Set 19 Prismatic Tour</strong> — Bấm vào bất kỳ Linh Thú Tí Nị nào để đổi bạn đồng hành &amp; nhận mẹo leo rank dễ hiểu cho người mới.
-    </p>
   </footer>
 
   <!-- Pin-to-Play Sticky HUD -->
   <aside id="pinned-comp-hud" class="pinned-hud" aria-label="Đội hình đang ghim" hidden></aside>
-
-  <!-- Interactive Floating Tactician Buddy Widget -->
-  <aside id="tacticianBuddy" class="tactician-buddy is-collapsed" aria-label="Linh Thú Tí Nị đồng hành và hướng dẫn người mới">
-    <div id="tacticianBuddyBubble" class="tactician-buddy-bubble" role="region" aria-label="Mẹo nhanh từ Linh Thú đồng hành" hidden>
-      <div class="tactician-buddy-head">
-        <div class="tactician-buddy-title-wrap">
-          <img
-            id="tacticianBuddyCharm"
-            class="gold-charm-icon is-gleaming"
-            src="./static/assets/items/DA_Component_Spatula.webp"
-            alt=""
-            width="18"
-            height="18"
-            loading="lazy"
-            aria-hidden="true"
-          >
-          <strong id="tacticianBuddyName" class="tactician-buddy-name">Hiệp Sĩ Pengu</strong>
-          <span id="tacticianBuddyTag" class="tactician-buddy-tag">Mẹo Trang Này</span>
-        </div>
-        <button
-          type="button"
-          id="tacticianBuddyCloseBtn"
-          class="tactician-buddy-close"
-          aria-label="Thu gọn khung mẹo Linh Thú"
-        >
-          ✕
-        </button>
-      </div>
-      <p id="tacticianBuddyTip" class="tactician-buddy-tip" aria-live="polite">
-        Chào bạn mới! Chọn bài bậc S hoặc A ở Tier List rồi bấm vào thẻ bài để xem cách xếp đội hình và trang bị chuẩn nhé!
-      </p>
-      <div class="tactician-buddy-actions">
-        <button
-          type="button"
-          id="tacticianBuddyCycleBtn"
-          class="btn btn-sm tactician-buddy-btn"
-          aria-label="Đổi sang Linh Thú Tí Nị khác"
-        >
-          Đổi Tí Nị
-        </button>
-        <button
-          type="button"
-          id="tacticianBuddyNextTipBtn"
-          class="btn btn-sm tactician-buddy-btn"
-          aria-label="Xem mẹo người mới tiếp theo cho trang hiện tại"
-        >
-          Mẹo tiếp →
-        </button>
-      </div>
-    </div>
-
-    <button
-      type="button"
-      id="tacticianBuddyFab"
-      class="tactician-buddy-fab"
-      aria-expanded="false"
-      aria-controls="tacticianBuddyBubble"
-      aria-label="Mở hoặc thu gọn trợ lý Linh Thú Tí Nị và mẹo cho người mới"
-    >
-      <img
-        id="tacticianBuddyAvatar"
-        class="tactician-buddy-avatar"
-        src="./static/assets/mascots/pengu.webp"
-        alt="Linh Thú đồng hành Hiệp Sĩ Pengu"
-        width="54"
-        height="54"
-        loading="lazy"
-      >
-      <img
-        id="tacticianBuddyFabCharm"
-        class="tactician-buddy-fab-charm"
-        src="./static/assets/items/DA_Component_FryingPan.webp"
-        alt=""
-        width="20"
-        height="20"
-        loading="lazy"
-        aria-hidden="true"
-      >
-      <span id="tacticianBuddyPillLabel" class="tactician-buddy-pill-label">Mẹo mới</span>
-    </button>
-  </aside>
 
   <!-- Rich Champion Tooltip -->
   <div id="champTooltip" class="champ-tooltip" role="tooltip" hidden></div>
