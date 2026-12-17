@@ -631,6 +631,7 @@
     liveWatchNewMatchAlert: null,
     liveMatchElapsedBaseSec: 0,
     liveMatchFetchedAtMs: 0,
+    liveWatchNextPollAtMs: 0,
     spectatorMatchId: null,
     spectatorPlayerIdx: 0,
   };
@@ -642,7 +643,10 @@
   let pendingUnlockRoute = null;
   let playerSuggestTimer = null;
   let playerSuggestReqSeq = 0;
+  let playerLookupReqSeq = 0;
   let liveWatchTickTimer = null;
+  let liveWatchPollSeq = 0;
+  let liveWatchInFlightKey = "";
   let dragSession = null;
   let suppressNextClickUntil = 0;
   let autoSyncTimer = null;
@@ -4177,10 +4181,11 @@
                 const it = resolveItem(iid);
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
+                if (!iIcons.src) return "";
                 return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="16" height="16" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
               })
               .join("");
-            overlayHtml += `<div class="hex-unit-items">${itemsDock}</div>`;
+            if (itemsDock) overlayHtml += `<div class="hex-unit-items">${itemsDock}</div>`;
           }
         } else {
           const roleHint = r <= 1 ? "Hàng trước" : "Hàng sau";
@@ -15703,8 +15708,7 @@
     } else if (info.name === "player") {
       state.routeCompId = null;
       if (info.riotId) {
-        if (dom.playerRegion && info.region) dom.playerRegion.value = info.region;
-        if (dom.playerPageRegion && info.region) dom.playerPageRegion.value = info.region;
+        if (info.region) setPlayerRegionSelects(info.region);
         if (dom.riotIdInput) dom.riotIdInput.value = info.riotId;
         if (dom.playerPageRiotInput) dom.playerPageRiotInput.value = info.riotId;
         if (state.isLoadingInitial) {
@@ -17185,6 +17189,8 @@
         return;
       }
       if (state.champModal.open) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         closeChampionModal();
         return;
       }
@@ -17277,14 +17283,82 @@
     "giáp", "thú tượng", "nỏ sét", "vuốt rồng", "dây chuyền",
   ];
 
+  function isSupportedRegionClient(region) {
+    const r = String(region || "").trim().toLowerCase();
+    return Boolean(r && STATIC_REGION_TO_MT[r]);
+  }
+
+  function normalizeSupportedRegionClient(region) {
+    const raw = String(region || "").trim().toLowerCase();
+    if (!raw) return "";
+    if (STATIC_MT_TO_REGION[raw]) return STATIC_MT_TO_REGION[raw];
+    if (STATIC_REGION_TO_MT[raw]) return raw;
+    return "";
+  }
+
+  function setRegionSelectValue(selectEl, region) {
+    if (!selectEl) return;
+    const raw = String(region || "").trim().toLowerCase();
+    const target = raw === "auto" ? "auto" : normalizeSupportedRegionClient(raw) || "vn";
+    const opts = Array.from(selectEl.options || []);
+    if (opts.some((o) => o.value === target)) {
+      selectEl.value = target;
+      return;
+    }
+    if (isSupportedRegionClient(target)) {
+      const opt = document.createElement("option");
+      opt.value = target;
+      opt.textContent = target.toUpperCase();
+      selectEl.appendChild(opt);
+      selectEl.value = target;
+      return;
+    }
+    selectEl.value = opts.some((o) => o.value === "auto") ? "auto" : opts[0]?.value || "vn";
+  }
+
+  function setPlayerRegionSelects(region) {
+    setRegionSelectValue(dom.playerRegion, region);
+    setRegionSelectValue(dom.playerPageRegion, region);
+  }
+
   function profileIconUrlClient(iconId) {
     const id = Number(iconId) > 0 ? Number(iconId) : 29;
     return `https://cdn.metatft.com/file/metatft/profileicons/profileicon${id}.png`;
   }
 
+  function getProfileAvatarIcons(iconId, declaredUrl = "") {
+    const id = Number(iconId) > 0 ? Number(iconId) : 29;
+    const primaryCdn = profileIconUrlClient(id);
+    const defaultCdn = profileIconUrlClient(29);
+    const ddVer = String(state.syncMeta?.ddragonVersion || "").trim();
+    const ddragonUrl = ddVer
+      ? `https://ddragon.leagueoflegends.com/cdn/${encodeURIComponent(ddVer)}/img/profileicon/${id}.png`
+      : "";
+    const cleanDeclared = typeof declaredUrl === "string" && isTrustedCdnUrl(declaredUrl) ? declaredUrl.trim() : "";
+    const isDdragonDeclared = cleanDeclared.includes("ddragon.leagueoflegends.com/cdn/");
+    const src = cleanDeclared && !isDdragonDeclared ? cleanDeclared : primaryCdn;
+    const onlineSrc = ddragonUrl && ddragonUrl !== src ? ddragonUrl : defaultCdn !== src ? defaultCdn : "";
+    const altOnlineSrc = defaultCdn !== src && defaultCdn !== onlineSrc ? defaultCdn : "";
+    return { src, onlineSrc, altOnlineSrc };
+  }
+
   function rankIconUrlClient(tier) {
     const t = String(tier || "").trim().toLowerCase();
     return t ? `https://cdn.metatft.com/file/metatft/ranks/${encodeURIComponent(t)}.png` : "";
+  }
+
+  function formatCompactTimeAgoClient(isoText) {
+    if (!isoText) return "";
+    const dt = new Date(isoText);
+    if (Number.isNaN(dt.getTime())) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+    if (diffSec < 60) return "mới";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins}p`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}g`;
+    const days = Math.floor(hours / 24);
+    return `${days}ng`;
   }
 
   function formatTftRoundClient(lastRound) {
@@ -17311,7 +17385,7 @@
   function parseRiotIdClient(raw) {
     const cleaned = String(raw || "").trim();
     if (!cleaned) {
-      throw new Error("Vui lòng nhập tên người chơi (ví dụ: Iplay2134 hoặc baokho#2811).");
+      throw new Error("Vui lòng nhập tên người chơi (ví dụ: RF N6M#139 hoặc Iplay2134).");
     }
     if (cleaned.includes("#")) {
       const parts = cleaned.split("#");
@@ -17321,7 +17395,7 @@
       const name = parts[0].trim();
       const tag = parts[1].trim();
       if (!name || name.length > 32 || !tag || tag.length > 10 || /\s/.test(tag)) {
-        throw new Error("Riot ID không hợp lệ (ví dụ: Iplay2134 hoặc baokho#2811).");
+        throw new Error("Riot ID không hợp lệ (ví dụ: RF N6M#139 hoặc Iplay2134).");
       }
       return { name, tag };
     }
@@ -17344,8 +17418,8 @@
       const gName = (gNameRaw || "").trim();
       const gTag = (gTagRaw || "").trim();
       if (!gName || !gTag) continue;
-      const rawReg = String(row.region || "").trim().toLowerCase();
-      const candReg = STATIC_MT_TO_REGION[rawReg] || (STATIC_REGION_TO_MT[rawReg] ? rawReg : rawReg.slice(0, 2) || "vn");
+      const candReg = normalizeSupportedRegionClient(row.region);
+      if (!candReg || !isSupportedRegionClient(candReg)) continue;
       const dedup = `${candReg}:${gName.toLowerCase()}#${gTag.toLowerCase()}`;
       if (seen.has(dedup)) continue;
       seen.add(dedup);
@@ -17388,7 +17462,9 @@
       try {
         const params = new URLSearchParams({ q, region, limit: String(limit) });
         const data = await fetchJson(`/api/player/search?${params.toString()}`);
-        if (Array.isArray(data)) return data;
+        if (Array.isArray(data)) {
+          return data.filter((c) => c && isSupportedRegionClient(c.region));
+        }
       } catch {
         // Fallback to direct public search index below
       }
@@ -19423,6 +19499,7 @@
     dom.playerCoachSection.hidden = false;
 
     if (state.isPlayerLoading) {
+      syncWatchPlayerButton();
       dom.playerIdentity.innerHTML = `
         <div class="player-avatar-badge">…</div>
         <div>
@@ -19438,11 +19515,12 @@
     }
 
     if (state.playerError) {
+      syncWatchPlayerButton();
       dom.playerIdentity.innerHTML = `
         <div class="player-avatar-badge">!</div>
         <div>
           <h2 class="player-id-title">Không thể tra cứu ${escapeHtml(state.lastSearchedRiotId || "tài khoản")}</h2>
-          <p class="player-id-sub">Hãy kiểm tra lại tên người chơi, thử chọn máy chủ Tự động hoặc thêm #Tag (vd: Iplay2134#1737).</p>
+          <p class="player-id-sub">Hãy kiểm tra lại tên người chơi, thử chọn máy chủ Tự động hoặc thêm #Tag (vd: RF N6M#139).</p>
         </div>
       `;
       dom.playerCoachStatus.className = "player-coach-status is-error";
@@ -19460,19 +19538,20 @@
 
     const view = getFilteredPlayerView(p);
     const primaryRank = (p.ranks || [])[0] || null;
-    const profUrl = p.profile_icon_url || profileIconUrlClient(p.profile_icon_id);
+    const profAv = getProfileAvatarIcons(p.profile_icon_id, p.profile_icon_url);
     const rankUrl = p.rank_icon_url || rankIconUrlClient(primaryRank?.tier);
 
     // Header Identity
     dom.playerIdentity.innerHTML = `
       <img
         class="player-avatar-img"
-        src="${escapeHtml(profUrl)}"
+        src="${escapeHtml(profAv.src)}"
         alt="Ảnh đại diện ${escapeHtml(p.game_name)}"
         width="48"
         height="48"
         loading="lazy"
         draggable="false"
+        ${onlineAttrs(profAv)}
       >
       <div>
         <h2 class="player-id-title">
@@ -19486,7 +19565,9 @@
     `;
 
     // Alternatives bar (if multiple accounts matched name-only search)
-    const alts = Array.isArray(p.search_alternatives) ? p.search_alternatives : [];
+    const alts = (Array.isArray(p.search_alternatives) ? p.search_alternatives : []).filter(
+      (a) => a && isSupportedRegionClient(a.region)
+    );
     if (dom.playerAlternativesBar) {
       if (alts.length) {
         dom.playerAlternativesBar.hidden = false;
@@ -19557,10 +19638,21 @@
       const rankLine = primaryRank?.tier
         ? `${tierVi}${primaryRank.division ? " " + primaryRank.division : ""} · ${primaryRank.lp} LP`
         : "Chưa xếp hạng (Unranked)";
-      const pctBadge =
-        p.server_percentile != null
-          ? `<span class="player-percentile-pill">Top ${formatNumber(p.server_percentile, 1)}% ${escapeHtml(p.region.toUpperCase())}</span>`
-          : "";
+      let pctBadge = "";
+      const regUpper = escapeHtml(String(p.region || "").toUpperCase());
+      const rawPct = p.server_percentile != null ? Number(p.server_percentile) : null;
+      const rawRank = p.server_rank != null && Number(p.server_rank) > 0 ? Math.round(Number(p.server_rank)) : null;
+      if (rawPct != null && !Number.isNaN(rawPct)) {
+        if (rawPct < 0.1) {
+          pctBadge = rawRank
+            ? `<span class="player-percentile-pill">Hạng #${escapeHtml(rawRank.toLocaleString("vi-VN"))} ${regUpper}</span>`
+            : `<span class="player-percentile-pill">Top ${Math.max(0.01, rawPct).toFixed(2)}% ${regUpper}</span>`;
+        } else {
+          pctBadge = `<span class="player-percentile-pill">Top ${formatNumber(rawPct, 1)}% ${regUpper}</span>`;
+        }
+      } else if (rawRank) {
+        pctBadge = `<span class="player-percentile-pill">Hạng #${escapeHtml(rawRank.toLocaleString("vi-VN"))} ${regUpper}</span>`;
+      }
       const peakBadge = primaryRank?.peak_rating
         ? `<span class="player-peak-text">Đỉnh: ${escapeHtml(primaryRank.peak_rating)}</span>`
         : "";
@@ -19813,7 +19905,8 @@
                 const itemsHtml = (u.item_icons || [])
                   .slice(0, 3)
                   .map((icon, iIdx) => {
-                    const itemId = (u.items && u.items[iIdx]) || "";
+                    const itemId = String((u.items && u.items[iIdx]) || "").trim();
+                    if (itemId.startsWith("$")) return "";
                     const itMeta = resolveItem(itemId);
                     const iName = (u.item_names && u.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
                     const iOnline = (u.item_online_icons && u.item_online_icons[iIdx]) || itMeta?.online_icon_url || "";
@@ -19826,6 +19919,7 @@
                       "items",
                       itemId
                     );
+                    if (!iIcons.src) return "";
                     return `
                       <img
                         src="${escapeHtml(iIcons.src)}"
@@ -19991,6 +20085,8 @@
       vn2: "vn", vn: "vn", sg2: "sg", sg: "sg", tw2: "tw", tw: "tw", ph2: "ph", ph: "ph",
       th2: "th", th: "th", kr: "kr", na1: "na", na: "na", euw1: "euw", euw: "euw",
       eun1: "eune", eune: "eune", jp1: "jp", jp: "jp", oc1: "oce", oce: "oce",
+      br1: "br", br: "br", la1: "lan", lan: "lan", la2: "las", las: "las",
+      tr1: "tr", tr: "tr", ru1: "ru", ru: "ru", me1: "me", me: "me",
     };
     const defaultRegion = serverToReg[prefix] || regionFallback || "vn";
     const focusNorm = String(focusRiotId || "").trim().toLowerCase();
@@ -20046,16 +20142,17 @@
           const itemIcons = [];
           const itemOnlineIcons = [];
           for (const rawIt of ru.itemNames || ru.items || []) {
-            if (!rawIt) continue;
-            const it = resolveItem(String(rawIt));
+            const rawStr = String(rawIt || "").trim();
+            if (!rawStr || rawStr.startsWith("$")) continue;
+            const it = resolveItem(rawStr);
             if (it) {
               itemIds.push(it.id);
               itemNames.push(itemDisplayName(it));
               itemIcons.push(it.icon_url || "");
               itemOnlineIcons.push(it.online_icon_url || "");
             } else {
-              itemIds.push(String(rawIt));
-              itemNames.push(String(rawIt));
+              itemIds.push(rawStr);
+              itemNames.push(rawStr);
               itemIcons.push("");
               itemOnlineIcons.push("");
             }
@@ -20163,11 +20260,11 @@
           tag_line: tLine,
           region: pReg,
           profile_icon_id: iconId,
-          profile_icon_url: `https://ddragon.leagueoflegends.com/cdn/16.24.1/img/profileicon/${iconId}.png`,
+          profile_icon_url: profileIconUrlClient(iconId),
           summoner_level: sLevel,
           rank_text: rankTextVi,
           rank_tier: rankTier,
-          rank_icon_url: "",
+          rank_icon_url: rankIconUrlClient(rankTier),
           is_focused_player: isFocus,
           level: Number(rp.level || 7),
           last_round: lastRnd,
@@ -20364,7 +20461,9 @@
   function syncWatchPlayerButton() {
     const btn = dom.watchPlayerBtn;
     if (!btn) return;
-    if (state.liveWatchActive) {
+    const canWatch = Boolean(state.playerAnalysis && !state.isPlayerLoading && !state.playerError);
+    btn.disabled = !canWatch;
+    if (canWatch && state.liveWatchActive) {
       btn.classList.add("is-watching");
       btn.setAttribute("aria-pressed", "true");
       btn.innerHTML = `<span class="live-pulse-dot" aria-hidden="true"></span><span>${
@@ -20379,14 +20478,18 @@
 
   function stopLiveWatch({ keepLiveData = false } = {}) {
     state.liveWatchActive = false;
-    state.liveWatchChecking = false;
     state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+    state.liveWatchNextPollAtMs = 0;
     if (!keepLiveData) {
       state.liveMatchData = null;
       state.isLiveMatchLoading = false;
       state.liveWatchNewMatchAlert = null;
       state.liveMatchElapsedBaseSec = 0;
       state.liveMatchFetchedAtMs = 0;
+      state.liveWatchChecking = false;
+    } else {
+      const curRid = state.playerAnalysis?.riot_id || "";
+      state.liveWatchChecking = Boolean(curRid && liveWatchInFlightKey === curRid);
     }
     if (liveWatchTickTimer && !(state.liveMatchData && state.liveMatchData.in_game)) {
       window.clearInterval(liveWatchTickTimer);
@@ -20395,40 +20498,55 @@
     syncWatchPlayerButton();
   }
 
-  function ensureLiveTickerRunning() {
-    if (liveWatchTickTimer) return;
-    liveWatchTickTimer = window.setInterval(() => {
-      if (state.activeRoute !== "player" || !state.playerAnalysis) {
-        if (!state.liveWatchActive) {
-          window.clearInterval(liveWatchTickTimer);
-          liveWatchTickTimer = null;
-        }
-        return;
-      }
-
-      if (state.liveMatchData && state.liveMatchData.in_game) {
-        const elapsed = currentLiveElapsedSeconds();
-        const clockEl = document.getElementById("liveMatchClockVal");
-        if (clockEl) clockEl.textContent = formatDurationMmSs(elapsed);
-        const stageEl = document.getElementById("liveMatchStageVal");
-        if (stageEl) stageEl.textContent = estimateTftStageClient(elapsed);
-      }
-
-      if (state.liveWatchActive && !state.liveWatchChecking) {
-        if (document.hidden) return;
-        state.liveWatchCountdown = Math.max(0, (state.liveWatchCountdown || 1) - 1);
-        syncWatchPlayerButton();
-        const barCd = document.getElementById("liveWatchBarCountdown");
-        if (barCd) barCd.textContent = `${state.liveWatchCountdown}s`;
-        if (state.liveWatchCountdown <= 0) {
-          pollLiveWatchCycle();
-        }
-      } else if (!state.liveWatchActive && !(state.liveMatchData && state.liveMatchData.in_game)) {
+  function syncLiveTickerStep() {
+    if (state.activeRoute !== "player" || !state.playerAnalysis) {
+      if (!state.liveWatchActive && liveWatchTickTimer) {
         window.clearInterval(liveWatchTickTimer);
         liveWatchTickTimer = null;
       }
-    }, 1000);
+      return;
+    }
+
+    if (state.liveMatchData && state.liveMatchData.in_game) {
+      const elapsed = currentLiveElapsedSeconds();
+      const clockEl = document.getElementById("liveMatchClockVal");
+      if (clockEl) clockEl.textContent = formatDurationMmSs(elapsed);
+      const stageEl = document.getElementById("liveMatchStageVal");
+      if (stageEl) stageEl.textContent = estimateTftStageClient(elapsed);
+    }
+
+    if (state.liveWatchActive && !state.liveWatchChecking) {
+      if (document.hidden) return;
+      if (!state.liveWatchNextPollAtMs) {
+        state.liveWatchNextPollAtMs = Date.now() + (state.liveWatchCountdown || LIVE_WATCH_POLL_SEC) * 1000;
+      }
+      const remSec = Math.max(0, Math.ceil((state.liveWatchNextPollAtMs - Date.now()) / 1000));
+      state.liveWatchCountdown = remSec;
+      syncWatchPlayerButton();
+      const barCd = document.getElementById("liveWatchBarCountdown");
+      if (barCd) barCd.textContent = `${state.liveWatchCountdown}s`;
+      if (remSec <= 0) {
+        pollLiveWatchCycle();
+      }
+    } else if (!state.liveWatchActive && !(state.liveMatchData && state.liveMatchData.in_game)) {
+      if (liveWatchTickTimer) {
+        window.clearInterval(liveWatchTickTimer);
+        liveWatchTickTimer = null;
+      }
+    }
   }
+
+  function ensureLiveTickerRunning() {
+    if (liveWatchTickTimer) return;
+    liveWatchTickTimer = window.setInterval(syncLiveTickerStep, 1000);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (state.activeRoute === "player" && state.playerAnalysis) {
+      syncLiveTickerStep();
+    }
+  });
 
   async function fetchLiveMatchForCurrentPlayer({ refresh = false, silent = false } = {}) {
     const p = state.playerAnalysis;
@@ -20460,7 +20578,6 @@
         region: p.region || state.lastSearchedRegion || "vn",
         refresh: refresh ? "true" : "false",
       });
-      if (p.puuid) qs.set("puuid", p.puuid);
       const data = await fetchJson(`/api/player/live?${qs.toString()}`);
       if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return null;
       state.liveMatchData = data;
@@ -20473,16 +20590,27 @@
         state.liveMatchFetchedAtMs = 0;
       }
       return data;
-    } catch {
+    } catch (err) {
       if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return null;
-      state.liveMatchData = {
-        status: "static_mode",
-        in_game: false,
-        riot_api_configured: false,
-        checked_at: new Date().toISOString(),
-        region: p.region || "vn",
-        riot_id: p.riot_id,
-      };
+      const isMissingApi = err && err.status === 404;
+      state.liveMatchData = isMissingApi
+        ? {
+            status: "static_mode",
+            in_game: false,
+            riot_api_configured: false,
+            checked_at: new Date().toISOString(),
+            region: p.region || "vn",
+            riot_id: p.riot_id,
+          }
+        : {
+            status: "unavailable",
+            in_game: false,
+            riot_api_configured: true,
+            note: err?.message || "Tạm thời không kiểm tra được trạng thái trận trực tiếp từ máy chủ.",
+            checked_at: new Date().toISOString(),
+            region: p.region || "vn",
+            riot_id: p.riot_id,
+          };
       return state.liveMatchData;
     } finally {
       state.isLiveMatchLoading = false;
@@ -20492,12 +20620,21 @@
     }
   }
 
-  async function pollLiveWatchCycle() {
+  async function pollLiveWatchCycle({ manual = false } = {}) {
     const p = state.playerAnalysis;
-    if (!p || !p.riot_id || state.liveWatchChecking) return;
+    if (!p || !p.riot_id) return;
     const expectedRiotId = p.riot_id;
+    if (liveWatchInFlightKey === expectedRiotId || state.liveWatchChecking) {
+      if (manual) {
+        showSyncToast("Đang kiểm tra trạng thái trận đấu, vui lòng đợi…");
+      }
+      return;
+    }
+    const pollSeq = ++liveWatchPollSeq;
+    liveWatchInFlightKey = expectedRiotId;
     const prevTopId = (p.matches && p.matches[0] && p.matches[0].id) || "";
     const wasInGame = Boolean(state.liveMatchData && state.liveMatchData.in_game);
+    let toasted = false;
 
     state.liveWatchChecking = true;
     syncWatchPlayerButton();
@@ -20533,14 +20670,35 @@
             detectedAt: new Date().toISOString(),
           };
           showSyncToast(`Ván mới vừa kết thúc: Top #${newTop.placement} (${newTop.matched_comp_name || "Set 19"})!`);
+          toasted = true;
           fetchMatchDetail(newTop);
         } else if (wasInGame && liveResp && !liveResp.in_game) {
           showSyncToast("Trận đấu vừa kết thúc — đang chờ Riot đồng bộ kết quả cuối trận…");
+          toasted = true;
+        }
+      }
+
+      if (manual && !toasted) {
+        if (liveResp && liveResp.in_game) {
+          showSyncToast("Đã cập nhật dữ liệu trận đang diễn ra!");
+        } else if (liveResp && liveResp.status === "unavailable") {
+          showSyncToast(liveResp.note || "Tạm thời không kiểm tra được trạng thái trận trực tiếp.");
+        } else {
+          showSyncToast("Đã kiểm tra xong — hiện chưa có ván mới hơn.");
         }
       }
     } finally {
-      state.liveWatchChecking = false;
-      state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+      if (pollSeq === liveWatchPollSeq) {
+        liveWatchInFlightKey = "";
+        state.liveWatchChecking = false;
+      }
+      if (state.liveWatchActive && state.playerAnalysis && state.playerAnalysis.riot_id === expectedRiotId) {
+        state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+        state.liveWatchNextPollAtMs = Date.now() + LIVE_WATCH_POLL_SEC * 1000;
+      } else {
+        state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+        state.liveWatchNextPollAtMs = 0;
+      }
       syncWatchPlayerButton();
       if (state.playerAnalysis && state.playerAnalysis.riot_id === expectedRiotId) {
         renderPlayerCoach();
@@ -20549,11 +20707,12 @@
   }
 
   function toggleLiveWatch(forceEnable = null) {
-    if (!state.playerAnalysis) return;
+    if (!state.playerAnalysis || state.isPlayerLoading || state.playerError) return;
     const next = forceEnable != null ? Boolean(forceEnable) : !state.liveWatchActive;
     if (next) {
       state.liveWatchActive = true;
       state.liveWatchCountdown = LIVE_WATCH_POLL_SEC;
+      state.liveWatchNextPollAtMs = Date.now() + LIVE_WATCH_POLL_SEC * 1000;
       syncWatchPlayerButton();
       ensureLiveTickerRunning();
       renderLiveMatchCard(state.playerAnalysis);
@@ -20673,21 +20832,34 @@
     return { contestedComps, contestedUnits };
   }
 
-  function findFocusedParticipantIdx(detail, playerAnalysis, matchObj = null) {
+  function resolveFocusedParticipantIndex(detail, playerAnalysis, matchObj = null) {
     const parts = detail?.participants || [];
-    if (!parts.length) return 0;
-    const focusNorm = String(playerAnalysis?.riot_id || "").trim().toLowerCase();
-    const byFlag = parts.findIndex((pt) => pt.is_focused_player);
-    if (byFlag >= 0) return byFlag;
-    if (focusNorm) {
-      const byId = parts.findIndex((pt) => String(pt.riot_id || "").trim().toLowerCase() === focusNorm);
+    if (!parts.length) return -1;
+    const focusRiotId = String(playerAnalysis?.riot_id || "").trim().toLowerCase();
+    const focusPuuid = String(playerAnalysis?.puuid || "").trim();
+    const focusGameName = String(playerAnalysis?.game_name || "").trim().toLowerCase();
+    if (focusRiotId) {
+      const byId = parts.findIndex((pt) => String(pt.riot_id || "").trim().toLowerCase() === focusRiotId);
       if (byId >= 0) return byId;
     }
-    if (matchObj && matchObj.placement) {
+    if (focusPuuid) {
+      const byPuuid = parts.findIndex((pt) => pt.puuid && String(pt.puuid).trim() === focusPuuid);
+      if (byPuuid >= 0) return byPuuid;
+    }
+    if (focusGameName) {
+      const byName = parts.findIndex((pt) => String(pt.game_name || "").trim().toLowerCase() === focusGameName);
+      if (byName >= 0) return byName;
+    }
+    if (matchObj && matchObj.placement != null) {
       const byPl = parts.findIndex((pt) => pt.placement === matchObj.placement);
       if (byPl >= 0) return byPl;
     }
-    return 0;
+    return parts.findIndex((pt) => pt.is_focused_player);
+  }
+
+  function findFocusedParticipantIdx(detail, playerAnalysis, matchObj = null) {
+    const idx = resolveFocusedParticipantIndex(detail, playerAnalysis, matchObj);
+    return idx >= 0 ? idx : 0;
   }
 
   function openSpectatorMatch(matchId, { scroll = true, playerIdx = null } = {}) {
@@ -20705,7 +20877,11 @@
       renderPlayerCoach();
     } else {
       state.spectatorPlayerIdx = playerIdx != null ? Number(playerIdx) : -1;
-      fetchMatchDetail(targetMatch);
+      if (state.matchDetailLoadingIds.has(targetMatch.id)) {
+        renderPlayerCoach();
+      } else {
+        fetchMatchDetail(targetMatch);
+      }
     }
 
     if (scroll && dom.playerSpectatorCard) {
@@ -20782,7 +20958,7 @@
 
       const lobbyCardsHtml = parts
         .map((lp) => {
-          const av = lp.profile_icon_url || profileIconUrlClient(lp.profile_icon_id);
+          const lpAv = getProfileAvatarIcons(lp.profile_icon_id, lp.profile_icon_url);
           const favUnitsHtml = (lp.favorite_units || [])
             .map((u) => {
               const chMeta = resolveChamp(u.id);
@@ -20791,6 +20967,7 @@
                 "champions",
                 u.id
               );
+              if (!uIcons.src) return "";
               return `
                 <img
                   class="live-fav-unit ${costClass(u.cost)}"
@@ -20812,12 +20989,13 @@
               <div class="live-lp-head">
                 <img
                   class="live-lp-avatar"
-                  src="${escapeHtml(av)}"
+                  src="${escapeHtml(lpAv.src)}"
                   alt="${escapeHtml(lp.riot_id)}"
                   width="28"
                   height="28"
                   loading="lazy"
                   draggable="false"
+                  ${onlineAttrs(lpAv)}
                 >
                 <div class="live-lp-id">
                   ${
@@ -20879,11 +21057,25 @@
           <div class="live-card-actions">
             <button
               type="button"
+              class="btn btn-sm ${state.liveWatchActive ? "is-watching-btn" : ""}"
+              data-toggle-live-watch="1"
+              aria-pressed="${state.liveWatchActive ? "true" : "false"}"
+              aria-label="${state.liveWatchActive ? "Tắt chế độ tự động theo dõi trận đấu" : "Bật chế độ tự động theo dõi trận đấu mỗi 45 giây"}"
+            >
+              ${
+                state.liveWatchActive
+                  ? `Tắt theo dõi (<span id="liveWatchBarCountdown">${state.liveWatchCountdown}s</span>)`
+                  : "Bật Theo dõi (45s)"
+              }
+            </button>
+            <button
+              type="button"
               class="btn btn-sm"
               data-live-check-now="1"
+              ${state.liveWatchChecking ? "disabled" : ""}
               aria-label="Cập nhật lại dữ liệu trận đang diễn ra"
             >
-              Làm mới Live
+              ${state.liveWatchChecking ? "Đang quét…" : "Làm mới Live"}
             </button>
             ${
               latestMatch
@@ -20910,13 +21102,25 @@
       return;
     }
 
-    // Case 2: Idle / Static GitHub Pages / No Riot Key — Compact 1-row bar with Spectator CTA & Auto-Watch
+    // Case 2: Idle / Static GitHub Pages / No Riot Key / Unavailable — Compact bar with Spectator CTA & Auto-Watch
     const recencyTxt = latestMatch ? formatRelativeTimeAgoClient(latestMatch.played_at) : "";
+    const unavailableNote =
+      live && live.status === "unavailable"
+        ? String(live.note || "Tạm thời không kiểm tra được trạng thái trận trực tiếp từ Riot API.")
+        : "";
     let statusLabel = "";
     if (state.isLiveMatchLoading) {
       statusLabel = "Đang kiểm tra trạng thái trong trận…";
     } else if (state.liveWatchActive) {
-      statusLabel = `Đang tự động theo dõi · kiểm tra trận mới sau <strong id="liveWatchBarCountdown">${state.liveWatchCountdown}s</strong>`;
+      statusLabel = `Đang tự động theo dõi · kiểm tra trận mới sau <strong id="liveWatchBarCountdown">${state.liveWatchCountdown}s</strong>${
+        unavailableNote ? ` · <span class="live-unavailable-inline">${escapeHtml(unavailableNote)}</span>` : ""
+      }`;
+    } else if (unavailableNote) {
+      statusLabel = `<span class="live-unavailable-inline">${escapeHtml(unavailableNote)}</span>${
+        latestMatch
+          ? ` · Ván gần nhất ${escapeHtml(recencyTxt || "vừa cập nhật")} (Top #${escapeHtml(latestMatch.placement)})`
+          : ""
+      }`;
     } else if (live && live.status === "not_in_game") {
       statusLabel = latestMatch
         ? `Hiện chưa vào trận · Ván gần nhất ${escapeHtml(recencyTxt)} (Top #${escapeHtml(latestMatch.placement)}${
@@ -20932,7 +21136,9 @@
     }
 
     const isSpectatorOpen = Boolean(state.spectatorMatchId);
-    dom.playerLiveMatchCard.className = `coach-card player-live-card ${state.liveWatchActive ? "is-watching-bar" : ""}`;
+    dom.playerLiveMatchCard.className = `coach-card player-live-card ${state.liveWatchActive ? "is-watching-bar" : ""} ${
+      unavailableNote ? "is-live-unavailable" : ""
+    }`;
     dom.playerLiveMatchCard.innerHTML = `
       ${newMatchBannerHtml}
       <div class="live-compact-bar">
@@ -21004,11 +21210,12 @@
     const mid = matchObj.id;
 
     const matchOptionsHtml = matches
-      .slice(0, 20)
+      .slice(0, 50)
       .map((m, idx) => {
-        const compTxt = m.matched_comp_name ? ` · ${m.matched_comp_name}` : "";
-        const timeTxt = formatRelativeTimeAgoClient(m.played_at);
-        return `<option value="${escapeHtml(m.id)}" ${m.id === mid ? "selected" : ""}>Ván #${idx + 1}: Top #${m.placement}${escapeHtml(compTxt)}${timeTxt ? ` (${escapeHtml(timeTxt)})` : ""}</option>`;
+        const rawComp = String(m.matched_comp_name || "").trim();
+        const shortComp = rawComp.length > 20 ? `${rawComp.slice(0, 19).trim()}…` : rawComp;
+        const timeTxt = formatCompactTimeAgoClient(m.played_at);
+        return `<option value="${escapeHtml(m.id)}" ${m.id === mid ? "selected" : ""}>#${idx + 1} · Top ${m.placement}${shortComp ? ` · ${escapeHtml(shortComp)}` : ""}${timeTxt ? ` (${escapeHtml(timeTxt)})` : ""}</option>`;
       })
       .join("");
 
@@ -21059,13 +21266,13 @@
     }
 
     const parts = detail.participants;
+    const focusedIdx = resolveFocusedParticipantIndex(detail, p, matchObj);
     let activeIdx = Number(state.spectatorPlayerIdx);
     if (!Number.isInteger(activeIdx) || activeIdx < 0 || activeIdx >= parts.length) {
-      activeIdx = findFocusedParticipantIdx(detail, p, matchObj);
+      activeIdx = focusedIdx >= 0 ? focusedIdx : 0;
       state.spectatorPlayerIdx = activeIdx;
     }
     const activePt = parts[activeIdx] || parts[0];
-    const focusNorm = String(p.riot_id || "").trim().toLowerCase();
 
     // Build 4x7 hex board for active participant
     const slots = buildSpectatorBoardSlots(activePt);
@@ -21096,17 +21303,20 @@
           const itemImgsHtml = (unit.items || [])
             .slice(0, 3)
             .map((iid, iIdx) => {
-              const itMeta = resolveItem(iid);
+              const rawIid = String(iid || "").trim();
+              if (!rawIid || rawIid.startsWith("$")) return "";
+              const itMeta = resolveItem(rawIid);
               const iName = (unit.item_names && unit.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
               const iIcons = getEntityIcons(
                 {
-                  id: iid || itMeta?.id,
+                  id: rawIid || itMeta?.id,
                   icon_url: (unit.item_icons && unit.item_icons[iIdx]) || itMeta?.icon_url,
                   online_icon_url: (unit.item_online_icons && unit.item_online_icons[iIdx]) || itMeta?.online_icon_url,
                 },
                 "items",
-                iid
+                rawIid
               );
+              if (!iIcons.src) return "";
               return `
                 <img
                   class="spectator-hex-item"
@@ -21123,11 +21333,12 @@
             })
             .join("");
 
-          const titleItems = (unit.item_names || []).filter(Boolean).join(", ");
+          const titleItems = (unit.item_names || []).filter((n) => n && !String(n).startsWith("$")).join(", ");
           const fullTitle = `${uName} (${uStar}★ · ${uCost} vàng)${titleItems ? ` · Đồ: ${titleItems}` : ""}`;
+          const champIdAttr = escapeHtml(chMeta?.id || unit.id);
 
           inner = `
-            <div class="static-hex-unit spectator-hex-unit" data-champ-id="${escapeHtml(chMeta?.id || unit.id)}" title="${escapeHtml(fullTitle)}">
+            <div class="static-hex-unit spectator-hex-unit" data-champ-id="${champIdAttr}" title="${escapeHtml(fullTitle)}">
               <img
                 src="${escapeHtml(cIcons.src)}"
                 alt="${escapeHtml(uName)}"
@@ -21141,7 +21352,14 @@
             </div>
           `;
           cellsHtml.push(`
-            <div class="${cellClasses.join(" ")}" data-champ-id="${escapeHtml(chMeta?.id || unit.id)}" title="${escapeHtml(fullTitle)}">
+            <div
+              class="${cellClasses.join(" ")}"
+              role="button"
+              tabindex="0"
+              data-champ-id="${champIdAttr}"
+              title="${escapeHtml(fullTitle)}"
+              aria-label="${escapeHtml(fullTitle)} — Nhấn để xem chi tiết tướng"
+            >
               <div class="hex-outer">
                 <div class="hex-inner">${inner}</div>
               </div>
@@ -21233,12 +21451,87 @@
       }),
     ].join("");
 
+    // Interactive 8-Player Match Progression / Elimination Timeline (#8 first out -> #1 winner)
+    const timelineEntries = parts
+      .map((pt, idx) => ({ pt, idx }))
+      .sort(
+        (a, b) =>
+          b.pt.placement - a.pt.placement ||
+          (Number(a.pt.last_round) || 0) - (Number(b.pt.last_round) || 0) ||
+          (Number(a.pt.time_eliminated) || 0) - (Number(b.pt.time_eliminated) || 0)
+      );
+    const elimRoundCounts = new Map();
+    const elimRoundPlacements = new Map();
+    let maxElimSec = 0;
+    for (const { pt } of timelineEntries) {
+      const tSec = Number(pt.time_eliminated || 0);
+      if (tSec > maxElimSec) maxElimSec = tSec;
+      const rLbl = String(pt.round_label || "").trim();
+      if (pt.placement >= 2 && rLbl && rLbl !== "—") {
+        elimRoundCounts.set(rLbl, (elimRoundCounts.get(rLbl) || 0) + 1);
+        if (!elimRoundPlacements.has(rLbl)) elimRoundPlacements.set(rLbl, []);
+        elimRoundPlacements.get(rLbl).push(`#${pt.placement}`);
+      }
+    }
+    const multiKoSummaryHtml = Array.from(elimRoundCounts.entries())
+      .filter(([, cnt]) => cnt >= 2)
+      .map(([rLbl, cnt]) => {
+        const plList = (elimRoundPlacements.get(rLbl) || []).join(", ");
+        return `<span class="spectator-ko-summary-pill">×${cnt} loại cùng vòng ${escapeHtml(rLbl)} (${escapeHtml(plList)})</span>`;
+      })
+      .join("");
+
+    const timelineNodesHtml = timelineEntries
+      .map(({ pt, idx }) => {
+        const isSelected = idx === activeIdx;
+        const isMe = idx === focusedIdx;
+        const rLbl = String(pt.round_label || "").trim();
+        const tLbl = pt.time_label && pt.time_label !== "—" ? pt.time_label : "";
+        const isWinner = pt.placement === 1;
+        const koCount = !isWinner && rLbl && rLbl !== "—" ? elimRoundCounts.get(rLbl) || 0 : 0;
+        const isDoubleKo = koCount >= 2;
+        const badgeCls = isWinner ? "place-1" : pt.placement <= 4 ? "place-top4" : "";
+        const pctSurv = maxElimSec > 0 && pt.time_eliminated ? Math.max(12, Math.min(100, Math.round((Number(pt.time_eliminated) / maxElimSec) * 100))) : isWinner ? 100 : 50;
+        const roundTimeTxt = [rLbl && rLbl !== "—" ? rLbl : "", tLbl].filter(Boolean).join(" · ") || "—";
+        return `
+          <button
+            type="button"
+            class="spectator-timeline-node ${isSelected ? "is-selected" : ""} ${isMe ? "is-me" : ""} ${isWinner ? "is-winner" : ""} ${isDoubleKo ? "is-double-ko" : ""}"
+            data-spectator-player-idx="${idx}"
+            aria-pressed="${isSelected ? "true" : "false"}"
+            aria-label="Hạng ${pt.placement} ${escapeHtml(pt.game_name)}, vòng ${escapeHtml(roundTimeTxt)}, bấm để xem bàn cờ 4x7"
+          >
+            <div class="spectator-tl-top">
+              <span class="spectator-tl-place ${badgeCls}">#${escapeHtml(pt.placement)}</span>
+              <span class="spectator-tl-round">${escapeHtml(roundTimeTxt)}</span>
+              ${
+                isWinner
+                  ? '<span class="spectator-tl-tag is-win">Top 1</span>'
+                  : isDoubleKo
+                  ? `<span class="spectator-tl-tag is-ko" title="Loại cùng vòng ${escapeHtml(rLbl)}">×${koCount} KO</span>`
+                  : ""
+              }
+            </div>
+            <div class="spectator-tl-mid">
+              <span class="spectator-tl-name">${escapeHtml(pt.game_name)}</span>
+              ${isMe ? '<span class="lobby-me-tag">BẠN</span>' : ""}
+            </div>
+            <div class="spectator-tl-meta">
+              <span>Lv.${escapeHtml(pt.level)}</span>
+              <span>· ${escapeHtml(pt.team_cost)}g</span>
+            </div>
+            <span class="spectator-tl-bar" aria-hidden="true"><span class="spectator-tl-bar-fill" style="width:${pctSurv}%"></span></span>
+          </button>
+        `;
+      })
+      .join("");
+
     // Right-side 8-player Lobby Scout Rail
     const railRowsHtml = parts
       .map((pt, idx) => {
         const isSelected = idx === activeIdx;
-        const isMe = Boolean(pt.is_focused_player || (focusNorm && String(pt.riot_id || "").trim().toLowerCase() === focusNorm));
-        const av = pt.profile_icon_url || profileIconUrlClient(pt.profile_icon_id);
+        const isMe = idx === focusedIdx;
+        const railAv = getProfileAvatarIcons(pt.profile_icon_id, pt.profile_icon_url);
         const badgeCls = pt.placement === 1 ? "place-1" : pt.placement <= 4 ? "place-top4" : "";
         const leadUnit = (pt.units || [])[0] || null;
         const leadCh = leadUnit ? resolveChamp(leadUnit.id) || resolveChamp(leadUnit.name) : null;
@@ -21249,6 +21542,12 @@
               leadUnit.id
             )
           : { src: "" };
+        const railRoundTime = [
+          pt.round_label && pt.round_label !== "—" ? `Vòng ${pt.round_label}` : "",
+          pt.time_label && pt.time_label !== "—" ? pt.time_label : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return `
           <button
             type="button"
@@ -21260,12 +21559,13 @@
             <span class="match-place-pill ${badgeCls}">#${escapeHtml(pt.placement)}</span>
             <img
               class="spectator-rail-avatar"
-              src="${escapeHtml(av)}"
+              src="${escapeHtml(railAv.src)}"
               alt="${escapeHtml(pt.game_name)}"
               width="26"
               height="26"
               loading="lazy"
               draggable="false"
+              ${onlineAttrs(railAv)}
             >
             <div class="spectator-rail-info">
               <div class="spectator-rail-name-line">
@@ -21273,8 +21573,9 @@
                 ${isMe ? '<span class="lobby-me-tag">BẠN</span>' : ""}
               </div>
               <span class="spectator-rail-sub">
-                Lv.${escapeHtml(pt.level)} · ${escapeHtml(pt.team_cost)}g${pt.matched_comp_name ? ` · ${escapeHtml(pt.matched_comp_name)}` : ""}
+                Lv.${escapeHtml(pt.level)} · ${escapeHtml(pt.team_cost)}g${railRoundTime ? ` · ${escapeHtml(railRoundTime)}` : ""}
               </span>
+              ${pt.matched_comp_name ? `<span class="spectator-rail-comp">${escapeHtml(pt.matched_comp_name)}</span>` : ""}
             </div>
             ${
               leadIcons.src
@@ -21295,9 +21596,14 @@
       })
       .join("");
 
-    const activeAvatar = activePt.profile_icon_url || profileIconUrlClient(activePt.profile_icon_id);
+    const activeAv = getProfileAvatarIcons(activePt.profile_icon_id, activePt.profile_icon_url);
     const activeBadgeCls = activePt.placement === 1 ? "place-1" : activePt.placement <= 4 ? "place-top4" : "";
     const activeTeamCode = activePt.team_planner_code || buildTeamPlannerCode(activePt.units || []);
+    const activeTimeTxt = activePt.time_label && activePt.time_label !== "—" ? activePt.time_label : "";
+    const hasAnyAugments = parts.some((pt) => Array.isArray(pt.augments) && pt.augments.length > 0);
+    const spectatorFooterNote = hasAnyAugments
+      ? "Đội hình, số sao, trang bị & lõi công nghệ lấy 100% từ dữ liệu trận thật; tọa độ ô 4×7 được tự xếp theo chuẩn vị trí Mùa 19 (do API sau trận không lưu tọa độ hex từng round)."
+      : "Đội hình, số sao, trang bị & mốc vòng loại lấy 100% từ dữ liệu trận thật; tọa độ ô 4×7 được tự xếp theo chuẩn vị trí Mùa 19 (do API sau trận không lưu tọa độ hex từng round).";
 
     dom.playerSpectatorCard.innerHTML = `
       ${topBarHtml}
@@ -21310,6 +21616,16 @@
         <span class="match-lobby-pill">TB giá trị đội: <strong>${escapeHtml(detail.avg_team_cost)}g</strong></span>
       </div>
 
+      <div class="spectator-timeline-panel" role="region" aria-label="Diễn biến loại 8 nhà theo thứ tự từ hạng 8 đến hạng 1">
+        <div class="spectator-timeline-head">
+          <span class="spectator-timeline-title">Diễn biến loại 8 nhà (#8 → #1)</span>
+          <div class="spectator-timeline-badges">
+            ${multiKoSummaryHtml || '<span class="spectator-timeline-hint">Bấm từng nhà để nhảy tới bàn cờ 4×7</span>'}
+          </div>
+        </div>
+        <div class="spectator-timeline-grid">${timelineNodesHtml}</div>
+      </div>
+
       <div class="spectator-arena-grid">
         <div class="spectator-stage">
           <div class="spectator-player-banner">
@@ -21317,12 +21633,13 @@
               <span class="match-place-pill ${activeBadgeCls}">Top #${escapeHtml(activePt.placement)}</span>
               <img
                 class="spectator-stage-avatar"
-                src="${escapeHtml(activeAvatar)}"
+                src="${escapeHtml(activeAv.src)}"
                 alt="${escapeHtml(activePt.riot_id)}"
                 width="34"
                 height="34"
                 loading="lazy"
                 draggable="false"
+                ${onlineAttrs(activeAv)}
               >
               <div class="spectator-stage-id">
                 <div class="spectator-stage-name-row">
@@ -21339,7 +21656,7 @@
                 <div class="spectator-stage-stats">
                   <span>${escapeHtml(activePt.rank_text || "Chưa xếp hạng")}</span>
                   <span>· Lv.<strong>${escapeHtml(activePt.level)}</strong></span>
-                  <span>· Vòng <strong>${escapeHtml(activePt.round_label || "—")}</strong></span>
+                  <span>· Vòng <strong>${escapeHtml(activePt.round_label || "—")}</strong>${activeTimeTxt ? ` · ${escapeHtml(activeTimeTxt)}` : ""}</span>
                   <span>· Đội <strong>${escapeHtml(activePt.team_cost)}g</strong></span>
                   <span>· Dư <strong>${escapeHtml(activePt.gold_left)}g</strong></span>
                   ${activePt.damage_dealt > 0 ? `<span>· DMG <strong>${escapeHtml(activePt.damage_dealt)}</strong></span>` : ""}
@@ -21389,9 +21706,7 @@
               : ""
           }
 
-          <p class="spectator-board-note">
-            Đội hình, số sao, trang bị &amp; lõi lấy 100% từ dữ liệu trận thật; tọa độ ô 4×7 được tự xếp theo chuẩn vị trí Mùa 19 (do API sau trận không lưu tọa độ hex từng round).
-          </p>
+          <p class="spectator-board-note">${escapeHtml(spectatorFooterNote)}</p>
         </div>
 
         <aside class="spectator-lobby-rail" aria-label="Danh sách 8 nhà trong lobby để chuyển nhanh bàn cờ">
@@ -21432,14 +21747,10 @@
       return "";
     }
 
-    const focusNorm = String(playerAnalysis?.riot_id || "").trim().toLowerCase();
     const parts = detail.participants;
     const top1 = parts[0] || null;
-    const me =
-      parts.find((pt) => pt.is_focused_player) ||
-      parts.find((pt) => String(pt.riot_id || "").trim().toLowerCase() === focusNorm) ||
-      parts.find((pt) => pt.placement === matchObj.placement) ||
-      null;
+    const focusedIdx = resolveFocusedParticipantIndex(detail, playerAnalysis, matchObj);
+    const me = focusedIdx >= 0 ? parts[focusedIdx] : null;
 
     let compareHtml = "";
     if (me && top1) {
@@ -21475,15 +21786,10 @@
 
     const rowsHtml = parts
       .map((pt, pIdx) => {
-        const isMe = Boolean(
-          pt.is_focused_player ||
-            (focusNorm && String(pt.riot_id || "").trim().toLowerCase() === focusNorm)
-        );
+        const isMe = pIdx === focusedIdx;
         const rowTone = pt.placement === 1 ? "is-top1" : pt.placement <= 4 ? "is-top4" : "is-bot4";
         const badgeCls = pt.placement === 1 ? "place-1" : pt.placement <= 4 ? "place-top4" : "";
-        const avatarUrl =
-          pt.profile_icon_url ||
-          `https://ddragon.leagueoflegends.com/cdn/16.24.1/img/profileicon/${pt.profile_icon_id || 29}.png`;
+        const rowAv = getProfileAvatarIcons(pt.profile_icon_id, pt.profile_icon_url);
 
         const goldWarn = pt.placement >= 5 && pt.gold_left >= 20;
         const statChips = [
@@ -21541,17 +21847,20 @@
             const itemsHtml = (u.items || [])
               .slice(0, 3)
               .map((iid, iIdx) => {
-                const itMeta = resolveItem(iid);
+                const rawIid = String(iid || "").trim();
+                if (!rawIid || rawIid.startsWith("$")) return "";
+                const itMeta = resolveItem(rawIid);
                 const iName = (u.item_names && u.item_names[iIdx]) || (itMeta ? itemDisplayName(itMeta) : "Trang bị");
                 const iIcons = getEntityIcons(
                   {
-                    id: iid || itMeta?.id,
+                    id: rawIid || itMeta?.id,
                     icon_url: (u.item_icons && u.item_icons[iIdx]) || itMeta?.icon_url,
                     online_icon_url: (u.item_online_icons && u.item_online_icons[iIdx]) || itMeta?.online_icon_url,
                   },
                   "items",
-                  iid
+                  rawIid
                 );
+                if (!iIcons.src) return "";
                 return `
                   <img
                     src="${escapeHtml(iIcons.src)}"
@@ -21598,12 +21907,13 @@
               <span class="lobby-place-badge ${badgeCls}">#${escapeHtml(pt.placement)}</span>
               <img
                 class="lobby-avatar"
-                src="${escapeHtml(avatarUrl)}"
+                src="${escapeHtml(rowAv.src)}"
                 alt="${escapeHtml(pt.riot_id)}"
                 width="28"
                 height="28"
                 loading="lazy"
                 draggable="false"
+                ${onlineAttrs(rowAv)}
               >
               <div class="lobby-identity">
                 <div class="lobby-name-line">
@@ -21701,10 +22011,8 @@
     `;
   }
 
-  function loadLobbyParticipantOntoBoard(matchId, pIdx) {
-    const detail = state.matchDetailCache.get(matchId);
-    const pt = detail?.participants?.[Number(pIdx)];
-    if (!pt) return;
+  function loadUnitsSnapshotOntoBoard(snapshot, { defaultLevel = 8, toastMsg = "" } = {}) {
+    if (!snapshot) return;
 
     state.board.fill(null);
     state.boardStars.clear();
@@ -21712,31 +22020,56 @@
     state.selectedHex = null;
     state.previewCompId = null;
 
-    const loadedIds = [];
-    for (const u of pt.units || []) {
+    const slots = buildSpectatorBoardSlots(snapshot);
+    const bestSlotByChamp = new Map();
+    for (let idx = 0; idx < BOARD_SIZE; idx += 1) {
+      const u = slots[idx];
+      if (!u) continue;
       const champ = resolveChamp(u.id) || resolveChamp(u.name);
-      if (champ && !loadedIds.includes(champ.id)) {
-        loadedIds.push(champ.id);
-        state.boardStars.set(champ.id, clampStarLevel(u.star, 1));
-        if (Array.isArray(u.items) && u.items.length) {
-          state.builderBoardItems.set(champ.id, u.items.slice(0, 3));
-        }
+      if (!champ) continue;
+      const itemCnt = Array.isArray(u.items) ? u.items.filter((x) => x && !String(x).startsWith("$")).length : 0;
+      const starVal = Number(u.star || 1);
+      const prev = bestSlotByChamp.get(champ.id);
+      if (!prev || itemCnt > prev.itemCnt || (itemCnt === prev.itemCnt && starVal > prev.starVal)) {
+        bestSlotByChamp.set(champ.id, { idx, unit: u, itemCnt, starVal });
       }
     }
-    loadedIds.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));
-    for (const cid of loadedIds) {
-      const slot = findOptimalEmptySlot(cid);
-      if (slot !== -1) state.board[slot] = cid;
+
+    for (const [cid, entry] of bestSlotByChamp.entries()) {
+      state.board[entry.idx] = cid;
+      state.boardStars.set(cid, clampStarLevel(entry.starVal, 1));
+      const rawItems = Array.isArray(entry.unit.items) ? entry.unit.items.slice(0, 3) : [];
+      const cleanItems = [];
+      for (const rawIid of rawItems) {
+        const s = String(rawIid || "").trim();
+        if (!s || s.startsWith("$")) continue;
+        const it = resolveItem(s);
+        cleanItems.push(it ? it.id : s);
+      }
+      if (cleanItems.length) {
+        state.builderBoardItems.set(cid, cleanItems);
+      }
     }
-    state.level = Math.min(10, Math.max(3, Number(pt.level) || 8));
+
+    state.level = Math.min(10, Math.max(3, Number(snapshot.level) || bestSlotByChamp.size || defaultLevel));
     if (dom.levelSelect) dom.levelSelect.value = String(state.level);
     onBoardChanged();
 
     navigateTo("/builder");
-    showSyncToast(`Đã lắp đội hình Top #${pt.placement} (${pt.game_name}) kèm cấp sao lên bàn cờ 4×7!`);
+    if (toastMsg) showSyncToast(toastMsg);
     if (window.innerWidth < 768) {
       switchMobileTab("panelBoard");
     }
+  }
+
+  function loadLobbyParticipantOntoBoard(matchId, pIdx) {
+    const detail = state.matchDetailCache.get(matchId);
+    const pt = detail?.participants?.[Number(pIdx)];
+    if (!pt) return;
+    loadUnitsSnapshotOntoBoard(pt, {
+      defaultLevel: 8,
+      toastMsg: `Đã lắp đội hình Top #${pt.placement} (${pt.game_name}) & trang bị lên bàn cờ 4×7!`,
+    });
   }
 
   function hideAllPlayerSuggests() {
@@ -21752,14 +22085,20 @@
 
   function renderPlayerSuggestBox(boxEl, candidates) {
     if (!boxEl) return;
-    if (!candidates || !candidates.length) {
+    const safeCandidates = (candidates || []).filter((c) => c && isSupportedRegionClient(c.region));
+    if (!safeCandidates.length) {
       boxEl.hidden = true;
       boxEl.innerHTML = "";
       return;
     }
-    boxEl.innerHTML = candidates
-      .map(
-        (c, idx) => `
+    boxEl.innerHTML = safeCandidates
+      .map((c, idx) => {
+        const av = getProfileAvatarIcons(c.profile_icon_id, c.profile_icon_url);
+        const rankLabel = c.rating ? localizeRatingTextClient(c.rating) : "";
+        const subParts = [];
+        if (rankLabel) subParts.push(`<span class="player-suggest-rank">${escapeHtml(rankLabel)}</span>`);
+        if (c.games) subParts.push(`<span class="player-suggest-games">${escapeHtml(c.games)} trận</span>`);
+        return `
           <button
             type="button"
             role="option"
@@ -21770,24 +22109,26 @@
           >
             <img
               class="player-suggest-icon"
-              src="${escapeHtml(c.profile_icon_url || profileIconUrlClient(c.profile_icon_id))}"
+              src="${escapeHtml(av.src)}"
               alt="${escapeHtml(c.game_name)}"
               width="28"
               height="28"
               loading="lazy"
               draggable="false"
+              ${onlineAttrs(av)}
             >
-            <span class="player-suggest-main">
-              <strong>${escapeHtml(c.game_name)}</strong><span class="player-suggest-tag">#${escapeHtml(c.tag_line)}</span>
-            </span>
-            <span class="player-suggest-meta">
-              <span class="player-suggest-reg">${escapeHtml(c.region.toUpperCase())}</span>
-              ${c.rating ? `<span class="player-suggest-rank">${escapeHtml(c.rating)}</span>` : ""}
-              ${c.games ? `<span class="player-suggest-games">${escapeHtml(c.games)} trận</span>` : ""}
+            <span class="player-suggest-body">
+              <span class="player-suggest-top">
+                <span class="player-suggest-main">
+                  <strong class="player-suggest-name">${escapeHtml(c.game_name)}</strong><span class="player-suggest-tag">#${escapeHtml(c.tag_line)}</span>
+                </span>
+                <span class="player-suggest-reg">${escapeHtml(c.region.toUpperCase())}</span>
+              </span>
+              ${subParts.length ? `<span class="player-suggest-meta">${subParts.join("")}</span>` : ""}
             </span>
           </button>
-        `
-      )
+        `;
+      })
       .join("");
     boxEl.hidden = false;
   }
@@ -21854,17 +22195,23 @@
   async function handlePlayerLookup(forceRefresh = false, opts = {}) {
     hideAllPlayerSuggests();
     const rawId = opts.rawId != null ? opts.rawId : dom.riotIdInput ? dom.riotIdInput.value : "";
-    const region = opts.region != null ? opts.region : dom.playerRegion ? dom.playerRegion.value : "vn";
+    const rawRegion = opts.region != null ? opts.region : dom.playerRegion ? dom.playerRegion.value : "vn";
+    const normRegion = String(rawRegion || "vn").trim().toLowerCase();
+    const region = normRegion === "auto" ? "auto" : normalizeSupportedRegionClient(normRegion) || normRegion || "vn";
 
     if (dom.riotIdInput) dom.riotIdInput.value = rawId;
     if (dom.playerPageRiotInput) dom.playerPageRiotInput.value = rawId;
-    if (dom.playerRegion) dom.playerRegion.value = region;
-    if (dom.playerPageRegion) dom.playerPageRegion.value = region;
+    setPlayerRegionSelects(region);
 
     let parsed;
     try {
       parsed = parseRiotIdClient(rawId);
     } catch (err) {
+      playerLookupReqSeq += 1;
+      stopLiveWatch({ keepLiveData: false });
+      state.playerAnalysis = null;
+      state.spectatorMatchId = null;
+      state.spectatorPlayerIdx = 0;
       state.lastSearchedRiotId = rawId.trim();
       state.playerError = err.message;
       state.isPlayerLoading = false;
@@ -21876,10 +22223,12 @@
       return;
     }
 
+    const reqSeq = ++playerLookupReqSeq;
     const queryId = parsed.tag ? `${parsed.name}#${parsed.tag}` : parsed.name;
     const isSamePlayer =
       state.playerAnalysis &&
-      String(state.playerAnalysis.riot_id || "").toLowerCase() === queryId.toLowerCase();
+      String(state.playerAnalysis.riot_id || "").toLowerCase() === queryId.toLowerCase() &&
+      (region === "auto" || String(state.playerAnalysis.region || "").toLowerCase() === region);
     state.lastSearchedRiotId = queryId;
     state.lastSearchedRegion = region;
     state.isPlayerLoading = true;
@@ -21892,6 +22241,7 @@
     state.matchDetailErrors.clear();
     if (!isSamePlayer) {
       stopLiveWatch({ keepLiveData: false });
+      state.playerAnalysis = null;
       state.spectatorMatchId = null;
       state.spectatorPlayerIdx = 0;
     } else {
@@ -21949,6 +22299,7 @@
           result = await fetchStaticPlayerFromMetaTFT(parsed.name, parsed.tag, region, forceRefresh);
         }
       }
+      if (reqSeq !== playerLookupReqSeq) return;
       state.playerAnalysis = result;
       state.playerError = null;
       if (result && result.riot_id) {
@@ -21956,8 +22307,7 @@
         state.lastSearchedRegion = result.region || region;
         if (dom.riotIdInput) dom.riotIdInput.value = result.riot_id;
         if (dom.playerPageRiotInput) dom.playerPageRiotInput.value = result.riot_id;
-        if (dom.playerRegion && result.region) dom.playerRegion.value = result.region;
-        if (dom.playerPageRegion && result.region) dom.playerPageRegion.value = result.region;
+        if (result.region) setPlayerRegionSelects(result.region);
         // Canonicalize address bar to resolved Name~Tag URL
         const resolvedRoute = buildPlayerRoute(result.region || region, result.riot_id);
         const resolvedHref = routeHref(resolvedRoute);
@@ -21975,8 +22325,16 @@
         state.playerSelectedRadarAxis = lowest ? lowest.key : "flexibility";
       }
     } catch (err) {
+      if (reqSeq !== playerLookupReqSeq) return;
+      if (!isSamePlayer) {
+        stopLiveWatch({ keepLiveData: false });
+        state.playerAnalysis = null;
+        state.spectatorMatchId = null;
+        state.spectatorPlayerIdx = 0;
+      }
       state.playerError = err.message || "Không thể tra cứu thông số tài khoản.";
     } finally {
+      if (reqSeq !== playerLookupReqSeq) return;
       state.isPlayerLoading = false;
       if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = false;
       if (dom.playerPageSubmitBtn) dom.playerPageSubmitBtn.disabled = false;
@@ -21993,37 +22351,10 @@
     const matches = state.playerAnalysis?.matches || [];
     const match = matches[Number(matchIdx)];
     if (!match) return;
-
-    state.board.fill(null);
-    state.boardStars.clear();
-    state.builderBoardItems.clear();
-    state.selectedHex = null;
-    state.previewCompId = null;
-
-    const loadedIds = [];
-    for (const u of match.units || []) {
-      const champ = resolveChamp(u.id) || resolveChamp(u.name);
-      if (champ && !loadedIds.includes(champ.id)) {
-        loadedIds.push(champ.id);
-        state.boardStars.set(champ.id, clampStarLevel(u.star, 1));
-        if (Array.isArray(u.items) && u.items.length) {
-          state.builderBoardItems.set(champ.id, u.items.slice(0, 3));
-        }
-      }
-    }
-    loadedIds.sort((a, b) => classifyRole(resolveChamp(a)) - classifyRole(resolveChamp(b)));
-    for (const cid of loadedIds) {
-      const slot = findOptimalEmptySlot(cid);
-      if (slot !== -1) state.board[slot] = cid;
-    }
-    state.level = Math.min(10, Math.max(3, Number(match.level) || 7));
-    if (dom.levelSelect) dom.levelSelect.value = String(state.level);
-    onBoardChanged();
-
-    navigateTo("/builder");
-    if (window.innerWidth < 768) {
-      switchMobileTab("panelBoard");
-    }
+    loadUnitsSnapshotOntoBoard(match, {
+      defaultLevel: 7,
+      toastMsg: `Đã lắp đội hình Top #${match.placement}${match.matched_comp_name ? ` (${match.matched_comp_name})` : ""} kèm cấp sao & trang bị lên bàn cờ 4×7!`,
+    });
   }
 
   // Emblem Advisor Event Bindings
@@ -22456,6 +22787,7 @@
   }
   if (dom.closePlayerBtn) {
     dom.closePlayerBtn.addEventListener("click", () => {
+      playerLookupReqSeq += 1;
       stopLiveWatch({ keepLiveData: false });
       state.spectatorMatchId = null;
       state.spectatorPlayerIdx = 0;
@@ -22480,7 +22812,7 @@
       }
       const checkNow = e.target.closest("[data-live-check-now]");
       if (checkNow) {
-        pollLiveWatchCycle();
+        pollLiveWatchCycle({ manual: true });
         return;
       }
       const scoutBtn = e.target.closest("[data-scout-player]");
@@ -22521,6 +22853,33 @@
         const rid = scoutBtn.dataset.scoutPlayer || "";
         const reg = scoutBtn.dataset.scoutRegion || state.lastSearchedRegion || "vn";
         if (rid) handlePlayerLookup(false, { rawId: rid, region: reg });
+        return;
+      }
+      const champHex = e.target.closest(".spectator-hex-cell[data-champ-id], .spectator-hex-unit[data-champ-id]");
+      if (champHex && champHex.dataset.champId) {
+        hideChampionTooltip();
+        openChampionModal(champHex.dataset.champId, champHex);
+      }
+    });
+    dom.playerSpectatorCard.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const champHex = e.target.closest(".spectator-hex-cell[data-champ-id]");
+      if (champHex && champHex.dataset.champId) {
+        e.preventDefault();
+        hideChampionTooltip();
+        openChampionModal(champHex.dataset.champId, champHex);
+      }
+    });
+    dom.playerSpectatorCard.addEventListener("mouseover", (e) => {
+      const champHex = e.target.closest(".spectator-hex-cell[data-champ-id]");
+      if (champHex && champHex.dataset.champId) {
+        showChampionTooltip(champHex.dataset.champId, champHex);
+      }
+    });
+    dom.playerSpectatorCard.addEventListener("mouseout", (e) => {
+      const champHex = e.target.closest(".spectator-hex-cell[data-champ-id]");
+      if (champHex && !champHex.contains(e.relatedTarget)) {
+        hideChampionTooltip();
       }
     });
     dom.playerSpectatorCard.addEventListener("change", (e) => {
@@ -22532,6 +22891,7 @@
   }
   document.addEventListener("keydown", (e) => {
     if (state.activeRoute !== "player" || !state.spectatorMatchId || !state.playerAnalysis) return;
+    if (state.champModal && state.champModal.open) return;
     const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {

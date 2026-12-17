@@ -509,7 +509,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return await fetch_live_match_scout(
                 riot_id=riot_id,
                 region=region,
-                comps=bundle.comps,
+                comps=enrich_comps(bundle.comps, catalog),
                 catalog=catalog,
                 puuid=puuid,
                 refresh=refresh,
@@ -534,7 +534,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         try:
             return await fetch_and_build_match_detail(
                 match_id=match_id,
-                comps=bundle.comps,
+                comps=enrich_comps(bundle.comps, catalog),
                 catalog=catalog,
                 region=region,
                 focus_riot_id=focus_riot_id,

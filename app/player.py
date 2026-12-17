@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -15,6 +16,7 @@ from urllib.parse import quote
 import httpx
 
 from .config import Settings, get_settings
+from .emblem_advisor import _compute_traits_with_emblems, resolve_emblem_trait
 from .http_client import CaptchaBlockedError, PoliteHttpClient, UpstreamHttpError, make_async_transport
 from .knowledge_base import (
     analyze_player_with_kb,
@@ -49,6 +51,9 @@ log = logging.getLogger("tft.player")
 
 _NEXT_F_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
 _NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
+_RSC_REF_RE = re.compile(r"^\$([0-9a-fA-F]+)(?::(.+))?$")
+_RSC_SPECIAL_RE = re.compile(r"^\$(?:[0-9a-fA-F]+(?::.*)?|[A-Za-z@][A-Za-z0-9_.:-]*)$")
+_RSC_UNRESOLVED = object()
 _TRAILING_TIER_RE = re.compile(r"_(\d+)$")
 _VALID_MATCH_ID_RE = re.compile(r"^[A-Za-z0-9]{2,8}_\d{5,16}$")
 _VALID_MATCH_DATA_URL_RE = re.compile(
@@ -59,6 +64,9 @@ _MATCH_DETAIL_CACHE_TTL_SEC = 900.0
 _MATCH_DETAIL_CACHE_MAX = 120
 _LIVE_MATCH_CACHE: dict[str, tuple[float, LiveMatchResponse]] = {}
 _LIVE_MATCH_CACHE_MAX = 200
+_RIOT_PUUID_CACHE: dict[tuple[str, str], tuple[float, str, str]] = {}
+_RIOT_PUUID_CACHE_TTL_SEC = 1800.0
+_RIOT_PUUID_CACHE_MAX = 400
 
 _PLATFORM_TO_REGIONAL: dict[str, str] = {
     "VN2": "sea",
@@ -335,7 +343,9 @@ async def _search_candidates_with_client(
         if not g_name or not g_tag:
             continue
         raw_reg = str(row.get("region") or "").strip().lower()
-        cand_reg = REGION_MAP[raw_reg][0] if raw_reg in REGION_MAP else (raw_reg[:2] or "vn")
+        if raw_reg not in REGION_MAP:
+            continue
+        cand_reg = REGION_MAP[raw_reg][0]
         dedup = (cand_reg, f"{g_name.lower()}#{g_tag.lower()}")
         if dedup in seen_keys:
             continue
@@ -421,8 +431,140 @@ async def _resolve_tag_via_tactics_tools(
     return None
 
 
+def _is_rsc_pointer(val: Any) -> bool:
+    """Return True when a value is a Next.js / React Flight RSC pointer or sentinel (e.g. '$47:1:props:...')."""
+    if not isinstance(val, str):
+        return False
+    s = val.strip()
+    if len(s) < 2 or s[0] != "$" or s[1] == "$":
+        return False
+    return ":" in s or bool(_RSC_SPECIAL_RE.match(s))
+
+
+def _clean_item_key(raw: Any) -> str | None:
+    """Extract a valid item key string, rejecting empty values and unresolved RSC pointer strings."""
+    if isinstance(raw, dict):
+        val = raw.get("key") or raw.get("id") or raw.get("apiName")
+        if not isinstance(val, str):
+            return None
+        s = val.strip()
+    elif isinstance(raw, str):
+        s = raw.strip()
+    else:
+        return None
+    if not s or _is_rsc_pointer(s):
+        return None
+    return s
+
+
+def _resolve_rsc_ref(
+    ref: str,
+    rsc_rows: dict[str, Any],
+    *,
+    max_depth: int = 8,
+) -> Any:
+    """Follow a Next.js Flight RSC pointer (e.g. '$47:1:props:data:matches:...') across parsed stream rows."""
+    cur: Any = ref
+    visited_refs: set[str] = set()
+    for _ in range(max_depth):
+        if not isinstance(cur, str):
+            return cur
+        m = _RSC_REF_RE.match(cur)
+        if not m:
+            return cur
+        if cur in visited_refs:
+            return _RSC_UNRESOLVED
+        visited_refs.add(cur)
+        root_id = m.group(1)
+        path = m.group(2)
+        if root_id not in rsc_rows:
+            return _RSC_UNRESOLVED
+        node: Any = rsc_rows[root_id]
+        if path:
+            for seg in path.split(":"):
+                if isinstance(node, list):
+                    # React element tuple: ["$", type, key, props]
+                    if len(node) >= 4 and node[0] == "$" and seg in ("type", "key", "props"):
+                        node = node[{"type": 1, "key": 2, "props": 3}[seg]]
+                    elif seg.isdigit():
+                        idx = int(seg)
+                        if 0 <= idx < len(node):
+                            node = node[idx]
+                        else:
+                            return _RSC_UNRESOLVED
+                    else:
+                        return _RSC_UNRESOLVED
+                elif isinstance(node, dict) and seg in node:
+                    node = node[seg]
+                else:
+                    return _RSC_UNRESOLVED
+        cur = node
+    return _RSC_UNRESOLVED if _is_rsc_pointer(cur) else cur
+
+
+def _dereference_rsc_tree(root: Any, rsc_rows: dict[str, Any]) -> Any:
+    """Resolve RSC pointer strings throughout an extracted OP.GG data tree with cycle protection."""
+    obj_memo: dict[int, Any] = {}
+    ref_memo: dict[str, Any] = {}
+    active_objs: set[int] = set()
+    active_refs: set[str] = set()
+
+    def _walk(node: Any, depth: int = 0) -> Any:
+        if depth > 24:
+            return None if _is_rsc_pointer(node) else node
+        if isinstance(node, str):
+            if node.startswith("$$"):
+                return node[1:]
+            if not _is_rsc_pointer(node):
+                return node
+            if node in ref_memo:
+                return ref_memo[node]
+            if node in active_refs:
+                return None
+            active_refs.add(node)
+            try:
+                target = _resolve_rsc_ref(node, rsc_rows)
+                if target is _RSC_UNRESOLVED:
+                    ref_memo[node] = None
+                    return None
+                resolved = _walk(target, depth + 1)
+                ref_memo[node] = resolved
+                return resolved
+            finally:
+                active_refs.discard(node)
+        if isinstance(node, dict):
+            oid = id(node)
+            if oid in obj_memo:
+                return obj_memo[oid]
+            if oid in active_objs:
+                return {}
+            active_objs.add(oid)
+            try:
+                out_dict = {k: _walk(v, depth + 1) for k, v in node.items()}
+                obj_memo[oid] = out_dict
+                return out_dict
+            finally:
+                active_objs.discard(oid)
+        if isinstance(node, list):
+            oid = id(node)
+            if oid in obj_memo:
+                return obj_memo[oid]
+            if oid in active_objs:
+                return []
+            active_objs.add(oid)
+            try:
+                out_list = [_walk(item, depth + 1) for item in node]
+                obj_memo[oid] = out_list
+                return out_list
+            finally:
+                active_objs.discard(oid)
+        return node
+
+    return _walk(root, 0)
+
+
 def _extract_opgg_summoner_data(html: str) -> dict[str, Any] | None:
-    """Decode OP.GG Next.js RSC stream and extract the summoner `data` object."""
+    """Decode OP.GG Next.js RSC stream, resolve Flight references, and extract the summoner `data` object."""
     chunks: list[str] = []
     for match in _NEXT_F_PUSH_RE.finditer(html):
         try:
@@ -430,19 +572,29 @@ def _extract_opgg_summoner_data(html: str) -> dict[str, Any] | None:
         except json.JSONDecodeError:
             continue
     stream = "".join(chunks)
+    rsc_rows: dict[str, Any] = {}
+    candidate_rids: list[str] = []
     for line in stream.splitlines():
-        if '"puuid"' not in line or '"profile"' not in line:
-            continue
         if ":" not in line:
             continue
-        _, payload_raw = line.split(":", 1)
+        rid, payload_raw = line.split(":", 1)
+        rid = rid.strip()
+        if not rid:
+            continue
         try:
             parsed = json.loads(payload_raw)
         except json.JSONDecodeError:
             continue
-        data = _find_profile_dict(parsed)
+        rsc_rows[rid] = parsed
+        if '"puuid"' in line and '"profile"' in line:
+            candidate_rids.append(rid)
+
+    for rid in candidate_rids:
+        data = _find_profile_dict(rsc_rows[rid])
         if data is not None:
-            return data
+            resolved = _dereference_rsc_tree(data, rsc_rows)
+            if isinstance(resolved, dict):
+                return resolved
     return None
 
 
@@ -722,17 +874,22 @@ def _normalize_raw_matches_and_ranks(
             for u in m.get("units") or []:
                 if not isinstance(u, dict):
                     continue
+                u_key = str(u.get("key") or "").strip()
+                if not u_key or _is_rsc_pointer(u_key):
+                    continue
+                u_name = str(u.get("name") or "").strip()
+                if _is_rsc_pointer(u_name):
+                    u_name = ""
                 item_keys = []
                 for it in u.get("items") or []:
-                    if isinstance(it, dict) and it.get("key"):
-                        item_keys.append(str(it["key"]))
-                    elif isinstance(it, str):
-                        item_keys.append(it)
+                    clean_it = _clean_item_key(it)
+                    if clean_it:
+                        item_keys.append(clean_it)
                 star = int(u.get("observedStar") or u.get("star") or 1)
                 units_parsed.append(
                     {
-                        "key": str(u.get("key") or ""),
-                        "name": str(u.get("name") or ""),
+                        "key": u_key,
+                        "name": u_name,
                         "cost": int(u.get("cost") or 1),
                         "star": max(1, min(3, star)),
                         "items": item_keys,
@@ -740,13 +897,15 @@ def _normalize_raw_matches_and_ranks(
                 )
             traits_parsed = [
                 {
-                    "key": str(tr.get("key") or ""),
-                    "name": str(tr.get("name") or ""),
+                    "key": str(tr.get("key") or "").strip(),
+                    "name": "" if _is_rsc_pointer(tr.get("name")) else str(tr.get("name") or "").strip(),
                     "count": int(tr.get("count") or 0),
                     "style": int(tr.get("style") or 0),
                 }
                 for tr in m.get("traits") or []
-                if isinstance(tr, dict) and int(tr.get("count") or 0) > 0
+                if isinstance(tr, dict)
+                and int(tr.get("count") or 0) > 0
+                and not _is_rsc_pointer(tr.get("key"))
             ]
             q_name = str(m.get("queueName") or "Xếp hạng")
             q_id = int(m.get("queueId") or _queue_id_from_name(q_name, 1100))
@@ -769,7 +928,11 @@ def _normalize_raw_matches_and_ranks(
                 "match_data_shard": "",
                 "units": units_parsed,
                 "traits": traits_parsed,
-                "augments": [str(a) for a in (m.get("augments") or []) if a],
+                "augments": [
+                    str(a).strip()
+                    for a in (m.get("augments") or [])
+                    if isinstance(a, str) and a.strip() and not _is_rsc_pointer(a)
+                ],
             }
 
     server_rank_num: int | None = None
@@ -814,24 +977,32 @@ def _normalize_raw_matches_and_ranks(
             summary = m.get("summary") or {}
             mt_units = [
                 {
-                    "key": str(u.get("character_id") or ""),
+                    "key": str(u.get("character_id") or "").strip(),
                     "name": "",
                     "cost": 1,
                     "star": max(1, min(3, int(u.get("tier") or 1))),
-                    "items": [str(x) for x in (u.get("itemNames") or []) if x],
+                    "items": [
+                        clean_it
+                        for x in (u.get("itemNames") or [])
+                        if (clean_it := _clean_item_key(x))
+                    ],
                 }
                 for u in summary.get("units") or []
                 if isinstance(u, dict) and u.get("character_id")
             ]
             mt_traits = []
             for tr in summary.get("traits") or []:
-                if isinstance(tr, str) and tr:
+                if isinstance(tr, str) and tr and not _is_rsc_pointer(tr):
                     tier_m = _TRAILING_TIER_RE.search(tr)
                     base_tid = _TRAILING_TIER_RE.sub("", tr)
                     style = int(tier_m.group(1)) if tier_m else 1
                     mt_traits.append({"key": base_tid, "name": base_tid, "count": style, "style": style})
 
-            mt_augs = [str(a) for a in (summary.get("augments") or []) if a]
+            mt_augs = [
+                str(a).strip()
+                for a in (summary.get("augments") or [])
+                if isinstance(a, str) and a.strip() and not _is_rsc_pointer(a)
+            ]
             q_id = int(m.get("queue_id") or 1100)
             p_rating = str(summary.get("player_rating") or "")
             p_rating_num = (
@@ -859,14 +1030,44 @@ def _normalize_raw_matches_and_ranks(
                 if mt_elims > existing.get("players_eliminated", 0):
                     existing["players_eliminated"] = mt_elims
                 if mt_units:
-                    # MetaTFT reliably gives exact unit star tiers (1..3)
-                    mt_star_by_key = {}
-                    for mu in mt_units:
-                        mt_star_by_key.setdefault(mu["key"], []).append(mu["star"])
-                    for eu in existing["units"]:
-                        stars = mt_star_by_key.get(eu["key"])
-                        if stars:
-                            eu["star"] = stars.pop(0)
+                    if not existing["units"]:
+                        existing["units"] = mt_units
+                    else:
+                        # MetaTFT reliably gives exact unit star tiers (1..3) and clean Riot itemNames
+                        mt_by_key: dict[str, list[dict[str, Any]]] = {}
+                        for mu in mt_units:
+                            mt_by_key.setdefault(mu["key"].lower(), []).append(mu)
+                        for eu in existing["units"]:
+                            bucket = mt_by_key.get(str(eu.get("key") or "").lower())
+                            if bucket:
+                                if len(bucket) > 1:
+                                    eu_item_cnt = len(eu.get("items") or [])
+                                    eu_star = int(eu.get("star") or 1)
+                                    best_idx = min(
+                                        range(len(bucket)),
+                                        key=lambda idx: (
+                                            abs(len(bucket[idx]["items"]) - eu_item_cnt),
+                                            abs(bucket[idx]["star"] - eu_star),
+                                        ),
+                                    )
+                                    mu = bucket.pop(best_idx)
+                                else:
+                                    mu = bucket.pop(0)
+                                eu["star"] = mu["star"]
+                                if mu["items"]:
+                                    eu["items"] = list(mu["items"])
+                                else:
+                                    eu["items"] = [
+                                        clean_it
+                                        for raw_it in (eu.get("items") or [])
+                                        if (clean_it := _clean_item_key(raw_it))
+                                    ]
+                            else:
+                                eu["items"] = [
+                                    clean_it
+                                    for raw_it in (eu.get("items") or [])
+                                    if (clean_it := _clean_item_key(raw_it))
+                                ]
                 if mt_augs and not existing["augments"]:
                     existing["augments"] = mt_augs
             else:
@@ -991,11 +1192,19 @@ async def fetch_player_raw(
     ) as client:
         # When user omits #Tag, resolve real Name#Tag automatically via search index + fallback resolvers
         if not tag:
-            candidates = await _search_candidates_with_client(client, name, region=norm_reg, limit=8)
+            candidates = [
+                c
+                for c in await _search_candidates_with_client(client, name, region=norm_reg, limit=8)
+                if str(c.region or "").strip().lower() in REGION_MAP
+            ]
             if candidates:
                 primary = candidates[0]
-                search_alts = [c.model_dump() for c in candidates[1:7]]
-                resolved_reg = primary.region if primary.region in REGION_MAP else regions_to_probe[0]
+                search_alts = [
+                    c.model_dump()
+                    for c in candidates[1:7]
+                    if str(c.region or "").strip().lower() in REGION_MAP
+                ]
+                resolved_reg = REGION_MAP[primary.region.strip().lower()][0]
                 bundle, errs = await _fetch_for_single_region(
                     client, primary.game_name, primary.tag_line, resolved_reg, refresh
                 )
@@ -1324,6 +1533,21 @@ def _build_flex_pivot_branches(comps: list[Comp], catalog: StaticCatalog) -> lis
     return branches
 
 
+def _extract_emblem_trait_counts(units: list[MatchUnit], catalog: StaticCatalog) -> Counter[str]:
+    """Count emblem-granted traits from equipped items across a board's units."""
+    counts: Counter[str] = Counter()
+    for unit in units:
+        for iid in unit.items:
+            it = catalog.items.get(iid) or catalog.resolve_item(iid)
+            if it is None:
+                continue
+            if it.category == "emblem" or "emblem" in it.id.lower() or "emblem" in (it.name_en or "").lower():
+                tr = resolve_emblem_trait(it, catalog)
+                if tr is not None:
+                    counts[tr.id] += 1
+    return counts
+
+
 async def build_player_analysis(
     raw_bundle: dict[str, Any],
     comps: list[Comp],
@@ -1378,7 +1602,10 @@ async def build_player_analysis(
             item_icons: list[str] = []
             item_online_icons: list[str] = []
             for raw_item in ru.get("items") or []:
-                it = catalog.resolve_item(str(raw_item))
+                clean_raw = _clean_item_key(raw_item)
+                if not clean_raw:
+                    continue
+                it = catalog.resolve_item(clean_raw)
                 if it is not None:
                     item_ids.append(it.id)
                     item_names.append(it.name)
@@ -1386,8 +1613,8 @@ async def build_player_analysis(
                     item_online_icons.append(it.online_icon_url)
                     item_perf.setdefault(it.id, []).append(placement)
                 else:
-                    item_ids.append(str(raw_item))
-                    item_names.append(str(raw_item))
+                    item_ids.append(clean_raw)
+                    item_names.append(clean_raw)
                     item_icons.append("")
                     item_online_icons.append("")
 
@@ -1422,8 +1649,13 @@ async def build_player_analysis(
             full_item_carry_games += 1
         avg_star_match = round(star_sum / len(units_out), 2) if units_out else 1.0
 
-        # Compute traits cleanly via StaticCatalog when available, falling back to match traits
-        computed_traits = catalog.compute_traits(unit_ids)
+        # Compute traits cleanly via StaticCatalog (including equipped emblems), falling back to raw match traits
+        emblem_counts = _extract_emblem_trait_counts(units_out, catalog)
+        computed_traits = (
+            _compute_traits_with_emblems(unit_ids, emblem_counts, catalog)
+            if emblem_counts
+            else catalog.compute_traits(unit_ids)
+        )
         traits_out: list[MatchTrait] = []
         if computed_traits:
             for tr in computed_traits:
@@ -1449,15 +1681,17 @@ async def build_player_analysis(
                         trait_max_count[tr.id] = max(trait_max_count.get(tr.id, 0), tr.active_breakpoint)
         else:
             for rtr in rm.get("traits") or []:
-                t_obj = catalog.resolve_trait(str(rtr.get("key") or "")) or catalog.resolve_trait(
-                    str(rtr.get("name") or "")
-                )
-                tid_out = t_obj.id if t_obj else str(rtr.get("key") or "")
+                raw_tkey = str(rtr.get("key") or "").strip()
+                raw_tname = str(rtr.get("name") or "").strip()
+                if _is_rsc_pointer(raw_tkey) or _is_rsc_pointer(raw_tname):
+                    continue
+                t_obj = catalog.resolve_trait(raw_tkey) or catalog.resolve_trait(raw_tname)
+                tid_out = t_obj.id if t_obj else raw_tkey
                 cnt_out = int(rtr.get("count") or 1)
                 traits_out.append(
                     MatchTrait(
                         id=tid_out,
-                        name=t_obj.name if t_obj else str(rtr.get("name") or ""),
+                        name=t_obj.name if t_obj else raw_tname,
                         count=cnt_out,
                         style=int(rtr.get("style") or 1),
                         icon_url=t_obj.icon_url if t_obj else "",
@@ -1480,13 +1714,16 @@ async def build_player_analysis(
         augments_resolved: list[str] = []
         augment_ids_resolved: list[str] = []
         for raw_aug in rm.get("augments") or []:
-            aug_obj = catalog.resolve_augment_obj(str(raw_aug)) if hasattr(catalog, "resolve_augment_obj") else None
+            aug_str = str(raw_aug or "").strip()
+            if not aug_str or _is_rsc_pointer(aug_str):
+                continue
+            aug_obj = catalog.resolve_augment_obj(aug_str) if hasattr(catalog, "resolve_augment_obj") else None
             if aug_obj is not None:
                 augments_resolved.append(aug_obj.name)
                 augment_ids_resolved.append(aug_obj.id)
             else:
-                augments_resolved.append(catalog.resolve_augment(str(raw_aug)))
-                augment_ids_resolved.append(str(raw_aug))
+                augments_resolved.append(catalog.resolve_augment(aug_str))
+                augment_ids_resolved.append(aug_str)
 
         q_id = int(rm.get("queue_id") or _queue_id_from_name(str(rm.get("queue_name") or ""), 1100))
         q_name = str(rm.get("queue_name") or _QUEUE_ID_LABELS.get(q_id, "Xếp hạng"))
@@ -1585,7 +1822,8 @@ async def build_player_analysis(
     server_total = raw_bundle.get("server_total")
     server_percentile: float | None = None
     if server_rank and server_total and int(server_total) > 0:
-        server_percentile = round(min(99.9, max(0.01, (int(server_rank) / int(server_total)) * 100.0)), 1)
+        raw_pct = min(99.9, max(0.01, (int(server_rank) / int(server_total)) * 100.0))
+        server_percentile = round(raw_pct, 2 if raw_pct < 0.1 else 1)
 
     # Most Played Champions (7), Traits (6), Items (6) & Top Carry
     def _build_mp_entry(
@@ -2421,8 +2659,10 @@ async def build_player_analysis(
                 coach_method = f"AI Coach Chuyên Sâu · Patch {active_patch}"
 
     search_alts = [
-        PlayerSearchCandidate(**alt) if isinstance(alt, dict) else alt
+        alt_obj
         for alt in (raw_bundle.get("search_alternatives") or [])
+        for alt_obj in [PlayerSearchCandidate(**alt) if isinstance(alt, dict) else alt]
+        if str(alt_obj.region or "").strip().lower() in REGION_MAP
     ]
 
     return PlayerAnalysisResponse(
@@ -2640,15 +2880,18 @@ def build_match_detail_response(
             item_icons: list[str] = []
             item_online_icons: list[str] = []
             for raw_item in ru.get("itemNames") or ru.get("items") or []:
-                it = catalog.resolve_item(str(raw_item))
+                clean_raw = _clean_item_key(raw_item)
+                if not clean_raw:
+                    continue
+                it = catalog.resolve_item(clean_raw)
                 if it is not None:
                     item_ids.append(it.id)
                     item_names.append(it.name)
                     item_icons.append(it.icon_url)
                     item_online_icons.append(it.online_icon_url)
-                elif raw_item:
-                    item_ids.append(str(raw_item))
-                    item_names.append(str(raw_item))
+                else:
+                    item_ids.append(clean_raw)
+                    item_names.append(clean_raw)
                     item_icons.append("")
                     item_online_icons.append("")
 
@@ -2676,54 +2919,97 @@ def build_match_detail_response(
         units_out.sort(key=lambda u: (-len(u.items), -u.cost, -u.star, u.name))
         avg_star = round(star_sum / len(units_out), 2) if units_out else 1.0
 
-        # Active traits via StaticCatalog (plus fallback to raw participant traits)
-        computed_traits = catalog.compute_traits(unit_ids)
-        traits_out: list[MatchTrait] = []
-        if computed_traits:
-            for tr in computed_traits:
-                if tr.active_breakpoint is not None:
-                    style = (
-                        3
-                        if tr.breakpoints and tr.active_breakpoint >= tr.breakpoints[-1]
-                        else (2 if len(tr.breakpoints) >= 2 and tr.active_breakpoint >= tr.breakpoints[1] else 1)
-                    )
-                    traits_out.append(
-                        MatchTrait(
-                            id=tr.id,
-                            name=tr.name,
-                            count=tr.count,
-                            style=style,
-                            icon_url=tr.icon_url,
-                            online_icon_url=tr.online_icon_url,
-                        )
-                    )
-        if not traits_out:
-            for rtr in rp.get("traits") or []:
-                if not isinstance(rtr, dict) or int(rtr.get("tier_current") or 0) <= 0:
-                    continue
-                t_obj = catalog.resolve_trait(str(rtr.get("name") or ""))
-                traits_out.append(
+        # Prefer Riot's real rp["traits"] (preserves emblem & augment bonuses);
+        # fall back to StaticCatalog + equipped emblem items only when absent.
+        trait_entries: list[tuple[MatchTrait, bool]] = []
+        seen_tids: set[str] = set()
+        for rtr in rp.get("traits") or []:
+            if not isinstance(rtr, dict):
+                continue
+            tier_curr = int(rtr.get("tier_current") or 0)
+            raw_style = int(rtr.get("style") or 0)
+            if tier_curr <= 0 and raw_style <= 0:
+                continue
+            raw_tname = str(rtr.get("name") or "").strip()
+            if not raw_tname or _is_rsc_pointer(raw_tname):
+                continue
+            t_obj = catalog.resolve_trait(raw_tname)
+            tid_out = t_obj.id if t_obj else raw_tname
+            if tid_out in seen_tids:
+                continue
+            seen_tids.add(tid_out)
+            is_unique = bool(
+                (t_obj and t_obj.is_unique)
+                or raw_tname.lower().endswith(("uniquetrait", "superstartrait"))
+            )
+            style_out = raw_style if raw_style > 0 else max(1, tier_curr)
+            trait_entries.append(
+                (
                     MatchTrait(
-                        id=t_obj.id if t_obj else str(rtr.get("name") or ""),
-                        name=t_obj.name if t_obj else str(rtr.get("name") or ""),
-                        count=int(rtr.get("num_units") or 1),
-                        style=int(rtr.get("style") or rtr.get("tier_current") or 1),
+                        id=tid_out,
+                        name=t_obj.name if t_obj else raw_tname,
+                        count=max(1, int(rtr.get("num_units") or 1)),
+                        style=style_out,
                         icon_url=t_obj.icon_url if t_obj else "",
                         online_icon_url=t_obj.online_icon_url if t_obj else "",
-                    )
+                    ),
+                    is_unique,
                 )
-        traits_out.sort(key=lambda t: (-t.style, -t.count, t.name))
+            )
+
+        if not trait_entries:
+            emblem_counts = _extract_emblem_trait_counts(units_out, catalog)
+            computed_traits = (
+                _compute_traits_with_emblems(unit_ids, emblem_counts, catalog)
+                if emblem_counts
+                else catalog.compute_traits(unit_ids)
+            )
+            for tr in computed_traits:
+                if tr.active_breakpoint is not None:
+                    t_obj = catalog.traits.get(tr.id)
+                    is_unique = bool((t_obj and t_obj.is_unique) or tr.style == 5)
+                    if is_unique:
+                        m_style = 3
+                    elif tr.style >= 4:
+                        m_style = 5
+                    elif tr.style == 3:
+                        m_style = 4
+                    elif tr.style == 2:
+                        m_style = 2
+                    else:
+                        m_style = 1
+                    trait_entries.append(
+                        (
+                            MatchTrait(
+                                id=tr.id,
+                                name=tr.name,
+                                count=tr.count,
+                                style=m_style,
+                                icon_url=tr.icon_url,
+                                online_icon_url=tr.online_icon_url,
+                            ),
+                            is_unique,
+                        )
+                    )
+
+        # Keep multi-unit core synergies ahead of 1-unit unique traits so unique traits
+        # never crowd core traits off the top-8 display slice.
+        trait_entries.sort(key=lambda pair: (1 if pair[1] else 0, -pair[0].style, -pair[0].count, pair[0].name))
+        traits_out: list[MatchTrait] = [pair[0] for pair in trait_entries]
 
         augments_resolved: list[str] = []
         augment_ids_resolved: list[str] = []
         for raw_aug in rp.get("augments") or []:
-            aug_obj = catalog.resolve_augment_obj(str(raw_aug)) if hasattr(catalog, "resolve_augment_obj") else None
+            aug_str = str(raw_aug or "").strip()
+            if not aug_str or _is_rsc_pointer(aug_str):
+                continue
+            aug_obj = catalog.resolve_augment_obj(aug_str) if hasattr(catalog, "resolve_augment_obj") else None
             if aug_obj is not None:
                 augments_resolved.append(aug_obj.name)
                 augment_ids_resolved.append(aug_obj.id)
-            elif raw_aug:
-                augments_resolved.append(catalog.resolve_augment(str(raw_aug)))
-                augment_ids_resolved.append(str(raw_aug))
+            else:
+                augments_resolved.append(catalog.resolve_augment(aug_str))
+                augment_ids_resolved.append(aug_str)
 
         matched_comp, bis_align = _match_game_to_comp(unit_ids, unit_items_by_id, comps, catalog)
         last_rnd = int(rp.get("last_round") or 0)
@@ -3021,7 +3307,6 @@ def build_live_match_response(
 
     q_id = int(active_game.get("gameQueueConfigId") or 1100)
     queue_name = _QUEUE_ID_LABELS.get(q_id, "Đấu Trường Chân Lý")
-    dd_ver = catalog.ddragon_version or "16.24.1"
     focus_norm = (focus_riot_id or "").strip().lower()
     focus_puuid_clean = (focus_puuid or "").strip()
 
@@ -3057,7 +3342,11 @@ def build_live_match_response(
             or (focus_norm and (full_rid.lower() == focus_norm or g_name.lower() == focus_norm))
         )
 
-        mt_prof = participant_profiles.get(puuid) if puuid else None
+        mt_prof = (
+            (participant_profiles.get(puuid) if puuid else None)
+            or participant_profiles.get(full_rid.lower())
+            or participant_profiles.get(full_rid)
+        )
         summary = _summarize_mt_profile_for_live(mt_prof, comps, catalog)
         if summary.get("rating_numeric") is not None and summary.get("raw_rating"):
             ratings_for_avg.append((int(summary["rating_numeric"]), str(summary["raw_rating"])))
@@ -3082,7 +3371,7 @@ def build_live_match_response(
                 region=region,
                 team_id=int(rp.get("teamId") or 0),
                 profile_icon_id=icon_id,
-                profile_icon_url=f"https://ddragon.leagueoflegends.com/cdn/{dd_ver}/img/profileicon/{icon_id}.png",
+                profile_icon_url=_profile_icon_url(icon_id),
                 is_focused_player=is_focus,
                 is_streamer_mode=is_streamer,
                 rank_text=str(summary.get("rank_text") or ""),
@@ -3112,9 +3401,9 @@ def build_live_match_response(
             contesters=len(names),
             players=names[:6],
         )
-        for cname, names in sorted(comp_players.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:4]
-        if len(names) >= 1
-    ]
+        for cname, names in sorted(comp_players.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        if len(names) >= 2
+    ][:4]
     contested_units = [
         LiveLobbyContestedUnit(
             champion_id=uid,
@@ -3125,9 +3414,9 @@ def build_live_match_response(
             contesters=len(names),
             players=names[:6],
         )
-        for uid, names in sorted(unit_players.items(), key=lambda kv: (-len(kv[1]), -unit_meta[kv[0]].cost, kv[0]))[:6]
+        for uid, names in sorted(unit_players.items(), key=lambda kv: (-len(kv[1]), -unit_meta[kv[0]].cost, kv[0]))
         if len(names) >= 2
-    ]
+    ][:6]
 
     return LiveMatchResponse(
         status="in_game",
@@ -3156,6 +3445,27 @@ def build_live_match_response(
     )
 
 
+def _cache_live_match_result(cache_key: str, now_mono: float, result: LiveMatchResponse) -> None:
+    """Insert into _LIVE_MATCH_CACHE while enforcing _LIVE_MATCH_CACHE_MAX eviction."""
+    if cache_key not in _LIVE_MATCH_CACHE and len(_LIVE_MATCH_CACHE) >= _LIVE_MATCH_CACHE_MAX:
+        oldest = min(_LIVE_MATCH_CACHE, key=lambda k: _LIVE_MATCH_CACHE[k][0])
+        _LIVE_MATCH_CACHE.pop(oldest, None)
+    _LIVE_MATCH_CACHE[cache_key] = (now_mono, result)
+
+
+def _cache_riot_puuid(
+    cache_key: tuple[str, str],
+    now_mono: float,
+    key_fp: str,
+    riot_puuid: str,
+) -> None:
+    """Insert into bounded _RIOT_PUUID_CACHE keyed by (platform, riot_id_lower)."""
+    if cache_key not in _RIOT_PUUID_CACHE and len(_RIOT_PUUID_CACHE) >= _RIOT_PUUID_CACHE_MAX:
+        oldest = min(_RIOT_PUUID_CACHE, key=lambda k: _RIOT_PUUID_CACHE[k][0])
+        _RIOT_PUUID_CACHE.pop(oldest, None)
+    _RIOT_PUUID_CACHE[cache_key] = (now_mono, key_fp, riot_puuid)
+
+
 async def fetch_live_match_scout(
     riot_id: str,
     region: str,
@@ -3167,13 +3477,14 @@ async def fetch_live_match_scout(
     settings: Settings | None = None,
 ) -> LiveMatchResponse:
     """Check if a player is currently in an active TFT match via Riot spectator-tft-v5 and scout their lobby."""
+    _ = puuid  # Never feed third-party MetaTFT/OP.GG PUUIDs (encrypted per API key) to Riot spectator-tft-v5
     cfg = settings or get_settings()
-    reg_norm = normalize_region(region)
-    if reg_norm == "auto":
-        reg_norm = "vn"
+    raw_reg_norm = normalize_region(region)
+    region_was_auto = raw_reg_norm == "auto"
+    reg_norm = "vn" if region_was_auto else raw_reg_norm
     _, platform = REGION_MAP.get(reg_norm, ("vn", "VN2"))
     clean_rid = (riot_id or "").strip()
-    clean_puuid = (puuid or "").strip()
+    name, tag = parse_riot_id(clean_rid)
 
     if not cfg.riot_api_key:
         return LiveMatchResponse(
@@ -3184,19 +3495,65 @@ async def fetch_live_match_scout(
             region=reg_norm,
             platform=platform,
             riot_id=clean_rid,
-            puuid=clean_puuid,
+            puuid="",
             note=(
                 "Backend chưa cấu hình RIOT_API_KEY để gọi Riot Spectator v5. "
                 "Bạn vẫn có thể bật Theo dõi trận tự động và mở Trình xem Bàn Cờ 4×7 đủ 8 nhà ngay bên dưới."
             ),
         )
 
-    cache_key = f"{platform}:{(clean_puuid or clean_rid).lower()}"
+    # Resolve name-only queries (without #Tag) via public search index before calling Riot account-v1
+    if not tag:
+        candidates = [
+            c
+            for c in await search_players_by_name(
+                name,
+                region="auto" if region_was_auto else reg_norm,
+                limit=5,
+                settings=cfg,
+            )
+            if str(c.region or "").strip().lower() in REGION_MAP
+        ]
+        if candidates:
+            primary = candidates[0]
+            name = primary.game_name
+            tag = primary.tag_line
+            clean_rid = primary.riot_id
+            if region_was_auto:
+                reg_norm = REGION_MAP[primary.region.strip().lower()][0]
+                _, platform = REGION_MAP[reg_norm]
+
+    if not tag:
+        return LiveMatchResponse(
+            status="unavailable",
+            in_game=False,
+            riot_api_configured=True,
+            checked_at=_utc_iso_now(),
+            region=reg_norm,
+            platform=platform,
+            riot_id=clean_rid,
+            note=f"Không tìm thấy #Tag cho '{name}' để tra cứu Riot account-v1.",
+        )
+
+    canonical_rid = f"{name}#{tag}"
+    cache_key = f"{platform}:{canonical_rid.lower()}"
     now_mono = time.monotonic()
     if not refresh:
         cached = _LIVE_MATCH_CACHE.get(cache_key)
         if cached and (now_mono - cached[0]) < cfg.live_match_cache_ttl_seconds:
             return cached[1]
+
+    # Step 1: ALWAYS resolve PUUID via Riot account-v1 using RIOT_API_KEY (with bounded cache)
+    key_fp = hashlib.sha256(cfg.riot_api_key.encode("utf-8")).hexdigest()[:12]
+    puuid_cache_key = (platform, canonical_rid.lower())
+    riot_puuid = ""
+    cached_puuid = _RIOT_PUUID_CACHE.get(puuid_cache_key)
+    if (
+        cached_puuid
+        and cached_puuid[1] == key_fp
+        and (now_mono - cached_puuid[0]) < _RIOT_PUUID_CACHE_TTL_SEC
+    ):
+        riot_puuid = cached_puuid[2]
 
     riot_headers = {"X-Riot-Token": cfg.riot_api_key, "Accept": "application/json"}
     async with httpx.AsyncClient(
@@ -3204,24 +3561,67 @@ async def fetch_live_match_scout(
         headers=riot_headers,
         transport=make_async_transport(),
     ) as riot_client:
-        # Step 1: Resolve PUUID via Riot account-v1 if not already provided
-        if not clean_puuid and clean_rid:
-            name, tag = parse_riot_id(clean_rid)
-            if name and tag:
-                regional_host = _PLATFORM_TO_REGIONAL.get(platform, "sea")
-                acc_url = (
-                    f"https://{regional_host}.api.riotgames.com/riot/account/v1/accounts/"
-                    f"by-riot-id/{quote(name, safe='')}/{quote(tag, safe='')}"
+        if not riot_puuid:
+            regional_host = _PLATFORM_TO_REGIONAL.get(platform, "sea")
+            acc_url = (
+                f"https://{regional_host}.api.riotgames.com/riot/account/v1/accounts/"
+                f"by-riot-id/{quote(name, safe='')}/{quote(tag, safe='')}"
+            )
+            try:
+                acc_resp = await riot_client.get(acc_url)
+            except Exception as exc:
+                log.warning("riot account-v1 lookup failed", extra={"error": str(exc)})
+                return LiveMatchResponse(
+                    status="unavailable",
+                    in_game=False,
+                    riot_api_configured=True,
+                    checked_at=_utc_iso_now(),
+                    region=reg_norm,
+                    platform=platform,
+                    riot_id=canonical_rid,
+                    note="Không thể kết nối Riot account-v1 để xác thực Riot ID lúc này.",
                 )
-                try:
-                    acc_resp = await riot_client.get(acc_url)
-                    if acc_resp.status_code == 200:
-                        acc_json = acc_resp.json()
-                        clean_puuid = str(acc_json.get("puuid") or "").strip()
-                except Exception as exc:
-                    log.warning("riot account-v1 lookup failed", extra={"error": str(exc)})
 
-        if not clean_puuid:
+            if acc_resp.status_code == 200:
+                acc_json = acc_resp.json()
+                riot_puuid = str(acc_json.get("puuid") or "").strip()
+                if riot_puuid:
+                    _cache_riot_puuid(puuid_cache_key, now_mono, key_fp, riot_puuid)
+            elif acc_resp.status_code in (401, 403):
+                return LiveMatchResponse(
+                    status="unavailable",
+                    in_game=False,
+                    riot_api_configured=True,
+                    checked_at=_utc_iso_now(),
+                    region=reg_norm,
+                    platform=platform,
+                    riot_id=canonical_rid,
+                    note="RIOT_API_KEY đã hết hạn hoặc không có quyền truy cập Riot API.",
+                )
+            elif acc_resp.status_code == 404:
+                return LiveMatchResponse(
+                    status="unavailable",
+                    in_game=False,
+                    riot_api_configured=True,
+                    checked_at=_utc_iso_now(),
+                    region=reg_norm,
+                    platform=platform,
+                    riot_id=canonical_rid,
+                    note=f"Không tìm thấy Riot ID '{canonical_rid}' trên máy chủ Riot.",
+                )
+            elif acc_resp.status_code == 429:
+                return LiveMatchResponse(
+                    status="unavailable",
+                    in_game=False,
+                    riot_api_configured=True,
+                    checked_at=_utc_iso_now(),
+                    region=reg_norm,
+                    platform=platform,
+                    riot_id=canonical_rid,
+                    note="Riot API đang giới hạn tần suất (HTTP 429). Vui lòng thử lại sau vài giây.",
+                )
+
+        if not riot_puuid:
             return LiveMatchResponse(
                 status="unavailable",
                 in_game=False,
@@ -3229,14 +3629,14 @@ async def fetch_live_match_scout(
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
-                riot_id=clean_rid,
+                riot_id=canonical_rid,
                 note="Không xác định được mã định danh PUUID để kiểm tra trận đang diễn ra.",
             )
 
-        # Step 2: Query Riot spectator-tft-v5 active-games endpoint
+        # Step 2: Query Riot spectator-tft-v5 active-games endpoint using the RIOT_API_KEY-scoped PUUID
         spec_url = (
             f"https://{platform.lower()}.api.riotgames.com/lol/spectator/tft/v5/"
-            f"active-games/by-puuid/{quote(clean_puuid, safe='')}"
+            f"active-games/by-puuid/{quote(riot_puuid, safe='')}"
         )
         try:
             spec_resp = await riot_client.get(spec_url)
@@ -3249,8 +3649,8 @@ async def fetch_live_match_scout(
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
-                riot_id=clean_rid,
-                puuid=clean_puuid,
+                riot_id=canonical_rid,
+                puuid=riot_puuid,
                 note="Không thể kết nối Riot Spectator API lúc này.",
             )
 
@@ -3262,12 +3662,26 @@ async def fetch_live_match_scout(
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
-                riot_id=clean_rid,
-                puuid=clean_puuid,
+                riot_id=canonical_rid,
+                puuid=riot_puuid,
                 note="Người chơi hiện không ở trong trận Đấu Trường Chân Lý nào.",
             )
-            _LIVE_MATCH_CACHE[cache_key] = (now_mono, res)
+            _cache_live_match_result(cache_key, now_mono, res)
             return res
+
+        if spec_resp.status_code == 400:
+            _RIOT_PUUID_CACHE.pop(puuid_cache_key, None)
+            return LiveMatchResponse(
+                status="unavailable",
+                in_game=False,
+                riot_api_configured=True,
+                checked_at=_utc_iso_now(),
+                region=reg_norm,
+                platform=platform,
+                riot_id=canonical_rid,
+                puuid=riot_puuid,
+                note="Riot Spectator API từ chối PUUID (HTTP 400). Vui lòng thử kiểm tra lại.",
+            )
 
         if spec_resp.status_code in (401, 403):
             return LiveMatchResponse(
@@ -3277,8 +3691,8 @@ async def fetch_live_match_scout(
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
-                riot_id=clean_rid,
-                puuid=clean_puuid,
+                riot_id=canonical_rid,
+                puuid=riot_puuid,
                 note="RIOT_API_KEY đã hết hạn hoặc không có quyền truy cập spectator-tft-v5.",
             )
 
@@ -3290,30 +3704,46 @@ async def fetch_live_match_scout(
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
-                riot_id=clean_rid,
-                puuid=clean_puuid,
+                riot_id=canonical_rid,
+                puuid=riot_puuid,
                 note=f"Riot Spectator API tạm thời phản hồi HTTP {spec_resp.status_code}.",
             )
 
         active_game = spec_resp.json()
 
-    # Step 3: Enrich lobby opponents concurrently via MetaTFT public lookup_by_puuid
-    opp_puuids = [
-        str(rp.get("puuid") or "").strip()
-        for rp in (active_game.get("participants") or [])
-        if isinstance(rp, dict) and str(rp.get("puuid") or "").strip()
-    ][:8]
+    # Step 3: Enrich live lobby participants concurrently via MetaTFT lookup_by_riotid (not key-scoped PUUID)
+    opp_targets: list[tuple[str, str, str, str]] = []
+    for rp in (active_game.get("participants") or [])[:8]:
+        if not isinstance(rp, dict):
+            continue
+        rp_puuid = str(rp.get("puuid") or "").strip()
+        raw_rid = str(rp.get("riotId") or "").strip()
+        if "#" not in raw_rid:
+            continue
+        g_name, t_line = raw_rid.split("#", 1)
+        g_name = g_name.strip()
+        t_line = t_line.strip()
+        if not g_name or not t_line:
+            continue
+        opp_targets.append((rp_puuid, f"{g_name}#{t_line}".lower(), g_name, t_line))
 
     participant_profiles: dict[str, dict[str, Any]] = {}
-    if opp_puuids:
-        async with PoliteHttpClient(timeout=8.0, rate_limit_seconds=0.15, max_retries=0) as mt_client:
+    if opp_targets:
+        async with PoliteHttpClient(
+            user_agent=cfg.user_agent,
+            timeout=8.0,
+            min_interval=0.15,
+            max_retries=0,
+        ) as mt_client:
             fetched = await asyncio.gather(
-                *(fetch_metatft_player_by_puuid(mt_client, pid, platform) for pid in opp_puuids),
+                *(fetch_metatft_player(mt_client, g_name, t_line, platform) for _, _, g_name, t_line in opp_targets),
                 return_exceptions=True,
             )
-            for pid, payload in zip(opp_puuids, fetched):
+            for (rp_puuid, rid_low, _, _), payload in zip(opp_targets, fetched):
                 if isinstance(payload, dict):
-                    participant_profiles[pid] = payload
+                    if rp_puuid:
+                        participant_profiles[rp_puuid] = payload
+                    participant_profiles[rid_low] = payload
 
     result = build_live_match_response(
         active_game,
@@ -3322,13 +3752,10 @@ async def fetch_live_match_scout(
         catalog=catalog,
         region=reg_norm,
         platform=platform,
-        focus_riot_id=clean_rid,
-        focus_puuid=clean_puuid,
+        focus_riot_id=canonical_rid,
+        focus_puuid=riot_puuid,
     )
-    if len(_LIVE_MATCH_CACHE) >= _LIVE_MATCH_CACHE_MAX:
-        oldest = min(_LIVE_MATCH_CACHE, key=lambda k: _LIVE_MATCH_CACHE[k][0])
-        _LIVE_MATCH_CACHE.pop(oldest, None)
-    _LIVE_MATCH_CACHE[cache_key] = (now_mono, result)
+    _cache_live_match_result(cache_key, now_mono, result)
     return result
 
 

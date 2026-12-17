@@ -2346,6 +2346,639 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
         self.assertIn('id="playerLiveMatchCard"', html_body)
         self.assertIn('id="playerSpectatorCard"', html_body)
 
+    def test_fetch_live_match_scout_riot_key_puuid_and_riotid_enrichment(self) -> None:
+        import app.player as player_mod
+
+        catalog = load_static_snapshot()
+        comp_kda = Comp(
+            id="kda-ahri",
+            name="K/DA Ahri",
+            tier="S",
+            avg_placement=3.7,
+            top4_rate=60.0,
+            win_rate=16.0,
+            pick_rate=1.2,
+            champions=["DA_Ahri19", "DA_Neeko19", "DA_Lillia19", "DA_Seraphine19_Indie"],
+            core_items={"DA_Ahri19": ["DA_SpearOfShojin"]},
+            augments_suggested=[],
+            early_game="K/DA opener",
+            level_up_plan=[],
+            traits=[],
+            source="test",
+            sources_contributing=["test"],
+            fetched_at="2026-12-17T00:00:00Z",
+        )
+        comp_beach = Comp(
+            id="beach-pop",
+            name="Beach Pop Graves",
+            tier="S+",
+            avg_placement=3.5,
+            top4_rate=64.0,
+            win_rate=18.0,
+            pick_rate=1.4,
+            champions=["DA_Taric19", "DA_Ashe19", "DA_Renekton19", "DA_Graves19", "DA_Taliyah19"],
+            core_items={"DA_Graves19": ["DA_HandOfJustice"]},
+            augments_suggested=[],
+            early_game="Beach Pop opener",
+            level_up_plan=[],
+            traits=[],
+            source="test",
+            sources_contributing=["test"],
+            fetched_at="2026-12-17T00:00:00Z",
+        )
+
+        riot_calls: list[str] = []
+        metatft_riotid_calls: list[tuple[str, str, str]] = []
+        metatft_puuid_calls: list[str] = []
+
+        foreign_puuid = "FOREIGN-METATFT-ENCRYPTED-PUUID-NEVER-USE"
+        riot_key_puuid = "RIOT-KEY-SCOPED-PUUID-RFN6M"
+
+        active_game_payload = {
+            "gameId": 1675999999,
+            "gameQueueConfigId": 1100,
+            "gameStartTime": int((time.time() - 900) * 1000),
+            "gameLength": 900,
+            "participants": [
+                {"puuid": riot_key_puuid, "riotId": "RF N6M#139", "profileIconId": 4491, "teamId": 100},
+                {"puuid": "RIOT-OPP-1", "riotId": "CoachTFT Castro#168", "profileIconId": 29, "teamId": 100},
+                {"puuid": "RIOT-OPP-2", "riotId": "SoloBeach#VN2", "profileIconId": 29, "teamId": 100},
+                {"puuid": "", "riotId": "", "profileIconId": 29, "teamId": 100},
+            ],
+        }
+
+        def _make_mt_profile(rating_text: str, rating_num: int, unit_ids: list[str]) -> dict[str, object]:
+            return {
+                "summoner": {"riot_id": "ok#vn2"},
+                "ranked": {"rating_text": rating_text, "rating_numeric": rating_num},
+                "matches": [
+                    {
+                        "placement": 2,
+                        "summary": {
+                            "units": [
+                                {"character_id": uid, "tier": 2, "itemNames": ["DA_SpearOfShojin", "DA_JeweledGauntlet"]}
+                                for uid in unit_ids
+                            ]
+                        },
+                    }
+                    for _ in range(5)
+                ],
+            }
+
+        kda_prof = _make_mt_profile("GRANDMASTER I 631 LP", 3431, ["DA_Ahri19", "DA_Neeko19", "DA_Lillia19"])
+        beach_prof = _make_mt_profile("MASTER I 210 LP", 3010, ["DA_Taric19", "DA_Ashe19", "DA_Graves19"])
+
+        def _riot_handler(request: httpx.Request) -> httpx.Response:
+            url_str = str(request.url)
+            riot_calls.append(url_str)
+            self.assertEqual(request.headers.get("X-Riot-Token"), "RGAPI-test-unit-key")
+            self.assertNotIn(foreign_puuid, url_str)
+            if "/riot/account/v1/accounts/by-riot-id/" in url_str:
+                return httpx.Response(200, json={"puuid": riot_key_puuid, "gameName": "RF N6M", "tagLine": "139"})
+            if f"/lol/spectator/tft/v5/active-games/by-puuid/{riot_key_puuid}" in url_str:
+                return httpx.Response(200, json=active_game_payload)
+            if "/lol/spectator/tft/v5/active-games/by-puuid/NOT-IN-GAME-PUUID" in url_str:
+                return httpx.Response(404, json={"status": {"status_code": 404}})
+            return httpx.Response(404, json={})
+
+        async def _fake_fetch_metatft_player(client, name: str, tag: str, metatft_server: str, force_refresh: bool = False):
+            metatft_riotid_calls.append((name, tag, metatft_server))
+            if name == "SoloBeach":
+                return beach_prof
+            return kda_prof
+
+        async def _fail_if_puuid_lookup(*args, **kwargs):
+            metatft_puuid_calls.append(str(args))
+            raise AssertionError("fetch_live_match_scout must enrich via lookup_by_riotid, not lookup_by_puuid")
+
+        cfg = Settings.from_env()
+        cfg.riot_api_key = "RGAPI-test-unit-key"
+        cfg.live_match_cache_ttl_seconds = 25
+
+        orig_live_cache = dict(player_mod._LIVE_MATCH_CACHE)
+        orig_puuid_cache = dict(player_mod._RIOT_PUUID_CACHE)
+        try:
+            player_mod._LIVE_MATCH_CACHE.clear()
+            player_mod._RIOT_PUUID_CACHE.clear()
+
+            with (
+                mock.patch.object(player_mod, "make_async_transport", return_value=httpx.MockTransport(_riot_handler)),
+                mock.patch.object(player_mod, "fetch_metatft_player", side_effect=_fake_fetch_metatft_player),
+                mock.patch.object(player_mod, "fetch_metatft_player_by_puuid", side_effect=_fail_if_puuid_lookup),
+            ):
+                # 1. Passing foreign MetaTFT PUUID MUST NOT bypass account-v1 or crash PoliteHttpClient
+                res = asyncio.run(
+                    player_mod.fetch_live_match_scout(
+                        riot_id="RF N6M#139",
+                        region="vn",
+                        comps=[comp_kda, comp_beach],
+                        catalog=catalog,
+                        puuid=foreign_puuid,
+                        refresh=True,
+                        settings=cfg,
+                    )
+                )
+
+                self.assertTrue(res.in_game)
+                self.assertEqual(res.status, "in_game")
+                self.assertEqual(res.puuid, riot_key_puuid)
+                self.assertEqual(len(res.participants), 4)
+                self.assertEqual(metatft_puuid_calls, [])
+                self.assertEqual(
+                    metatft_riotid_calls,
+                    [("RF N6M", "139", "VN2"), ("CoachTFT Castro", "168", "VN2"), ("SoloBeach", "VN2", "VN2")],
+                )
+                self.assertTrue(any("/riot/account/v1/accounts/by-riot-id/RF%20N6M/139" in u for u in riot_calls))
+                self.assertTrue(any(f"/active-games/by-puuid/{riot_key_puuid}" in u for u in riot_calls))
+
+                # Enriched lobby players carry MetaTFT ranks & likely comps; Streamer Mode preserved
+                focus_pt = next(p for p in res.participants if p.is_focused_player)
+                self.assertEqual(focus_pt.riot_id, "RF N6M#139")
+                self.assertIn("Đại Cao Thủ", focus_pt.rank_text)
+                self.assertIn("K/DA Ahri", focus_pt.likely_comps)
+                self.assertTrue(any(p.is_streamer_mode for p in res.participants))
+
+                # contested_comps strictly requires >= 2 contesters (K/DA Ahri has 2; Beach Pop Graves has only 1)
+                contested_names = {c.comp_name for c in res.contested_comps}
+                self.assertIn("K/DA Ahri", contested_names)
+                self.assertNotIn("Beach Pop Graves", contested_names)
+
+                # 2. Cached RIOT_PUUID_CACHE avoids redundant account-v1 call on refresh=True
+                acc_calls_before = sum(1 for u in riot_calls if "/riot/account/v1/" in u)
+                res_again = asyncio.run(
+                    player_mod.fetch_live_match_scout(
+                        riot_id="RF N6M#139",
+                        region="vn",
+                        comps=[comp_kda, comp_beach],
+                        catalog=catalog,
+                        puuid=foreign_puuid,
+                        refresh=True,
+                        settings=cfg,
+                    )
+                )
+                self.assertTrue(res_again.in_game)
+                acc_calls_after = sum(1 for u in riot_calls if "/riot/account/v1/" in u)
+                self.assertEqual(acc_calls_after, acc_calls_before)
+
+                # 3. Name-only query (no #Tag) resolves via search_players_by_name
+                fake_cand = [
+                    player_mod.PlayerSearchCandidate(
+                        riot_id="RF N6M#139",
+                        game_name="RF N6M",
+                        tag_line="139",
+                        region="vn",
+                    )
+                ]
+                with mock.patch.object(player_mod, "search_players_by_name", return_value=fake_cand):
+                    res_notag = asyncio.run(
+                        player_mod.fetch_live_match_scout(
+                            riot_id="RF N6M",
+                            region="vn",
+                            comps=[comp_kda, comp_beach],
+                            catalog=catalog,
+                            refresh=False,
+                            settings=cfg,
+                        )
+                    )
+                    self.assertTrue(res_notag.in_game)
+                    self.assertEqual(res_notag.riot_id, "RF N6M#139")
+
+            # 4. _LIVE_MATCH_CACHE_MAX eviction is enforced on 404 (not_in_game) inserts too
+            player_mod._LIVE_MATCH_CACHE.clear()
+            for idx in range(player_mod._LIVE_MATCH_CACHE_MAX):
+                player_mod._LIVE_MATCH_CACHE[f"VN2:seed{idx}#vn2"] = (
+                    float(idx),
+                    player_mod.LiveMatchResponse(status="not_in_game"),
+                )
+
+            def _not_in_game_handler(request: httpx.Request) -> httpx.Response:
+                if "/riot/account/v1/" in str(request.url):
+                    return httpx.Response(200, json={"puuid": "NOT-IN-GAME-PUUID"})
+                return httpx.Response(404, json={})
+
+            with mock.patch.object(
+                player_mod,
+                "make_async_transport",
+                return_value=httpx.MockTransport(_not_in_game_handler),
+            ):
+                res_404 = asyncio.run(
+                    player_mod.fetch_live_match_scout(
+                        riot_id="IdlePlayer#VN2",
+                        region="vn",
+                        comps=[],
+                        catalog=catalog,
+                        refresh=True,
+                        settings=cfg,
+                    )
+                )
+            self.assertEqual(res_404.status, "not_in_game")
+            self.assertLessEqual(len(player_mod._LIVE_MATCH_CACHE), player_mod._LIVE_MATCH_CACHE_MAX)
+            self.assertNotIn("VN2:seed0#vn2", player_mod._LIVE_MATCH_CACHE)
+        finally:
+            player_mod._LIVE_MATCH_CACHE.clear()
+            player_mod._LIVE_MATCH_CACHE.update(orig_live_cache)
+            player_mod._RIOT_PUUID_CACHE.clear()
+            player_mod._RIOT_PUUID_CACHE.update(orig_puuid_cache)
+
+    def test_build_match_detail_preserves_emblem_traits_and_core_ordering(self) -> None:
+        from app.player import build_match_detail_response
+
+        catalog = load_static_snapshot()
+        raw_match = {
+            "info": {
+                "game_datetime": 1_766_000_000_000,
+                "game_length": 2150.0,
+                "queue_id": 1100,
+                "participants": [
+                    {
+                        "placement": 1,
+                        "puuid": "p1",
+                        "riotIdGameName": "CoachTFT Castro",
+                        "riotIdTagline": "168",
+                        "level": 9,
+                        "last_round": 37,
+                        "time_eliminated": 2145.0,
+                        "gold_left": 5,
+                        "units": [
+                            {"character_id": "DA_Rell19", "tier": 2, "itemNames": ["DA_Jazz19_Emblem"]},
+                            {"character_id": "DA_Rakan19", "tier": 2, "itemNames": ["DA_Jazz19_Emblem", "DA_Juggernaut19_Emblem"]},
+                        ],
+                        "traits": [
+                            {"name": "DA_Jazz19", "num_units": 4, "style": 4, "tier_current": 3, "tier_total": 3},
+                            {"name": "DA_EDM19", "num_units": 2, "style": 4, "tier_current": 1, "tier_total": 1},
+                            {"name": "DA_Nunu19_UniqueTrait", "num_units": 1, "style": 3, "tier_current": 1, "tier_total": 1},
+                            {"name": "DA_Rell19_UniqueTrait", "num_units": 1, "style": 3, "tier_current": 1, "tier_total": 1},
+                            {"name": "DA_Zeri19_UniqueTrait", "num_units": 1, "style": 3, "tier_current": 1, "tier_total": 1},
+                            {"name": "DA_DrMundo19_UniqueTrait", "num_units": 1, "style": 3, "tier_current": 1, "tier_total": 1},
+                            {"name": "DA_Rakan19_UniqueTrait", "num_units": 1, "style": 3, "tier_current": 1, "tier_total": 1},
+                            {"name": "DA_Bodyguard19", "num_units": 2, "style": 1, "tier_current": 1, "tier_total": 3},
+                            {"name": "DA_Frontman19", "num_units": 2, "style": 1, "tier_current": 1, "tier_total": 3},
+                            {"name": "DA_Juggernaut19", "num_units": 2, "style": 1, "tier_current": 1, "tier_total": 3},
+                            {"name": "DA_Manager19", "num_units": 2, "style": 1, "tier_current": 1, "tier_total": 3},
+                            {"name": "DA_Swiftstriker19", "num_units": 2, "style": 1, "tier_current": 1, "tier_total": 4},
+                            {"name": "DA_Arcanist19", "num_units": 1, "style": 0, "tier_current": 0, "tier_total": 3},
+                        ],
+                    },
+                    {
+                        "placement": 6,
+                        "puuid": "p6",
+                        "riotIdGameName": "RF N6M",
+                        "riotIdTagline": "139",
+                        "level": 9,
+                        "last_round": 28,
+                        "time_eliminated": 1635.0,
+                        "gold_left": 2,
+                        "units": [
+                            {"character_id": "DA_Taric19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Ashe19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Renekton19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Graves19", "tier": 2, "itemNames": ["DA_HandOfJustice"]},
+                            {"character_id": "DA_Zac19", "tier": 2, "itemNames": ["TFT_Emblem_CHANGEME"]},
+                            {"character_id": "DA_Taliyah19", "tier": 2, "itemNames": ["DA_IllBeats19_Emblem"]},
+                            {"character_id": "DA_Yuumi19", "tier": 2, "itemNames": ["DA_Oceansong19_Emblem"]},
+                            {"character_id": "DA_Illaoi19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Braum19", "tier": 2, "itemNames": []},
+                        ],
+                        "traits": [
+                            {"name": "DA_OceanSong19", "num_units": 7, "style": 4, "tier_current": 3, "tier_total": 3},
+                            {"name": "DA_Illbeats19", "num_units": 4, "style": 4, "tier_current": 3, "tier_total": 3},
+                            {"name": "DA_Juggernaut19", "num_units": 3, "style": 1, "tier_current": 1, "tier_total": 3},
+                        ],
+                    },
+                    {
+                        # Participant without raw rp["traits"] -> fallback MUST still fold equipped emblems
+                        "placement": 7,
+                        "puuid": "p7",
+                        "riotIdGameName": "FallbackEmblem",
+                        "riotIdTagline": "VN2",
+                        "level": 9,
+                        "last_round": 27,
+                        "time_eliminated": 1590.0,
+                        "gold_left": 0,
+                        "units": [
+                            {"character_id": "DA_Taric19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Ashe19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Renekton19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Graves19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Zac19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Taliyah19", "tier": 2, "itemNames": ["DA_IllBeats19_Emblem"]},
+                            {"character_id": "DA_Yuumi19", "tier": 2, "itemNames": ["DA_Oceansong19_Emblem"]},
+                            {"character_id": "DA_Illaoi19", "tier": 2, "itemNames": []},
+                            {"character_id": "DA_Braum19", "tier": 2, "itemNames": []},
+                        ],
+                        "traits": [],
+                    },
+                ],
+            },
+            "_metatft": {"patch": "19.2", "participant_info": []},
+        }
+
+        md = build_match_detail_response(
+            "VN2_1675299113",
+            raw_match,
+            comps=[],
+            catalog=catalog,
+            region="vn",
+            focus_riot_id="RF N6M#139",
+        )
+        p1 = next(p for p in md.participants if p.placement == 1)
+        p1_map = {t.id: t for t in p1.traits}
+        self.assertEqual(p1_map["DA_Jazz19"].count, 4)
+        self.assertEqual(p1_map["DA_Jazz19"].style, 4)
+        self.assertEqual(p1_map["DA_Juggernaut19"].count, 2)
+        for core_tid in ("DA_Bodyguard19", "DA_Frontman19", "DA_Manager19", "DA_Swiftstriker19"):
+            self.assertIn(core_tid, p1_map, f"Core trait {core_tid} was pushed off [:8] by unique traits")
+        self.assertNotIn("DA_Arcanist19", p1_map)
+
+        p6 = next(p for p in md.participants if p.placement == 6)
+        p6_map = {t.id: t for t in p6.traits}
+        self.assertTrue(p6.is_focused_player)
+        self.assertEqual(p6_map["DA_OceanSong19"].count, 7)
+        self.assertEqual(p6_map["DA_OceanSong19"].style, 4)
+        self.assertEqual(p6_map["DA_Illbeats19"].count, 4)
+        self.assertEqual(p6_map["DA_Illbeats19"].style, 4)
+
+        p7 = next(p for p in md.participants if p.placement == 7)
+        p7_map = {t.id: t for t in p7.traits}
+        self.assertEqual(p7_map["DA_OceanSong19"].count, 7)
+        self.assertEqual(p7_map["DA_Illbeats19"].count, 4)
+
+    def test_search_players_filters_out_pbe1_and_invalid_regions(self) -> None:
+        import app.player as player_mod
+
+        fake_search_payload = {
+            "data": [
+                {
+                    "riot_id": "RF N6M#139",
+                    "region": "vn2",
+                    "profile_icon_id": 4491,
+                    "summoner_level": 504,
+                    "rating": "GRANDMASTER I 631 LP",
+                    "rating_numeric": 3431,
+                    "rating_num_played": 263,
+                },
+                {
+                    "riot_id": "RF N6M#139",
+                    "region": "pbe1",
+                    "profile_icon_id": 29,
+                    "summoner_level": 30,
+                    "rating": None,
+                    "rating_numeric": None,
+                    "rating_num_played": None,
+                },
+                {
+                    "riot_id": "RF N6M#999",
+                    "region": "xyz9",
+                    "profile_icon_id": 29,
+                    "summoner_level": 10,
+                },
+            ]
+        }
+
+        class _StubSearchClient:
+            async def get_json(self, url: str) -> dict[str, object]:
+                return fake_search_payload
+
+        orig_search_cache = dict(player_mod._SEARCH_CACHE)
+        try:
+            player_mod._SEARCH_CACHE.clear()
+            cands = asyncio.run(
+                player_mod._search_candidates_with_client(_StubSearchClient(), "RF N6M", region="vn", limit=8)  # type: ignore[arg-type]
+            )
+            self.assertEqual(len(cands), 1)
+            self.assertEqual(cands[0].riot_id, "RF N6M#139")
+            self.assertEqual(cands[0].region, "vn")
+            self.assertFalse(any(c.region == "pb" or "pbe" in c.region for c in cands))
+        finally:
+            player_mod._SEARCH_CACHE.clear()
+            player_mod._SEARCH_CACHE.update(orig_search_cache)
+
+    def test_opgg_rsc_item_pointers_resolved_and_sanitized(self) -> None:
+        from app.player import (
+            _extract_opgg_summoner_data,
+            _normalize_raw_matches_and_ranks,
+            build_match_detail_response,
+        )
+
+        # 1. Next.js Flight RSC stream with React element tuple ["$", "$L86", null, {"data": ...}]
+        #    and deduplicated $47:1:props:... item pointer + broken unresolvable $99:... pointer
+        flight_payload = [
+            "$L84",
+            [
+                "$",
+                "$L86",
+                None,
+                {
+                    "data": {
+                        "profile": {"puuid": "opgg-puuid-1", "gameName": "RF N6M", "tagLine": "139", "level": 504},
+                        "matches": {
+                            "matches": [
+                                {
+                                    "id": "VN2_1001",
+                                    "set": 19,
+                                    "placement": 1,
+                                    "level": 9,
+                                    "playedAt": "2026-12-17T08:00:00Z",
+                                    "units": [
+                                        {
+                                            "key": "DA_19_Ahri",
+                                            "name": "Ahri",
+                                            "cost": 4,
+                                            "star": 2,
+                                            "items": [{"key": "DA_SpearOfShojin", "name": "Shojin"}],
+                                        }
+                                    ],
+                                    "traits": [],
+                                },
+                                {
+                                    "id": "VN2_1002",
+                                    "set": 19,
+                                    "placement": 2,
+                                    "level": 8,
+                                    "playedAt": "2026-12-17T07:00:00Z",
+                                    "units": [
+                                        {
+                                            "key": "DA_19_Ahri",
+                                            "name": "Ahri",
+                                            "cost": 4,
+                                            "star": 2,
+                                            "items": [
+                                                "$47:1:props:data:matches:matches:0:units:0:items:0",
+                                                "$99:1:props:missing:items:9",
+                                            ],
+                                        }
+                                    ],
+                                    "traits": [],
+                                },
+                            ]
+                        },
+                    }
+                },
+            ],
+        ]
+        rsc_line = f"47:{json.dumps(flight_payload)}\n"
+        html_doc = f"<script>self.__next_f.push([1,{json.dumps(rsc_line)}])</script>"
+        extracted = _extract_opgg_summoner_data(html_doc)
+        self.assertIsNotNone(extracted)
+        assert extracted is not None
+        m2_items = extracted["matches"]["matches"][1]["units"][0]["items"]
+        self.assertIsInstance(m2_items[0], dict)
+        self.assertEqual(m2_items[0]["key"], "DA_SpearOfShojin")
+        self.assertIsNone(m2_items[1])
+
+        # 2. _normalize_raw_matches_and_ranks prefers clean MetaTFT itemNames and drops any raw $ pointer
+        corrupt_opgg = {
+            "profile": {"puuid": "opgg-p", "gameName": "RF N6M", "tagLine": "139", "level": 504},
+            "matches": {
+                "matches": [
+                    {
+                        "id": "VN2_2001",
+                        "set": 19,
+                        "placement": 1,
+                        "level": 9,
+                        "playedAt": "2026-12-17T08:00:00Z",
+                        "units": [
+                            {
+                                "key": "DA_19_Ahri",
+                                "name": "Ahri",
+                                "cost": 4,
+                                "star": 2,
+                                "items": ["$47:1:props:data:matches:matches:0:units:7:items:1"],
+                            }
+                        ],
+                        "traits": [],
+                    },
+                    {
+                        "id": "VN2_2002",
+                        "set": 19,
+                        "placement": 3,
+                        "level": 8,
+                        "playedAt": "2026-12-17T07:00:00Z",
+                        "units": [
+                            {
+                                "key": "DA_19_Ahri",
+                                "name": "Ahri",
+                                "cost": 4,
+                                "star": 2,
+                                "items": ["DA_WarmogsArmor", "$47:1:props:data:matches:matches:0:units:4:items:0"],
+                            }
+                        ],
+                        "traits": [],
+                    },
+                ]
+            },
+        }
+        clean_metatft = {
+            "summoner": {"puuid": "mt-p", "riot_id": "RF N6M#139", "summoner_level": 504},
+            "matches": [
+                {
+                    "riot_match_id": "VN2_2001",
+                    "tft_set": "TFTSet19",
+                    "placement": 1,
+                    "match_timestamp": 1_766_000_000_000,
+                    "summary": {
+                        "level": 9,
+                        "units": [
+                            {
+                                "character_id": "DA_19_Ahri",
+                                "tier": 2,
+                                "itemNames": ["DA_SpearOfShojin", "DA_JeweledGauntlet"],
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        norm = _normalize_raw_matches_and_ranks(corrupt_opgg, clean_metatft, "vn", "RF N6M", "139")
+        by_id = {m["id"]: m for m in norm["matches"]}
+        self.assertEqual(by_id["VN2_2001"]["units"][0]["items"], ["DA_SpearOfShojin", "DA_JeweledGauntlet"])
+        self.assertEqual(by_id["VN2_2002"]["units"][0]["items"], ["DA_WarmogsArmor"])
+
+        # 3. Direct defense-in-depth inside build_player_analysis & build_match_detail_response
+        catalog = _build_synthetic_catalog()
+        comp_kda = Comp(
+            id="kda-ahri",
+            name="K/DA Pháp Sư",
+            tier="S",
+            win_rate=15.5,
+            top4_rate=60.0,
+            avg_placement=3.85,
+            pick_rate=2.4,
+            champions=["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia", "DA_19_Seraphine", "DA_19_Lux"],
+            core_items={"DA_19_Ahri": ["DA_SpearOfShojin", "DA_JeweledGauntlet"]},
+            traits=catalog.compute_traits(["DA_19_Ahri", "DA_19_Neeko", "DA_19_Lillia", "DA_19_Seraphine", "DA_19_Lux"]),
+            augments_suggested=[],
+            early_game="",
+            level_up_plan=[],
+            source="test",
+            sources_contributing=["test"],
+            patch="19.2",
+            fetched_at="2026-12-17T00:00:00Z",
+        )
+        dirty_bundle = {
+            **norm,
+            "matches": [
+                {
+                    "id": "VN2_3001",
+                    "played_at": "2026-12-17T08:00:00Z",
+                    "placement": 1,
+                    "level": 8,
+                    "last_round": 35,
+                    "units": [
+                        {
+                            "key": "DA_19_Ahri",
+                            "name": "Ahri",
+                            "cost": 4,
+                            "star": 2,
+                            "items": [
+                                "DA_SpearOfShojin",
+                                "$47:1:props:data:matches:matches:0:units:7:items:1",
+                                "DA_JeweledGauntlet",
+                            ],
+                        },
+                        {"key": "DA_19_Neeko", "name": "Neeko", "cost": 3, "star": 2, "items": []},
+                        {"key": "DA_19_Lillia", "name": "Lillia", "cost": 1, "star": 2, "items": []},
+                    ],
+                    "traits": [],
+                    "augments": ["$47:1:props:aug:0"],
+                }
+            ],
+        }
+        analysis = asyncio.run(build_player_analysis(dirty_bundle, [comp_kda], catalog))
+        ahri_u = analysis.matches[0].units[0]
+        self.assertEqual(ahri_u.items, ["DA_SpearOfShojin", "DA_JeweledGauntlet"])
+        self.assertFalse(any("$" in x for x in ahri_u.items + ahri_u.item_names + ahri_u.item_icons))
+        self.assertEqual(analysis.matches[0].bis_alignment, 100.0)
+        self.assertEqual(analysis.matches[0].augments, [])
+
+        md = build_match_detail_response(
+            "VN2_3001",
+            {
+                "info": {
+                    "participants": [
+                        {
+                            "placement": 1,
+                            "puuid": "p1",
+                            "riotIdGameName": "RF N6M",
+                            "riotIdTagline": "139",
+                            "level": 8,
+                            "units": [
+                                {
+                                    "character_id": "DA_19_Ahri",
+                                    "tier": 2,
+                                    "itemNames": ["DA_SpearOfShojin", "$47:1:props:data:bad"],
+                                }
+                            ],
+                            "traits": [],
+                        }
+                    ]
+                }
+            },
+            comps=[comp_kda],
+            catalog=catalog,
+        )
+        self.assertEqual(md.participants[0].units[0].items, ["DA_SpearOfShojin"])
+
 
 class EmblemAdvisorTests(unittest.TestCase):
     """Verify unlimited emblem advisor endpoints, TFT holder rules, vertical focus, and Builder integration."""
