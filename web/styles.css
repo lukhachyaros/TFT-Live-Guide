@@ -16762,10 +16762,43 @@ img[data-item-id]:hover {
   color: var(--text-primary);
 }
 
-.live-trait-pill.style-3,
-.live-trait-pill.style-4 {
-  border-color: var(--status-warn);
+.live-trait-pill.style-0 {
+  background: var(--bg-panel);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+  opacity: 0.78;
+}
+
+.live-trait-pill.style-1 {
+  background: var(--dmg-ad-bg);
+  border-color: var(--trait-bronze);
+  color: var(--text-primary);
+}
+
+.live-trait-pill.style-2 {
+  background: var(--ht-silver-chip-bg);
+  border-color: var(--trait-silver);
+  color: var(--ht-silver-title);
+}
+
+.live-trait-pill.style-3 {
   background: var(--bg-warn-tint);
+  border-color: var(--trait-gold);
+  color: var(--ht-gold-title);
+}
+
+.live-trait-pill.style-4 {
+  background: var(--ht-prism-base);
+  border-color: var(--trait-prismatic);
+  color: var(--trait-prismatic);
+  font-weight: 700;
+}
+
+.live-trait-pill.style-5 {
+  background: var(--dmg-ad-bg);
+  border-color: var(--trait-unique);
+  color: var(--dmg-armor);
+  font-weight: 700;
 }
 
 .live-hex-board {

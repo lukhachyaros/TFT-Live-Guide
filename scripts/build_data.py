@@ -377,13 +377,32 @@ def _rewrite_relative_assets(
     js_ver: str = "",
 ) -> str:
     """Adjust relative asset, cache-buster query, and top-route paths for nested static route entry pages."""
-    prefix = "../" * depth
     css_q = f"?v={css_ver}" if css_ver else ""
     js_q = f"?v={js_ver}" if js_ver else ""
+    if depth <= 0:
+        out = html_text.replace('href="./styles.css"', f'href="./styles.css{css_q}"')
+        out = out.replace("href='./styles.css'", f"href='./styles.css{css_q}'")
+        out = out.replace('src="./app.js"', f'src="./app.js{js_q}"')
+        out = out.replace("src='./app.js'", f"src='./app.js{js_q}'")
+        return out
+    prefix = "../" * depth
     out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css{css_q}"')
+    out = out.replace('href="./styles.css?', f'href="{prefix}styles.css?')
+    out = out.replace("href='./styles.css'", f"href='{prefix}styles.css{css_q}'")
     out = out.replace('src="./app.js"', f'src="{prefix}app.js{js_q}"')
-    out = out.replace('src="static/assets/', f'src="{prefix}static/assets/')
-    out = out.replace('src="./static/assets/', f'src="{prefix}static/assets/')
+    out = out.replace('src="./app.js?', f'src="{prefix}app.js?')
+    out = out.replace("src='./app.js'", f"src='{prefix}app.js{js_q}'")
+    for attr in ("src", "href", "poster", "data-src", "data-online-src", "data-alt-online-src"):
+        for folder in ("static/", "data/"):
+            out = out.replace(f'{attr}="./{folder}', f'{attr}="{prefix}{folder}')
+            out = out.replace(f'{attr}="/{folder}', f'{attr}="{prefix}{folder}')
+            out = out.replace(f'{attr}="{folder}', f'{attr}="{prefix}{folder}')
+            out = out.replace(f"{attr}='./{folder}", f"{attr}='{prefix}{folder}")
+            out = out.replace(f"{attr}='/{folder}", f"{attr}='{prefix}{folder}")
+            out = out.replace(f"{attr}='{folder}", f"{attr}='{prefix}{folder}")
+    out = out.replace('url("./static/', f'url("{prefix}static/')
+    out = out.replace("url('./static/", f"url('{prefix}static/")
+    out = out.replace("url(./static/", f"url({prefix}static/")
     for slug in ("tier-list", "emblems", "unlocks", "builder", "patch-notes", "pbe", "player", "live"):
         out = out.replace(f'href="./{slug}"', f'href="{prefix}{slug}"')
     return out

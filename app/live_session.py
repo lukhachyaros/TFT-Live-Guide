@@ -8,6 +8,7 @@ import math
 import secrets
 import string
 import time
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -124,7 +125,36 @@ def _parse_stage_num(stage_round: str) -> tuple[int, int]:
 
 
 def _norm_key(raw: str) -> str:
-    return "".join(ch.lower() for ch in str(raw or "") if ch.isalnum())
+    text = unicodedata.normalize("NFC", str(raw or ""))
+    return "".join(ch.lower() for ch in text if ch.isalnum())
+
+
+def _fold_ascii_key(raw: str) -> str:
+    """Fold Vietnamese & Latin diacritics (including đ/Đ) to ASCII lowercase alphanumeric."""
+    text = unicodedata.normalize("NFD", str(raw or "")).replace("đ", "d").replace("Đ", "d")
+    stripped = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
+    return "".join(ch.lower() for ch in stripped if ch.isalnum())
+
+
+def _is_slayer_champion(ch: Any, catalog: StaticCatalog) -> bool:
+    """Return True if champion has Set 19 Slayer (Đồ Tể / DA_Mosher19) via raw IDs or localized names."""
+    if not ch:
+        return False
+    for tid in getattr(ch, "traits", None) or ():
+        folded = _fold_ascii_key(tid)
+        if tid == "DA_Mosher19" or "mosher" in folded or "slayer" in folded or "dote" in folded:
+            return True
+        tr = catalog.traits.get(tid)
+        if tr:
+            for tr_name in (tr.name, tr.name_vi, tr.name_en):
+                tf = _fold_ascii_key(tr_name)
+                if "slayer" in tf or "dote" in tf or "mosher" in tf:
+                    return True
+    for tn in getattr(ch, "trait_names", None) or ():
+        tf = _fold_ascii_key(tn)
+        if "slayer" in tf or "dote" in tf or "mosher" in tf:
+            return True
+    return False
 
 
 def _resolve_unit(raw: LiveTelemetryBoardUnit, catalog: StaticCatalog) -> LiveTelemetryBoardUnit:
@@ -196,10 +226,31 @@ def _resolve_augment(raw: LiveTelemetryAugment, catalog: StaticCatalog) -> LiveT
     return raw
 
 
+_STAR_COUNT_TRAIT_IDS: frozenset[str] = frozenset({"DA_KDA19"})
+_NON_COMPONENT_CATEGORIES: frozenset[str] = frozenset(
+    {"consumable", "craftable", "radiant", "artifact", "emblem", "support", "special"}
+)
+
+
+def _is_true_component_item(raw: LiveTelemetryItem, catalog: StaticCatalog) -> bool:
+    """Return True only for actual craftable item components (never consumables like Reforger/Duplicator)."""
+    it = catalog.items.get(raw.id) or catalog.resolve_item(raw.id) or catalog.resolve_item(raw.name)
+    if it is not None:
+        if it.category == "component":
+            return True
+        if it.category in _NON_COMPONENT_CATEGORIES:
+            return False
+        return bool(raw.is_component or (not it.components and _norm_key(it.name_en or it.id) in _COMPONENT_HINTS))
+    return bool(raw.is_component or _norm_key(raw.id) in _COMPONENT_HINTS or _norm_key(raw.name) in _COMPONENT_HINTS)
+
+
 def _resolve_bench_item(raw: LiveTelemetryItem, catalog: StaticCatalog) -> LiveTelemetryItem:
     it = catalog.resolve_item(raw.id) or catalog.resolve_item(raw.name)
     if it:
-        is_comp = bool(raw.is_component or (not it.components and _norm_key(it.name_en or it.id) in _COMPONENT_HINTS))
+        is_comp = _is_true_component_item(
+            LiveTelemetryItem(id=it.id, name=it.name_vi or it.name, is_component=raw.is_component),
+            catalog,
+        )
         return LiveTelemetryItem(
             id=it.id,
             name=it.name_vi or it.name,
@@ -211,33 +262,45 @@ def _resolve_bench_item(raw: LiveTelemetryItem, catalog: StaticCatalog) -> LiveT
 
 
 def _compute_active_traits(board_units: list[LiveTelemetryBoardUnit], catalog: StaticCatalog) -> list[MatchTrait]:
-    unique_champs: dict[str, Any] = {}
+    unique_champs: dict[str, tuple[Any, int]] = {}
     for u in board_units:
         ch = catalog.champions.get(u.champion_id)
-        if ch and ch.id not in unique_champs:
-            unique_champs[ch.id] = ch
+        if not ch:
+            continue
+        u_star = max(1, int(u.star or 1))
+        prev = unique_champs.get(ch.id)
+        if prev is None or u_star > prev[1]:
+            unique_champs[ch.id] = (ch, u_star)
 
     trait_counts: Counter[str] = Counter()
-    for ch in unique_champs.values():
+    for ch, max_star in unique_champs.values():
         for tid in ch.traits:
-            trait_counts[tid] += 1
+            trait_counts[tid] += max_star if tid in _STAR_COUNT_TRAIT_IDS else 1
 
-    # Include equipped emblem items
+    # Include equipped emblem items (star-level traits like K/DA add holder's star level)
     for u in board_units:
+        holder = catalog.champions.get(u.champion_id)
+        holder_native = set(holder.traits) if holder else set()
+        u_star = max(1, int(u.star or 1))
         for iid in u.items:
             it = catalog.items.get(iid)
             if not it or (it.category != "emblem" and not it.associated_traits):
                 continue
+            granted_tids: list[str] = []
             if it.associated_traits:
-                for tid in it.associated_traits:
-                    if tid in catalog.traits:
-                        trait_counts[tid] += 1
-                continue
-            low = _norm_key(it.id.replace("Emblem", "").replace("DA_", "").replace("19", ""))
-            for tr in catalog.traits.values():
-                if low and low in {_norm_key(tr.id), _norm_key(tr.name_en), _norm_key(tr.name)}:
-                    trait_counts[tr.id] += 1
-                    break
+                granted_tids = [tid for tid in it.associated_traits if tid in catalog.traits]
+            else:
+                low = _norm_key(it.id.replace("Emblem", "").replace("DA_", "").replace("19", ""))
+                for tr in catalog.traits.values():
+                    if low and low in {_norm_key(tr.id), _norm_key(tr.name_en), _norm_key(tr.name)}:
+                        granted_tids = [tr.id]
+                        break
+            for tid in granted_tids:
+                if tid in _STAR_COUNT_TRAIT_IDS:
+                    if tid not in holder_native:
+                        trait_counts[tid] += u_star
+                else:
+                    trait_counts[tid] += 1
 
     traits_out: list[MatchTrait] = []
     for tid, count in trait_counts.items():
@@ -245,10 +308,15 @@ def _compute_active_traits(board_units: list[LiveTelemetryBoardUnit], catalog: S
         if not tr:
             continue
         bps = sorted(tr.breakpoints or [])
+        bp_styles = tr.breakpoint_styles or {}
         style = 0
         for idx, bp in enumerate(bps):
             if count >= bp:
-                style = min(4, idx + 1)
+                raw_st = bp_styles.get(str(bp))
+                if raw_st is not None:
+                    style = int(raw_st)
+                else:
+                    style = 5 if tr.is_unique else min(4, idx + 1)
         traits_out.append(
             MatchTrait(
                 id=tr.id,
@@ -290,6 +358,36 @@ def analyze_live_telemetry_state(
             if it is None or it.components or it.category in {"emblem", "artifact", "radiant", "support"}:
                 completed_items.append(iid)
 
+    # 1b. Neutral pre-game / lobby scoring (avoid alarming fake 14.5% Top 4 before combat begins)
+    is_pregame = (
+        state.client_phase in ("offline", "lobby", "matchmaking", "loading", "champ_select")
+        or (len(board) == 0 and stage_num == 1 and round_num <= 2)
+    )
+    if is_pregame:
+        return LiveTelemetryAiSummary(
+            is_pregame=True,
+            board_power=0,
+            econ_grade="A",
+            win_rate_est=12.5,
+            top4_rate_est=50.0,
+            board_value_gold=board_gold,
+            item_tier_summary="Chờ vào trận · Chưa có dữ liệu bàn cờ",
+            active_traits=active_traits,
+            alerts=[
+                LiveCoachAlert(
+                    severity="tip",
+                    category="Chờ trận",
+                    title="Chờ vào trận — chưa chấm điểm sức mạnh đội hình",
+                    detail=(
+                        "Phòng Live đang ở sảnh chờ / tải trận hoặc chưa có quân cờ ở Stage 1-1/1-2. "
+                        "Chỉ số Top 4 (50%) và Top 1 (12.5%) giữ mức trung tính cho đến khi trận đấu bắt đầu."
+                    ),
+                    action="Kết nối PC Companion hoặc chuyển trạng thái sang 'Đang trong trận' và cập nhật tướng/vàng để AI chấm lỗi từng vòng.",
+                )
+            ],
+            suggested_comps=[],
+        )
+
     # 2. Expected level / board power curve by stage
     expected_level = {1: 3, 2: 4, 3: 6, 4: 8, 5: 8, 6: 9}.get(stage_num, 9)
     expected_gold_board = {1: 4, 2: 12, 3: 24, 4: 48, 5: 68, 6: 85}.get(stage_num, 90)
@@ -298,7 +396,12 @@ def analyze_live_telemetry_state(
     power_raw = 35.0
     power_raw += min(28.0, (board_gold / max(1.0, expected_gold_board)) * 22.0)
     power_raw += min(16.0, (len(completed_items) / max(1.0, expected_items)) * 12.0)
-    power_raw += min(14.0, sum(t.style * 2.2 for t in active_traits if t.style > 0))
+    trait_power = sum(
+        (2.0 if t.style == 5 else t.style * 2.2)
+        for t in active_traits
+        if t.style > 0
+    )
+    power_raw += min(14.0, trait_power)
     power_raw += max(-10.0, min(10.0, (state.level - expected_level) * 5.0))
     if state.streak >= 3:
         power_raw += min(6.0, state.streak * 1.2)
@@ -331,10 +434,10 @@ def analyze_live_telemetry_state(
         econ_grade = "D"
 
     # 4. Real-time Top-4 and Top-1 win probability estimation
-    alive_rows = [r for r in state.lobby_players if not r.eliminated]
+    alive_hp_vals = [r.hp for r in state.lobby_players if not r.eliminated and r.hp is not None]
     avg_lobby_hp = (
-        sum(r.hp for r in alive_rows) / len(alive_rows)
-        if alive_rows
+        sum(alive_hp_vals) / len(alive_hp_vals)
+        if alive_hp_vals
         else max(25.0, 100.0 - (stage_num - 1) * 15.0)
     )
     hp_edge = (state.hp - avg_lobby_hp) / 35.0
@@ -383,8 +486,8 @@ def analyze_live_telemetry_state(
             )
         )
 
-    # Item bench slam check
-    uncombined_count = sum(1 for it in state.item_bench if it.is_component or not (catalog.items.get(it.id) and catalog.items[it.id].components))
+    # Item bench slam check (count only true craftable components, never consumables like Reforger)
+    uncombined_count = sum(1 for it in state.item_bench if _is_true_component_item(it, catalog))
     if uncombined_count >= 4 and stage_num >= 2:
         alerts.append(
             LiveCoachAlert(
@@ -443,7 +546,7 @@ def analyze_live_telemetry_state(
                 )
             )
         ch = catalog.champions.get(u.champion_id)
-        if ch and stage_num <= 3 and any("slayer" in _norm_key(t) or "dote" in _norm_key(t) for t in ch.traits):
+        if ch and stage_num <= 3 and _is_slayer_champion(ch, catalog):
             if u_items & SLAYER_EARLY_TRAP_ITEMS:
                 alerts.append(
                     LiveCoachAlert(
@@ -628,7 +731,7 @@ class LiveSessionManager:
             host_token = secrets.token_urlsafe(24)
             state = LiveSessionState(
                 room_code=code,
-                riot_id=req.riot_id.strip(),
+                riot_id=unicodedata.normalize("NFC", req.riot_id.strip()),
                 region=req.region.strip().lower() or "vn",
                 queue_name=req.queue_name.strip() or "Xếp hạng",
                 is_public=req.is_public,
@@ -663,23 +766,44 @@ class LiveSessionManager:
             rec.state.viewers_count = len(rec.viewers)
             return rec.state.model_copy(deep=True)
 
-    async def find_by_riot_id(self, riot_id: str) -> LiveSessionState | None:
-        target = _norm_key(riot_id)
+    async def find_by_riot_id(
+        self,
+        riot_id: str,
+        *,
+        verified_only: bool = False,
+    ) -> LiveSessionState | None:
+        raw_query = unicodedata.normalize("NFC", str(riot_id or "")).strip()
+        target = _norm_key(raw_query)
         if not target:
             return None
-        target_name = _norm_key(riot_id.split("#", 1)[0])
+        query_has_tag = "#" in raw_query
+        target_name = _norm_key(raw_query.split("#", 1)[0])
         now_mono = time.monotonic()
         async with self._lock:
             self._evict_expired(now_mono)
             best: _RoomRecord | None = None
+            best_rank: tuple[int, float] = (-1, -1.0)
             for rec in self._rooms.values():
                 if not rec.state.is_public:
                     continue
-                rk = _norm_key(rec.state.riot_id)
-                rk_name = _norm_key(rec.state.riot_id.split("#", 1)[0])
-                if rk == target or (target_name and rk_name == target_name):
-                    if best is None or rec.last_activity_mono > best.last_activity_mono:
+                if verified_only and not rec.state.companion_connected:
+                    continue
+                room_rid = unicodedata.normalize("NFC", str(rec.state.riot_id or "")).strip()
+                room_has_tag = "#" in room_rid
+                rk = _norm_key(room_rid)
+                rk_name = _norm_key(room_rid.split("#", 1)[0])
+                exact_match = rk == target
+                # Only fall back to game-name-only matching if at least one side omits #Tag
+                name_match = (
+                    (not query_has_tag or not room_has_tag)
+                    and bool(target_name)
+                    and rk_name == target_name
+                )
+                if exact_match or name_match:
+                    rank = (1 if rec.state.companion_connected else 0, rec.last_activity_mono)
+                    if best is None or rank > best_rank:
                         best = rec
+                        best_rank = rank
             if not best:
                 return None
             best.state.viewers_count = len(best.viewers)
@@ -725,7 +849,7 @@ class LiveSessionManager:
                     s.match_started_at = now_iso
                     s.started_at_vn = _format_vn_time(now_iso)
             if req.riot_id is not None and req.riot_id.strip():
-                s.riot_id = req.riot_id.strip()
+                s.riot_id = unicodedata.normalize("NFC", req.riot_id.strip())
             if req.region is not None and req.region.strip():
                 s.region = req.region.strip().lower()
             if req.queue_name is not None and req.queue_name.strip():

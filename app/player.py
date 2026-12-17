@@ -9,6 +9,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -280,13 +281,18 @@ def _queue_id_from_name(queue_name: str, fallback: int = 1100) -> int:
     return fallback
 
 
+def _normalize_riot_id_text(raw: str | None) -> str:
+    """Normalize a Riot ID or game name string to canonical Unicode NFC."""
+    return unicodedata.normalize("NFC", str(raw or "")).strip()
+
+
 def parse_riot_id(raw: str) -> tuple[str, str]:
     """Validate and split a player query (`GameName` or `GameName#TagLine`).
 
     Tag is optional: when omitted, returns `(name, "")` so callers can resolve
     matching accounts automatically without requiring `#Tag`.
     """
-    cleaned = (raw or "").strip()
+    cleaned = _normalize_riot_id_text(raw)
     if not cleaned:
         raise ValueError("Hãy nhập tên người chơi hoặc Riot ID (ví dụ: Iplay2134 hoặc baokho#2811).")
     if "#" not in cleaned:
@@ -2836,7 +2842,7 @@ def build_match_detail_response(
         if isinstance(pi, dict) and pi.get("puuid"):
             pinfo_by_puuid[str(pi["puuid"])] = pi
 
-    focus_norm = focus_riot_id.strip().lower()
+    focus_norm = _normalize_riot_id_text(focus_riot_id).lower()
     default_region = _region_code_from_match_or_server(match_id, fallback=region)
 
     participants_out: list[MatchLobbyParticipant] = []
@@ -2850,12 +2856,14 @@ def build_match_detail_response(
         puuid = str(rp.get("puuid") or "")
         pinfo = pinfo_by_puuid.get(puuid) or {}
 
-        g_name = str(rp.get("riotIdGameName") or "").strip()
-        t_line = str(rp.get("riotIdTagline") or "").strip()
+        g_name = _normalize_riot_id_text(rp.get("riotIdGameName"))
+        t_line = _normalize_riot_id_text(rp.get("riotIdTagline"))
         if not g_name and pinfo.get("riot_id"):
-            full_r = str(pinfo["riot_id"])
+            full_r = _normalize_riot_id_text(pinfo["riot_id"])
             if "#" in full_r:
                 g_name, t_line = full_r.split("#", 1)
+                g_name = g_name.strip()
+                t_line = t_line.strip()
             else:
                 g_name = full_r
         if not g_name:
@@ -3331,6 +3339,51 @@ def _build_live_lobby_coach_tips(
     return tips[:4]
 
 
+def _resolve_riot_match_end_time(
+    info: dict[str, Any],
+    *,
+    now_sec: float | None = None,
+) -> tuple[str, int | None]:
+    """Compute (last_match_ended_at ISO UTC, last_match_minutes_ago) from Riot tft-match-v1 info.
+
+    In Riot tft-match-v1, ``info.game_datetime`` is ALREADY the match END timestamp (ms),
+    whereas ``info.gameCreation`` is the match START timestamp (ms). Only add ``game_length``
+    when the timestamp came from ``gameCreation`` (or equals ``gameCreation`` within 60s),
+    and always clamp ``end_sec <= now`` so ended_at is never in the future.
+    """
+    now_ts = time.time() if now_sec is None else float(now_sec)
+    raw_dt = info.get("game_datetime")
+    raw_creation = info.get("gameCreation")
+    g_dt = float(raw_dt) if isinstance(raw_dt, (int, float)) and raw_dt > 0 else 0.0
+    g_creation = float(raw_creation) if isinstance(raw_creation, (int, float)) and raw_creation > 0 else 0.0
+    g_len_sec = max(0.0, float(info.get("game_length") or 0.0))
+
+    if g_dt > 0:
+        dt_sec = g_dt / 1000.0 if g_dt > 1e11 else g_dt
+        if g_creation > 0:
+            creation_sec = g_creation / 1000.0 if g_creation > 1e11 else g_creation
+            if abs(dt_sec - creation_sec) <= 60.0 and g_len_sec > 0.0:
+                end_sec = creation_sec + g_len_sec
+            else:
+                end_sec = dt_sec
+        else:
+            end_sec = dt_sec
+    elif g_creation > 0:
+        creation_sec = g_creation / 1000.0 if g_creation > 1e11 else g_creation
+        end_sec = creation_sec + g_len_sec
+    else:
+        return "", None
+
+    end_sec = min(end_sec, now_ts)
+    ended_iso = (
+        datetime.fromtimestamp(end_sec, tz=timezone.utc)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+    mins_ago = max(0, int(round((now_ts - end_sec) / 60.0)))
+    return ended_iso, mins_ago
+
+
 async def _fetch_riot_live_standing(
     riot_client: httpx.AsyncClient,
     platform: str,
@@ -3395,16 +3448,8 @@ async def _fetch_riot_live_standing(
             )
             if m_resp.status_code == 200:
                 info = (m_resp.json() or {}).get("info") or {}
-                g_ms = int(info.get("game_datetime") or 0)
-                g_len_sec = float(info.get("game_length") or 0.0)
-                if g_ms > 0:
-                    end_sec = (g_ms / 1000.0) + max(0.0, g_len_sec)
-                    last_ended_iso = (
-                        datetime.fromtimestamp(end_sec, tz=timezone.utc)
-                        .isoformat(timespec="seconds")
-                        .replace("+00:00", "Z")
-                    )
-                    mins_ago = max(0, int(round((time.time() - end_sec) / 60.0)))
+                if isinstance(info, dict):
+                    last_ended_iso, mins_ago = _resolve_riot_match_end_time(info)
         except Exception:
             pass
 
@@ -3585,6 +3630,7 @@ def build_live_match_response(
     riot_standing: RiotLiveStanding | None = None,
     telemetry_room_code: str = "",
     telemetry_phase: str = "",
+    telemetry_verified: bool = False,
 ) -> LiveMatchResponse:
     """Transform a Riot spectator-tft-v5 ActiveGame payload + opponent summaries into LiveMatchResponse."""
     now_ts = float(now_epoch_sec if now_epoch_sec is not None else time.time())
@@ -3603,7 +3649,8 @@ def build_live_match_response(
 
     q_id = int(active_game.get("gameQueueConfigId") or 1100)
     queue_name = _QUEUE_ID_LABELS.get(q_id, "Đấu Trường Chân Lý")
-    focus_norm = (focus_riot_id or "").strip().lower()
+    focus_clean = _normalize_riot_id_text(focus_riot_id)
+    focus_norm = focus_clean.lower()
     focus_puuid_clean = (focus_puuid or "").strip()
 
     participants_out: list[LiveLobbyPlayer] = []
@@ -3620,7 +3667,7 @@ def build_live_match_response(
         if not isinstance(rp, dict):
             continue
         puuid = str(rp.get("puuid") or "").strip()
-        raw_rid = str(rp.get("riotId") or "").strip()
+        raw_rid = _normalize_riot_id_text(rp.get("riotId"))
         is_streamer = not puuid or not raw_rid
         if "#" in raw_rid:
             g_name, t_line = raw_rid.split("#", 1)
@@ -3764,7 +3811,7 @@ def build_live_match_response(
         checked_at=_utc_iso_now(),
         region=region,
         platform=platform,
-        riot_id=focus_riot_id,
+        riot_id=focus_clean or focus_riot_id,
         puuid=focus_puuid_clean,
         game_id=str(active_game.get("gameId") or ""),
         queue_id=q_id,
@@ -3782,6 +3829,7 @@ def build_live_match_response(
         riot_standing=riot_standing,
         telemetry_room_code=telemetry_room_code,
         telemetry_phase=telemetry_phase,
+        telemetry_verified=telemetry_verified,
         participants=participants_out,
         contested_comps=contested_comps,
         contested_units=contested_units,
@@ -3816,16 +3864,23 @@ def _cache_riot_puuid(
 def _online_status_from_signals(
     telemetry_phase: str,
     standing: RiotLiveStanding | None,
+    *,
+    telemetry_verified: bool = False,
 ) -> tuple[str, str]:
-    """Resolve honest online status + Vietnamese label from Live Telemetry Room & Riot recency."""
-    if telemetry_phase in ("in_game", "loading"):
-        return "in_game", "ONLINE · ĐANG TRONG TRẬN (Live Telemetry)"
-    if telemetry_phase == "spectating":
-        return "spectating", "ONLINE · ĐANG THEO DÕI TRẬN (Live Telemetry)"
-    if telemetry_phase == "matchmaking":
-        return "matchmaking", "ONLINE · ĐANG TÌM TRẬN"
-    if telemetry_phase == "lobby":
-        return "in_lobby", "ONLINE · ĐANG Ở SẢNH CHỜ"
+    """Resolve honest online status + Vietnamese label from verified PC Companion telemetry & Riot recency.
+
+    Anti-spoof guard: unverified manual/sandbox rooms (``companion_connected=False``) NEVER override
+    online_status / in_game presence on ``/player``.
+    """
+    if telemetry_verified:
+        if telemetry_phase in ("in_game", "loading"):
+            return "in_game", "ONLINE · ĐANG TRONG TRẬN (Live Telemetry)"
+        if telemetry_phase == "spectating":
+            return "spectating", "ONLINE · ĐANG THEO DÕI TRẬN (Live Telemetry)"
+        if telemetry_phase == "matchmaking":
+            return "matchmaking", "ONLINE · ĐANG TÌM TRẬN"
+        if telemetry_phase == "lobby":
+            return "in_lobby", "ONLINE · ĐANG Ở SẢNH CHỜ"
     if standing and standing.last_match_minutes_ago is not None and standing.last_match_minutes_ago <= 25:
         return "recently_active", f"HOẠT ĐỘNG GẦN ĐÂY · Vừa xong ván {standing.last_match_minutes_ago} phút trước"
     return "offline_or_unknown", "CHƯA VÀO TRẬN (Riot ẩn trạng thái online ngoài sảnh chờ)"
@@ -3848,19 +3903,22 @@ async def fetch_live_match_scout(
     region_was_auto = raw_reg_norm == "auto"
     reg_norm = "vn" if region_was_auto else raw_reg_norm
     _, platform = REGION_MAP.get(reg_norm, ("vn", "VN2"))
-    clean_rid = (riot_id or "").strip()
+    clean_rid = _normalize_riot_id_text(riot_id)
     name, tag = parse_riot_id(clean_rid)
 
-    # Check if this player already has an active Live Telemetry Room streaming from PC Companion!
+    # Check if this player has an active Live Telemetry Room (only companion_connected=True may promote online/in_game)
     active_room = await live_session_manager.find_by_riot_id(clean_rid)
     tel_code = active_room.room_code if active_room else ""
     tel_phase = active_room.client_phase if active_room else ""
+    tel_verified = bool(active_room and active_room.companion_connected)
 
     if not cfg.riot_api_key:
-        online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+        online_st, online_lbl = _online_status_from_signals(
+            tel_phase, None, telemetry_verified=tel_verified
+        )
         return LiveMatchResponse(
             status="riot_key_required",
-            in_game=tel_phase in ("in_game", "loading"),
+            in_game=bool(tel_verified and tel_phase in ("in_game", "loading")),
             online_status=online_st,  # type: ignore[arg-type]
             online_label=online_lbl,
             riot_api_configured=False,
@@ -3871,6 +3929,7 @@ async def fetch_live_match_scout(
             puuid="",
             telemetry_room_code=tel_code,
             telemetry_phase=tel_phase,
+            telemetry_verified=tel_verified,
             note=(
                 "Backend chưa cấu hình RIOT_API_KEY để kiểm tra trực tiếp qua Riot Spectator v5. "
                 "Bạn vẫn có thể mở Phòng Live Telemetry (PC Companion) để chiếu trực tiếp từng vòng đấu ngay bây giờ."
@@ -3891,22 +3950,27 @@ async def fetch_live_match_scout(
         ]
         if candidates:
             primary = candidates[0]
-            name = primary.game_name
-            tag = primary.tag_line
-            clean_rid = primary.riot_id
+            name = _normalize_riot_id_text(primary.game_name)
+            tag = _normalize_riot_id_text(primary.tag_line)
+            clean_rid = _normalize_riot_id_text(primary.riot_id)
             if region_was_auto:
                 reg_norm = REGION_MAP[primary.region.strip().lower()][0]
                 _, platform = REGION_MAP[reg_norm]
-            if not active_room:
-                active_room = await live_session_manager.find_by_riot_id(clean_rid)
-                tel_code = active_room.room_code if active_room else ""
-                tel_phase = active_room.client_phase if active_room else ""
+            if not active_room or not tel_verified:
+                resolved_room = await live_session_manager.find_by_riot_id(clean_rid)
+                if resolved_room and (not active_room or resolved_room.companion_connected):
+                    active_room = resolved_room
+                    tel_code = active_room.room_code
+                    tel_phase = active_room.client_phase
+                    tel_verified = bool(active_room.companion_connected)
 
     if not tag:
-        online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+        online_st, online_lbl = _online_status_from_signals(
+            tel_phase, None, telemetry_verified=tel_verified
+        )
         return LiveMatchResponse(
             status="unavailable",
-            in_game=tel_phase in ("in_game", "loading"),
+            in_game=bool(tel_verified and tel_phase in ("in_game", "loading")),
             online_status=online_st,  # type: ignore[arg-type]
             online_label=online_lbl,
             riot_api_configured=True,
@@ -3916,15 +3980,20 @@ async def fetch_live_match_scout(
             riot_id=clean_rid,
             telemetry_room_code=tel_code,
             telemetry_phase=tel_phase,
+            telemetry_verified=tel_verified,
             note=f"Không tìm thấy #Tag cho '{name}' để tra cứu Riot account-v1.",
         )
 
     canonical_rid = f"{name}#{tag}"
-    if not active_room:
-        active_room = await live_session_manager.find_by_riot_id(canonical_rid)
-        tel_code = active_room.room_code if active_room else ""
-        tel_phase = active_room.client_phase if active_room else ""
+    if not active_room or not tel_verified:
+        resolved_room = await live_session_manager.find_by_riot_id(canonical_rid)
+        if resolved_room and (not active_room or resolved_room.companion_connected):
+            active_room = resolved_room
+            tel_code = active_room.room_code
+            tel_phase = active_room.client_phase
+            tel_verified = bool(active_room.companion_connected)
 
+    verified_in_game = bool(tel_verified and tel_phase in ("in_game", "loading"))
     cache_key = f"{platform}:{canonical_rid.lower()}"
     now_mono = time.monotonic()
     if not refresh and not tel_code:
@@ -3961,10 +4030,12 @@ async def fetch_live_match_scout(
                 acc_resp = await riot_client.get(acc_url)
             except Exception as exc:
                 log.warning("riot account-v1 lookup failed", extra={"error": str(exc)})
-                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+                online_st, online_lbl = _online_status_from_signals(
+                    tel_phase, None, telemetry_verified=tel_verified
+                )
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=tel_phase in ("in_game", "loading"),
+                    in_game=verified_in_game,
                     online_status=online_st,  # type: ignore[arg-type]
                     online_label=online_lbl,
                     riot_api_configured=True,
@@ -3974,6 +4045,7 @@ async def fetch_live_match_scout(
                     riot_id=canonical_rid,
                     telemetry_room_code=tel_code,
                     telemetry_phase=tel_phase,
+                    telemetry_verified=tel_verified,
                     note="Không thể kết nối Riot account-v1 để xác thực Riot ID lúc này.",
                 )
 
@@ -3983,10 +4055,12 @@ async def fetch_live_match_scout(
                 if riot_puuid:
                     _cache_riot_puuid(puuid_cache_key, now_mono, key_fp, riot_puuid)
             elif acc_resp.status_code in (401, 403):
-                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+                online_st, online_lbl = _online_status_from_signals(
+                    tel_phase, None, telemetry_verified=tel_verified
+                )
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=tel_phase in ("in_game", "loading"),
+                    in_game=verified_in_game,
                     online_status=online_st,  # type: ignore[arg-type]
                     online_label=online_lbl,
                     riot_api_configured=True,
@@ -3996,13 +4070,16 @@ async def fetch_live_match_scout(
                     riot_id=canonical_rid,
                     telemetry_room_code=tel_code,
                     telemetry_phase=tel_phase,
+                    telemetry_verified=tel_verified,
                     note="RIOT_API_KEY đã hết hạn (Development Key hết hạn sau 24h) hoặc không hợp lệ.",
                 )
             elif acc_resp.status_code == 404:
-                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+                online_st, online_lbl = _online_status_from_signals(
+                    tel_phase, None, telemetry_verified=tel_verified
+                )
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=tel_phase in ("in_game", "loading"),
+                    in_game=verified_in_game,
                     online_status=online_st,  # type: ignore[arg-type]
                     online_label=online_lbl,
                     riot_api_configured=True,
@@ -4012,13 +4089,16 @@ async def fetch_live_match_scout(
                     riot_id=canonical_rid,
                     telemetry_room_code=tel_code,
                     telemetry_phase=tel_phase,
+                    telemetry_verified=tel_verified,
                     note=f"Không tìm thấy Riot ID '{canonical_rid}' trên máy chủ Riot.",
                 )
             elif acc_resp.status_code == 429:
-                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+                online_st, online_lbl = _online_status_from_signals(
+                    tel_phase, None, telemetry_verified=tel_verified
+                )
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=tel_phase in ("in_game", "loading"),
+                    in_game=verified_in_game,
                     online_status=online_st,  # type: ignore[arg-type]
                     online_label=online_lbl,
                     riot_api_configured=True,
@@ -4028,14 +4108,17 @@ async def fetch_live_match_scout(
                     riot_id=canonical_rid,
                     telemetry_room_code=tel_code,
                     telemetry_phase=tel_phase,
+                    telemetry_verified=tel_verified,
                     note="Riot API đang giới hạn tần suất (HTTP 429). Vui lòng thử lại sau vài giây.",
                 )
 
         if not riot_puuid:
-            online_st, online_lbl = _online_status_from_signals(tel_phase, None)
+            online_st, online_lbl = _online_status_from_signals(
+                tel_phase, None, telemetry_verified=tel_verified
+            )
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=tel_phase in ("in_game", "loading"),
+                in_game=verified_in_game,
                 online_status=online_st,  # type: ignore[arg-type]
                 online_label=online_lbl,
                 riot_api_configured=True,
@@ -4045,6 +4128,7 @@ async def fetch_live_match_scout(
                 riot_id=canonical_rid,
                 telemetry_room_code=tel_code,
                 telemetry_phase=tel_phase,
+                telemetry_verified=tel_verified,
                 note="Không xác định được mã định danh PUUID để kiểm tra trận đang diễn ra.",
             )
 
@@ -4063,10 +4147,12 @@ async def fetch_live_match_scout(
 
         if isinstance(spec_res, Exception):
             log.warning("riot spectator-tft-v5 request error", extra={"platform": platform, "error": str(spec_res)})
-            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
+            online_st, online_lbl = _online_status_from_signals(
+                tel_phase, riot_standing, telemetry_verified=tel_verified
+            )
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=tel_phase in ("in_game", "loading"),
+                in_game=verified_in_game,
                 online_status=online_st,  # type: ignore[arg-type]
                 online_label=online_lbl,
                 riot_api_configured=True,
@@ -4078,16 +4164,19 @@ async def fetch_live_match_scout(
                 riot_standing=riot_standing,
                 telemetry_room_code=tel_code,
                 telemetry_phase=tel_phase,
+                telemetry_verified=tel_verified,
                 note="Không thể kết nối Riot Spectator API lúc này.",
             )
 
         spec_resp = spec_res
 
         if spec_resp.status_code == 404:
-            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
+            online_st, online_lbl = _online_status_from_signals(
+                tel_phase, riot_standing, telemetry_verified=tel_verified
+            )
             res = LiveMatchResponse(
                 status="not_in_game",
-                in_game=tel_phase in ("in_game", "loading"),
+                in_game=verified_in_game,
                 online_status=online_st,  # type: ignore[arg-type]
                 online_label=online_lbl,
                 riot_api_configured=True,
@@ -4099,17 +4188,21 @@ async def fetch_live_match_scout(
                 riot_standing=riot_standing,
                 telemetry_room_code=tel_code,
                 telemetry_phase=tel_phase,
+                telemetry_verified=tel_verified,
                 note="Người chơi hiện không ở trong trận Đấu Trường Chân Lý nào.",
             )
-            _cache_live_match_result(cache_key, now_mono, res)
+            if not tel_code:
+                _cache_live_match_result(cache_key, now_mono, res)
             return res
 
         if spec_resp.status_code == 400:
             _RIOT_PUUID_CACHE.pop(puuid_cache_key, None)
-            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
+            online_st, online_lbl = _online_status_from_signals(
+                tel_phase, riot_standing, telemetry_verified=tel_verified
+            )
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=tel_phase in ("in_game", "loading"),
+                in_game=verified_in_game,
                 online_status=online_st,  # type: ignore[arg-type]
                 online_label=online_lbl,
                 riot_api_configured=True,
@@ -4121,14 +4214,17 @@ async def fetch_live_match_scout(
                 riot_standing=riot_standing,
                 telemetry_room_code=tel_code,
                 telemetry_phase=tel_phase,
+                telemetry_verified=tel_verified,
                 note="Riot Spectator API từ chối PUUID (HTTP 400). Vui lòng thử kiểm tra lại.",
             )
 
         if spec_resp.status_code in (401, 403):
-            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
+            online_st, online_lbl = _online_status_from_signals(
+                tel_phase, riot_standing, telemetry_verified=tel_verified
+            )
             res = LiveMatchResponse(
                 status="dev_key_limited",
-                in_game=tel_phase in ("in_game", "loading"),
+                in_game=verified_in_game,
                 online_status=online_st,  # type: ignore[arg-type]
                 online_label=online_lbl,
                 riot_api_configured=True,
@@ -4140,20 +4236,24 @@ async def fetch_live_match_scout(
                 riot_standing=riot_standing,
                 telemetry_room_code=tel_code,
                 telemetry_phase=tel_phase,
+                telemetry_verified=tel_verified,
                 note=(
                     "Đã xác thực Riot API chính thức (đọc trực tiếp Rank/LP, Win Rate & trận vừa kết thúc). "
                     "Quyền check 'Đang trong trận' từ xa (spectator-tft-v5) đang chờ Riot duyệt Production Key — "
                     "hiện tại bạn có thể mở Phòng Live Telemetry + PC Companion để chiếu trực tiếp từng vòng đấu ngay lập tức."
                 ),
             )
-            _cache_live_match_result(cache_key, now_mono, res)
+            if not tel_code:
+                _cache_live_match_result(cache_key, now_mono, res)
             return res
 
         if spec_resp.status_code != 200:
-            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
+            online_st, online_lbl = _online_status_from_signals(
+                tel_phase, riot_standing, telemetry_verified=tel_verified
+            )
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=tel_phase in ("in_game", "loading"),
+                in_game=verified_in_game,
                 online_status=online_st,  # type: ignore[arg-type]
                 online_label=online_lbl,
                 riot_api_configured=True,
@@ -4165,6 +4265,7 @@ async def fetch_live_match_scout(
                 riot_standing=riot_standing,
                 telemetry_room_code=tel_code,
                 telemetry_phase=tel_phase,
+                telemetry_verified=tel_verified,
                 note=f"Riot Spectator API tạm thời phản hồi HTTP {spec_resp.status_code}.",
             )
 
@@ -4176,7 +4277,7 @@ async def fetch_live_match_scout(
         if not isinstance(rp, dict):
             continue
         rp_puuid = str(rp.get("puuid") or "").strip()
-        raw_rid = str(rp.get("riotId") or "").strip()
+        raw_rid = _normalize_riot_id_text(rp.get("riotId"))
         if "#" not in raw_rid:
             continue
         g_name, t_line = raw_rid.split("#", 1)
@@ -4216,8 +4317,10 @@ async def fetch_live_match_scout(
         riot_standing=riot_standing,
         telemetry_room_code=tel_code,
         telemetry_phase=tel_phase,
+        telemetry_verified=tel_verified,
     )
-    _cache_live_match_result(cache_key, now_mono, result)
+    if not tel_code:
+        _cache_live_match_result(cache_key, now_mono, result)
     return result
 
 

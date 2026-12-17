@@ -170,7 +170,8 @@ def poll_live_client_api() -> dict[str, Any] | None:
             {
                 "riot_id": rid,
                 "level": max(1, min(11, int(p.get("level") or 1))),
-                "hp": 0 if p.get("isDead") else 100,
+                # 127.0.0.1:2999/liveclientdata only reports isDead (not exact TFT tactician HP)
+                "hp": 0 if p.get("isDead") else None,
                 "eliminated": bool(p.get("isDead")),
                 "is_focused": bool(active_name and rid.lower() == active_name.lower()),
             }

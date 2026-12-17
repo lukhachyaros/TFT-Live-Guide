@@ -725,6 +725,7 @@ class LiveMatchResponse(BaseModel):
     riot_standing: RiotLiveStanding | None = None
     telemetry_room_code: str = ""
     telemetry_phase: str = ""
+    telemetry_verified: bool = False
     participants: list[LiveLobbyPlayer] = Field(default_factory=list)
     contested_comps: list[LiveLobbyContestedComp] = Field(default_factory=list)
     contested_units: list[LiveLobbyContestedUnit] = Field(default_factory=list)
@@ -791,7 +792,7 @@ class LiveTelemetryLobbyRow(BaseModel):
     """Live HP/Level/Gold standing of a player in the 8-player lobby."""
 
     riot_id: str
-    hp: int = 100
+    hp: int | None = None
     level: int = 1
     gold: int | None = None
     streak: int = 0
@@ -816,6 +817,7 @@ class LiveTelemetryCompHint(BaseModel):
 class LiveTelemetryAiSummary(BaseModel):
     """Real-time Set 19 AI coach assessment for the current live board state."""
 
+    is_pregame: bool = False
     board_power: int = 50
     econ_grade: str = "B"
     win_rate_est: float = 12.5

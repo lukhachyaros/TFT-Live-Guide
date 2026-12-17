@@ -583,8 +583,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     @application.get("/api/live-session/by-player", response_model=LiveSessionState | None)
     async def get_live_session_by_player(
         riot_id: str = Query(..., min_length=1, max_length=60),
+        verified_only: bool = Query(default=False, description="Only return rooms with active PC Companion"),
     ) -> LiveSessionState | None:
-        return await live_session_manager.find_by_riot_id(riot_id)
+        return await live_session_manager.find_by_riot_id(riot_id, verified_only=verified_only)
 
     @application.get("/api/live-session/{code}", response_model=LiveSessionState)
     async def get_live_session(code: str) -> LiveSessionState:

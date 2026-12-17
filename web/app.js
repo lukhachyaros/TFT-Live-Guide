@@ -323,6 +323,40 @@
 
   const APP_BASE = detectAppBase();
 
+  function normalizeStaticAssetPath(url) {
+    if (typeof url !== "string") return "";
+    const trimmed = url.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("/static/")) {
+      return `${APP_BASE}${trimmed.slice(1)}`;
+    }
+    if (trimmed.startsWith("./static/")) {
+      return `${APP_BASE}${trimmed.slice(2)}`;
+    }
+    if (trimmed.startsWith("static/")) {
+      return `${APP_BASE}${trimmed}`;
+    }
+    const parentStaticMatch = trimmed.match(/^(?:\.\.\/)+static\/(.+)$/);
+    if (parentStaticMatch) {
+      return `${APP_BASE}static/${parentStaticMatch[1]}`;
+    }
+    if (APP_BASE !== "/" && APP_BASE !== "./" && trimmed.startsWith(`${APP_BASE}static/`)) {
+      return trimmed;
+    }
+    return "";
+  }
+
+  function syncStaticAssetUrls() {
+    if (IS_FILE_PROTOCOL) return;
+    for (const img of document.querySelectorAll("img[src]")) {
+      const raw = img.getAttribute("src") || "";
+      const normalized = normalizeStaticAssetPath(raw);
+      if (normalized && normalized !== raw) {
+        img.setAttribute("src", normalized);
+      }
+    }
+  }
+
   function restoreRedirectedRouteFromQuery() {
     if (IS_FILE_PROTOCOL) return;
     const qs = new URLSearchParams(window.location.search || "");
@@ -340,6 +374,7 @@
     }
   }
 
+  syncStaticAssetUrls();
   restoreRedirectedRouteFromQuery();
 
   function safeDecodeURIComponent(value) {
@@ -422,6 +457,10 @@
     }
     if (trimmed.startsWith("static/assets/")) {
       return `${APP_BASE}${trimmed}`;
+    }
+    const parentAssetsMatch = trimmed.match(/^(?:\.\.\/)+static\/assets\/(.+)$/);
+    if (parentAssetsMatch) {
+      return `${APP_BASE}static/assets/${parentAssetsMatch[1]}`;
     }
     if (APP_BASE !== "/" && APP_BASE !== "./" && trimmed.startsWith(`${APP_BASE}static/assets/`)) {
       return trimmed;
@@ -1632,7 +1671,7 @@
       (_, prefix) => `${prefix} ${stashIcon("ad")}</span>${stashIcon("ap")}`
     );
 
-    // 2. Replace stat labels only inside text nodes using placeholder slots so subsequent regexes NEVER touch generated icon attributes
+    // 2. Replace stat labels only inside text nodes using sentinel slots so subsequent regexes NEVER touch generated icon attributes
     const parts = out.split(/(<[^>]+>)/g);
     for (let i = 0; i < parts.length; i += 2) {
       let txt = parts[i];
@@ -17446,13 +17485,7 @@
       const r = el.dataset.route;
       if (r) el.setAttribute("href", routeHref(r));
     }
-    for (const img of document.querySelectorAll('img[src^="./static/assets/"]')) {
-      const rawSrc = img.getAttribute("src");
-      const normalized = normalizeLocalIconPath(rawSrc);
-      if (normalized && normalized !== rawSrc) {
-        img.setAttribute("src", normalized);
-      }
-    }
+    syncStaticAssetUrls();
   }
 
   function syncNavTabIndicator() {
@@ -17637,7 +17670,12 @@
       if (info.roomCode) {
         openLiveRoom(info.roomCode, { skipNav: true });
       } else {
+        disconnectLiveRoomWs();
+        state.liveRoomCode = "";
+        state.liveRoomState = null;
+        state.liveRoomError = "";
         renderLiveHubPanel();
+        renderLiveRoomStage();
       }
     }
 
@@ -22928,6 +22966,7 @@
     const standing = live?.riot_standing || null;
     const telCode = String(live?.telemetry_room_code || "").trim();
     const telPhase = String(live?.telemetry_phase || "").trim();
+    const telVerified = live?.telemetry_verified === true;
 
     const newMatchBannerHtml = alert
       ? `
@@ -22949,25 +22988,42 @@
       : "";
 
     const telemetryBannerHtml = telCode
-      ? `
-        <div class="live-telemetry-link-banner" role="status">
-          <div class="live-telemetry-link-copy">
-            <span class="live-telemetry-pill">
-              <span class="live-pulse-dot" aria-hidden="true"></span>
-              PHÒNG LIVE TELEMETRY ĐANG PHÁT · ${escapeHtml(telCode)}
-            </span>
-            <span>Đang đồng bộ trực tiếp từng vòng đấu, vàng, 3 lõi, đồ &amp; bàn cờ 4×7 (${escapeHtml(telPhase || "online")}).</span>
+      ? telVerified
+        ? `
+          <div class="live-telemetry-link-banner" role="status">
+            <div class="live-telemetry-link-copy">
+              <span class="live-telemetry-pill">
+                <span class="live-pulse-dot" aria-hidden="true"></span>
+                PHÒNG LIVE TELEMETRY ĐÃ XÁC THỰC · ${escapeHtml(telCode)}
+              </span>
+              <span>Đang đồng bộ trực tiếp từ PC Companion từng vòng đấu, vàng, 3 lõi, đồ &amp; bàn cờ 4×7 (${escapeHtml(telPhase || "online")}).</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-primary"
+              data-open-live-room="${escapeHtml(telCode)}"
+              aria-label="Vào xem trực tiếp phòng Live Telemetry ${escapeHtml(telCode)}"
+            >
+              Xem Trực Tiếp Từng Vòng →
+            </button>
           </div>
-          <button
-            type="button"
-            class="btn btn-sm btn-primary"
-            data-open-live-room="${escapeHtml(telCode)}"
-            aria-label="Vào xem trực tiếp phòng Live Telemetry ${escapeHtml(telCode)}"
-          >
-            Xem Trực Tiếp Từng Vòng →
-          </button>
-        </div>
-      `
+        `
+        : `
+          <div class="live-telemetry-link-banner" role="status">
+            <div class="live-telemetry-link-copy">
+              <span class="live-meta-pill">PHÒNG LIVE NHẬP TAY · ${escapeHtml(telCode)}</span>
+              <span>Phòng công khai chưa kết nối PC Companion (không xác thực trạng thái Online thật của tài khoản).</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-open-live-room="${escapeHtml(telCode)}"
+              aria-label="Mở phòng Live nhập tay ${escapeHtml(telCode)}"
+            >
+              Mở Phòng ${escapeHtml(telCode)} →
+            </button>
+          </div>
+        `
       : "";
 
     const riotStandingStripHtml = standing
@@ -23192,6 +23248,7 @@
               class="btn btn-sm btn-primary"
               data-start-live-room="${escapeHtml(p.riot_id)}"
               data-start-live-region="${escapeHtml(p.region || "vn")}"
+              data-existing-room="${escapeHtml(telCode)}"
               aria-label="Mở Phòng Live Telemetry chiếu trực tiếp từng vòng đấu cho người chơi này"
             >
               ${telCode ? `Mở Phòng ${escapeHtml(telCode)}` : "Phát Live Từng Vòng"}
@@ -23234,7 +23291,16 @@
 
     // Case 2: Not in game / Live Telemetry active / Dev Key / Static mode — Clear Online Presence + Live Room Launchpad
     const recencyTxt = latestMatch ? formatRelativeTimeAgoClient(latestMatch.played_at) : "";
-    const onlineStatus = String(live?.online_status || "offline_or_unknown");
+    const rawOnlineStatus = String(live?.online_status || "offline_or_unknown");
+    const isUnverifiedLivePresence =
+      !telVerified &&
+      !live?.in_game &&
+      ["in_lobby", "matchmaking", "in_game", "spectating"].includes(rawOnlineStatus);
+    const onlineStatus = isUnverifiedLivePresence
+      ? standing && standing.last_match_minutes_ago != null && standing.last_match_minutes_ago <= 25
+        ? "recently_active"
+        : "offline_or_unknown"
+      : rawOnlineStatus;
     let presenceBadgeText = "CHƯA VÀO TRẬN";
     let presenceBadgeCls = "is-idle";
     if (state.isLiveMatchLoading) {
@@ -23279,7 +23345,7 @@
 
     const isSpectatorOpen = Boolean(state.spectatorMatchId);
     dom.playerLiveMatchCard.className = `coach-card player-live-card ${
-      telCode ? "is-live-active" : state.liveWatchActive ? "is-watching-bar" : ""
+      telCode && telVerified ? "is-live-active" : state.liveWatchActive ? "is-watching-bar" : ""
     }`;
     dom.playerLiveMatchCard.innerHTML = `
       ${newMatchBannerHtml}
@@ -23306,7 +23372,7 @@
             data-existing-room="${escapeHtml(telCode)}"
             aria-label="Mở Phòng Live Telemetry chiếu trực tiếp vàng, lõi, đồ, bàn cờ 4x7 và AI chỉ lỗi từng vòng"
           >
-            ${telCode ? `Xem Live ${escapeHtml(telCode)}` : "Mở Phòng Live Từng Vòng"}
+            ${telCode ? (telVerified ? `Xem Live ${escapeHtml(telCode)}` : `Mở Phòng ${escapeHtml(telCode)}`) : "Mở Phòng Live Từng Vòng"}
           </button>
           <button
             type="button"
@@ -23410,6 +23476,30 @@
     };
   }
 
+  function syncActiveRoomInHubList(room) {
+    if (!room || !room.room_code) return;
+    if (!Array.isArray(state.liveActiveRooms)) state.liveActiveRooms = [];
+    const code = String(room.room_code).trim().toUpperCase();
+    const idx = state.liveActiveRooms.findIndex((r) => String(r?.room_code || "").trim().toUpperCase() === code);
+    if (idx >= 0) {
+      state.liveActiveRooms[idx] = { ...state.liveActiveRooms[idx], ...room };
+      renderLiveHubPanel();
+    } else if (room.is_public !== false) {
+      state.liveActiveRooms = [room, ...state.liveActiveRooms];
+      renderLiveHubPanel();
+    }
+  }
+
+  function removeActiveRoomFromHubList(roomCode) {
+    if (!roomCode || !Array.isArray(state.liveActiveRooms)) return;
+    const code = String(roomCode).trim().toUpperCase();
+    const next = state.liveActiveRooms.filter((r) => String(r?.room_code || "").trim().toUpperCase() !== code);
+    if (next.length !== state.liveActiveRooms.length) {
+      state.liveActiveRooms = next;
+      renderLiveHubPanel();
+    }
+  }
+
   function connectLiveRoomWs(roomCode) {
     disconnectLiveRoomWs();
     if (!roomCode || !hasLiveBackendApi()) return;
@@ -23433,9 +23523,11 @@
             if (state.liveRoomHostToken && !state.liveHostDraft) {
               syncLiveHostDraftFromRoom(msg.data);
             }
+            syncActiveRoomInHubList(msg.data);
             renderLiveRoomStage();
           } else if (msg.type === "closed") {
             state.liveRoomError = "Chủ phòng đã đóng phiên phát trực tiếp này.";
+            removeActiveRoomFromHubList(clean);
             disconnectLiveRoomWs();
             renderLiveRoomStage();
           }
@@ -23508,6 +23600,7 @@
       if (state.liveRoomHostToken) {
         syncLiveHostDraftFromRoom(data);
       }
+      syncActiveRoomInHubList(data);
       renderLiveRoomStage();
       connectLiveRoomWs(clean);
     } catch (err) {
@@ -23592,6 +23685,7 @@
       });
       state.liveRoomState = updated;
       syncLiveHostDraftFromRoom(updated);
+      syncActiveRoomInHubList(updated);
       renderLiveRoomStage();
       if (toastMsg) showSyncToast(toastMsg);
       return updated;
@@ -23689,6 +23783,39 @@
     `;
   }
 
+  function isLiveRoomPregame(room) {
+    if (!room) return true;
+    const ai = room.ai_summary || {};
+    if (ai.is_pregame === true) return true;
+    if (ai.board_power === 0) return true;
+    const phase = String(room.client_phase || "lobby").toLowerCase();
+    const unitsCount = Array.isArray(room.board_units) ? room.board_units.length : 0;
+    if (["offline", "lobby", "matchmaking", "loading", "champ_select"].includes(phase) && unitsCount === 0) {
+      return true;
+    }
+    const stage = String(room.stage_round || "1-1").trim();
+    return unitsCount === 0 && (stage === "1-1" || stage === "1-2");
+  }
+
+  function resolveLiveBoardUnitSlots(boardUnits) {
+    const hexSlots = Array(BOARD_SIZE).fill(null);
+    const fallbackOrder = [3, 2, 4, 1, 5, 21, 27, 22, 26, 10, 9, 11, 0, 6];
+    (Array.isArray(boardUnits) ? boardUnits : []).forEach((u, unitIdx) => {
+      let slotIdx =
+        u && u.hex_index != null && u.hex_index >= 0 && u.hex_index < BOARD_SIZE && !hexSlots[u.hex_index]
+          ? Number(u.hex_index)
+          : fallbackOrder.find((i) => !hexSlots[i]);
+      if (slotIdx == null) {
+        const firstFree = hexSlots.findIndex((s) => !s);
+        slotIdx = firstFree >= 0 ? firstFree : null;
+      }
+      if (slotIdx != null && slotIdx >= 0 && slotIdx < BOARD_SIZE && !hexSlots[slotIdx]) {
+        hexSlots[slotIdx] = { unit: u, unitIdx };
+      }
+    });
+    return hexSlots;
+  }
+
   function renderLiveHubPanel() {
     if (!dom.liveActiveRoomsWrap) return;
     const rooms = Array.isArray(state.liveActiveRooms) ? state.liveActiveRooms : [];
@@ -23723,6 +23850,7 @@
         ${rooms
           .map((rm) => {
             const isPlaying = rm.client_phase === "in_game" || rm.client_phase === "spectating";
+            const isPregame = isLiveRoomPregame(rm);
             return `
               <button
                 type="button"
@@ -23738,8 +23866,8 @@
                   <span>Vòng <strong>${escapeHtml(rm.stage_round || "1-1")}</strong></span>
                   <span>HP <strong>${escapeHtml(rm.hp)}</strong></span>
                   <span>Vàng <strong>${escapeHtml(rm.gold)}g</strong></span>
-                  <span>Top 4 <strong>${formatNumber(rm.ai_summary?.top4_rate_est ?? 50, 0)}%</strong></span>
-                  <span>${escapeHtml(rm.viewers_count || 0)} người xem</span>
+                  <span>${isPregame ? "<strong>Chờ vào trận (50%)</strong>" : `Top 4 <strong>${formatNumber(rm.ai_summary?.top4_rate_est ?? 50, 0)}%</strong>`}</span>
+                  <span>${rm.companion_connected ? "PC Companion" : "Nhập tay"} · ${escapeHtml(rm.viewers_count || 0)} người xem</span>
                 </div>
               </button>
             `;
@@ -23780,6 +23908,7 @@
     const ai = room.ai_summary || {};
     const isHost = Boolean(state.liveRoomHostToken);
     const isPlaying = room.client_phase === "in_game" || room.client_phase === "spectating";
+    const isPregame = isLiveRoomPregame(room);
     const wsBadge =
       state.liveRoomWsState === "connected"
         ? "WebSocket Trực Tiếp"
@@ -23792,26 +23921,21 @@
       ? `python3 tft_live_bridge.py --server ${backendOrigin} --room ${room.room_code} --token ${state.liveRoomHostToken}`
       : "";
 
-    // Build 4x7 hex board from live board_units
-    const hexSlots = Array(BOARD_SIZE).fill(null);
-    const fallbackOrder = [3, 2, 4, 1, 5, 21, 27, 22, 26, 10, 9, 11, 0, 6];
-    for (const u of room.board_units || []) {
-      const idx = u.hex_index != null && u.hex_index >= 0 && u.hex_index < BOARD_SIZE ? u.hex_index : fallbackOrder.find((i) => !hexSlots[i]);
-      if (idx != null && idx >= 0 && idx < BOARD_SIZE && !hexSlots[idx]) {
-        hexSlots[idx] = u;
-      }
-    }
+    // Build 4x7 hex board from live board_units with stable original indices
+    const boardUnitsList = Array.isArray(room.board_units) ? room.board_units : [];
+    const hexSlots = resolveLiveBoardUnitSlots(boardUnitsList);
 
     const boardRowsHtml = [];
     for (let r = 0; r < BOARD_ROWS; r++) {
       const rowCells = [];
       for (let c = 0; c < BOARD_COLS; c++) {
         const idx = r * BOARD_COLS + c;
-        const unit = hexSlots[idx];
+        const slotEntry = hexSlots[idx];
         const coordLabel = `${["A", "B", "C", "D"][r]}${c + 1}`;
-        if (!unit) {
+        if (!slotEntry) {
           rowCells.push(`<div class="live-hex-cell is-empty" data-live-hex="${idx}"><span class="live-hex-coord">${coordLabel}</span></div>`);
         } else {
+          const { unit, unitIdx } = slotEntry;
           const chMeta = resolveChamp(unit.champion_id) || resolveChamp(unit.name);
           const uIcons = getEntityIcons(
             { id: unit.champion_id, icon_url: unit.icon_url || chMeta?.icon_url, online_icon_url: unit.online_icon_url || chMeta?.online_icon_url },
@@ -23833,7 +23957,7 @@
             })
             .join("");
           rowCells.push(`
-            <div class="live-hex-cell is-filled ${costClass(unit.cost)}" data-live-hex="${idx}" data-champ-id="${escapeHtml(unit.champion_id)}" title="${escapeHtml(unit.name)} (${unit.star}★) · Ô ${coordLabel}">
+            <div class="live-hex-cell is-filled ${costClass(unit.cost)}" data-live-hex="${idx}" data-live-unit-idx="${unitIdx}" data-champ-id="${escapeHtml(unit.champion_id)}" title="${escapeHtml(unit.name)} (${unit.star}★) · Ô ${coordLabel}">
               ${renderHexStarBadgeHtml(unit.star || 1)}
               ${
                 uIcons.src
@@ -23844,7 +23968,7 @@
               ${itemImgs ? `<div class="live-hex-items">${itemImgs}</div>` : ""}
               ${
                 isHost
-                  ? `<button type="button" class="live-hex-remove-btn" data-live-remove-unit="${idx}" aria-label="Bỏ ${escapeHtml(unit.name)} khỏi bàn cờ">×</button>`
+                  ? `<button type="button" class="live-hex-remove-btn" data-live-remove-unit="${idx}" data-live-remove-unit-idx="${unitIdx}" aria-label="Bỏ ${escapeHtml(unit.name)} khỏi bàn cờ">×</button>`
                   : ""
               }
             </div>
@@ -23856,17 +23980,36 @@
 
     const activeTraitsHtml = (ai.active_traits || [])
       .map((tr) => {
-        const trMeta = resolveTrait(tr.id);
+        const trMeta = resolveTrait(tr.id) || resolveTrait(tr.name);
         const tIcons = getEntityIcons(
           { id: tr.id, icon_url: tr.icon_url || trMeta?.icon_url, online_icon_url: tr.online_icon_url || trMeta?.online_icon_url },
           "traits",
           tr.id
         );
+        const cnt = Number(tr.count || 0);
+        const bps = Array.isArray(trMeta?.breakpoints)
+          ? trMeta.breakpoints
+              .map(Number)
+              .filter((n) => Number.isFinite(n) && n > 0)
+              .sort((a, b) => a - b)
+          : [];
+        const isStarTrait =
+          tr.id === "DA_KDA19" ||
+          (Array.isArray(trMeta?.effects) && trMeta.effects.some((ef) => String(ef?.label || "").includes("★")));
+        const starSuffix = isStarTrait ? "★" : "";
+        const nextBp = bps.find((bp) => bp > cnt);
+        const targetBp = nextBp != null ? nextBp : bps.length ? bps[bps.length - 1] : null;
+        const countLabel = targetBp != null ? `${cnt}${starSuffix}/${targetBp}${starSuffix}` : `${cnt}${starSuffix}`;
+        let styleNum = Number(tr.style || 0);
+        if (styleNum > 0 && trMeta?.is_unique && styleNum < 5) {
+          styleNum = 5;
+        }
+        const safeStyle = Math.max(0, Math.min(5, Number.isFinite(styleNum) ? styleNum : 0));
         return `
-          <span class="live-trait-pill style-${escapeHtml(tr.style || 0)}" data-trait-id="${escapeHtml(tr.id)}">
+          <span class="live-trait-pill style-${safeStyle}" data-trait-id="${escapeHtml(tr.id)}" data-trait-count="${escapeHtml(cnt)}" data-trait-style="${safeStyle}">
             ${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>` : ""}
             <span>${escapeHtml(tr.name)}</span>
-            <strong>${escapeHtml(tr.count)}</strong>
+            <strong>${escapeHtml(countLabel)}</strong>
           </span>
         `;
       })
@@ -23989,35 +24132,89 @@
     const lobbyHtml = (room.lobby_players || []).length
       ? room.lobby_players
           .slice()
-          .sort((a, b) => Number(b.hp || 0) - Number(a.hp || 0))
-          .map(
-            (row, idx) => `
-              <div class="live-tel-lobby-row ${row.is_focused ? "is-me" : ""} ${row.eliminated ? "is-dead" : ""}">
+          .sort((a, b) => {
+            const aDead = Boolean(a.eliminated || a.hp === 0);
+            const bDead = Boolean(b.eliminated || b.hp === 0);
+            if (aDead !== bDead) return aDead ? 1 : -1;
+            const aKnown = a.hp != null;
+            const bKnown = b.hp != null;
+            if (aKnown && bKnown) return Number(b.hp) - Number(a.hp);
+            if (aKnown !== bKnown) return aKnown ? -1 : 1;
+            return 0;
+          })
+          .map((row, idx) => {
+            const isDead = Boolean(row.eliminated || row.hp === 0);
+            const hasKnownHp = row.hp != null;
+            const hpCls = isDead || (hasKnownHp && Number(row.hp) <= 25) ? "is-low" : "";
+            const hpLabel = isDead
+              ? "Đã loại (0 HP)"
+              : hasKnownHp
+                ? `${escapeHtml(row.hp)} HP`
+                : "Còn sống · —";
+            const lvLabel = row.level != null && Number(row.level) > 0 ? `Lv.${escapeHtml(row.level)}` : "—";
+            return `
+              <div class="live-tel-lobby-row ${row.is_focused ? "is-me" : ""} ${isDead ? "is-dead" : ""}">
                 <span class="live-tel-rank">#${idx + 1}</span>
                 <span class="live-tel-name">${escapeHtml(row.riot_id)}</span>
-                <span class="live-tel-lv">Lv.${escapeHtml(row.level)}</span>
+                <span class="live-tel-lv">${lvLabel}</span>
                 ${row.gold != null ? `<span class="live-tel-gold">${escapeHtml(row.gold)}g</span>` : ""}
-                <span class="live-tel-hp ${row.hp <= 25 ? "is-low" : ""}">${escapeHtml(row.hp)} HP</span>
+                <span class="live-tel-hp ${hpCls}">${hpLabel}</span>
               </div>
-            `
-          )
+            `;
+          })
           .join("")
       : `<p class="live-empty-muted">Chạy PC Companion Bridge khi vào trận để tự động đồng bộ danh sách 8 nhà trong phòng.</p>`;
 
     // Host live controls (only shown for room creator with host_token)
     const champOptions = (state.champions || [])
       .slice()
-      .sort((a, b) => (a.cost || 1) - (b.cost || 1) || (a.name_vi || a.name).localeCompare(b.name_vi || b.name))
+      .sort((a, b) => (a.cost || 1) - (b.cost || 1) || (a.name_vi || a.name).localeCompare(b.name_vi || b.name, "vi"))
       .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name_vi || c.name)} (${c.cost}v)</option>`)
       .join("");
     const augOptions = (state.augments || [])
-      .slice(0, 260)
+      .slice()
+      .sort((a, b) => (a.name_vi || a.name).localeCompare(b.name_vi || b.name, "vi"))
       .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name_vi || a.name)}${a.tier ? ` (${a.tier})` : ""}</option>`)
       .join("");
     const itemOptions = (state.items || [])
-      .slice(0, 140)
+      .slice()
+      .sort((a, b) => (a.name_vi || a.name).localeCompare(b.name_vi || b.name, "vi"))
       .map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name_vi || it.name)}</option>`)
       .join("");
+    const boardUnitOptions = boardUnitsList
+      .map((u, uIdx) => {
+        const cnt = Math.min(3, (u.items || []).length);
+        return `<option value="${uIdx}">${escapeHtml(u.name || u.champion_id)} ${escapeHtml(u.star || 1)}★ (${cnt}/3 đồ)</option>`;
+      })
+      .join("");
+    const equippedUnitItemsHtml = isHost
+      ? boardUnitsList
+          .flatMap((u, uIdx) =>
+            (u.items || []).slice(0, 3).map((iid, iIdx) => {
+              const itMeta = resolveItem(iid);
+              const itName = (u.item_names || [])[iIdx] || itMeta?.name_vi || itMeta?.name || iid;
+              const itIcons = getEntityIcons(
+                { id: iid, icon_url: (u.item_icons || [])[iIdx] || itMeta?.icon_url, online_icon_url: (u.item_online_icons || [])[iIdx] || itMeta?.online_icon_url },
+                "items",
+                iid
+              );
+              return `
+                <span class="live-bench-item-chip" title="${escapeHtml(u.name || u.champion_id)} · ${escapeHtml(itName)}">
+                  ${itIcons.src ? `<img src="${escapeHtml(itIcons.src)}" alt="${escapeHtml(itName)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(itIcons)}>` : ""}
+                  <span><strong>${escapeHtml(u.name || u.champion_id)}</strong>: ${escapeHtml(itName)}</span>
+                  <button
+                    type="button"
+                    class="live-mini-del"
+                    data-live-remove-unit-item-u="${uIdx}"
+                    data-live-remove-unit-item-i="${iIdx}"
+                    aria-label="Gỡ ${escapeHtml(itName)} khỏi ${escapeHtml(u.name || u.champion_id)}"
+                  >×</button>
+                </span>
+              `;
+            })
+          )
+          .join("")
+      : "";
 
     const hostDockHtml = isHost
       ? `
@@ -24049,7 +24246,7 @@
               </select>
             </label>
             <label>Vòng đấu
-              <input type="text" name="stage_round" value="${escapeHtml(room.stage_round || "2-1")}" placeholder="3-2">
+              <input type="text" name="stage_round" value="${escapeHtml(room.stage_round || "2-1")}" aria-label="Vòng đấu hiện tại">
             </label>
             <label>Máu (HP)
               <input type="number" name="hp" min="0" max="150" value="${escapeHtml(room.hp)}">
@@ -24072,7 +24269,7 @@
               </select>
             </label>
             <label>Ghi chú vòng / Đối thủ
-              <input type="text" name="round_note" placeholder="vd: Roll 30g lên Viego 2★">
+              <input type="text" name="round_note" aria-label="Ghi chú vòng đấu hoặc đối thủ">
             </label>
             <div class="live-host-submit-wrap">
               <button type="submit" class="btn btn-primary">Phát Cập Nhật Vòng Này</button>
@@ -24087,12 +24284,32 @@
                 <option value="2" selected>2★</option>
                 <option value="3">3★</option>
               </select>
-              <select name="item_id" aria-label="Trang bị kèm theo">
-                <option value="">Không kèm đồ</option>
+              <select name="item_id" aria-label="Trang bị ô 1 kèm theo">
+                <option value="">Đồ 1 (tùy chọn)</option>
+                ${itemOptions}
+              </select>
+              <select name="item_id_2" aria-label="Trang bị ô 2 kèm theo">
+                <option value="">Đồ 2 (tùy chọn)</option>
+                ${itemOptions}
+              </select>
+              <select name="item_id_3" aria-label="Trang bị ô 3 kèm theo">
+                <option value="">Đồ 3 (tùy chọn)</option>
                 ${itemOptions}
               </select>
               <button type="submit" class="btn btn-sm">+ Thêm Tướng 4×7</button>
             </form>
+
+            ${
+              boardUnitsList.length
+                ? `
+                  <form id="liveHostEquipItemForm" class="live-mini-form">
+                    <select name="unit_idx" aria-label="Chọn tướng trên bàn cờ để gắn thêm trang bị">${boardUnitOptions}</select>
+                    <select name="equip_item_id" aria-label="Chọn trang bị gắn cho tướng">${itemOptions}</select>
+                    <button type="submit" class="btn btn-sm">+ Gắn Đồ (Tối đa 3)</button>
+                  </form>
+                `
+                : ""
+            }
 
             <form id="liveHostAddAugForm" class="live-mini-form">
               <select name="augment_id" aria-label="Chọn Lõi Công Nghệ vừa lấy">${augOptions}</select>
@@ -24104,6 +24321,16 @@
               <button type="submit" class="btn btn-sm">+ Thêm Mảnh Đồ</button>
             </form>
           </div>
+          ${
+            equippedUnitItemsHtml
+              ? `
+                <div class="live-item-bench-wrap">
+                  <span class="live-bench-lbl">Trang bị đang mang trên bàn cờ (tối đa 3 món/tướng):</span>
+                  <div class="live-bench-items">${equippedUnitItemsHtml}</div>
+                </div>
+              `
+              : ""
+          }
         </section>
       `
       : "";
@@ -24121,7 +24348,11 @@
           <span class="live-meta-pill">Vòng <strong>${escapeHtml(room.stage_round || "1-1")}</strong></span>
           <span class="live-meta-pill">Thời gian <strong>${escapeHtml(room.elapsed_label || "00:00")}</strong></span>
           <span class="live-meta-pill is-ws">${escapeHtml(wsBadge)} · ${escapeHtml(room.viewers_count || 0)} người xem</span>
-          ${room.companion_connected ? `<span class="live-meta-pill is-companion">PC Companion: ${escapeHtml(room.companion_source || "Đã kết nối")}</span>` : ""}
+          ${
+            room.companion_connected
+              ? `<span class="live-meta-pill is-companion">PC Companion: ${escapeHtml(room.companion_source || "Đã kết nối")}</span>`
+              : `<span class="live-meta-pill">Phòng nhập tay · Chưa kết nối PC Companion</span>`
+          }
         </div>
         <div class="live-card-actions">
           <button type="button" class="btn btn-sm" data-copy-live-link="${escapeHtml(room.room_code)}">Sao chép link xem Live</button>
@@ -24130,29 +24361,41 @@
       </div>
 
       <div class="live-vitals-hud" aria-label="Chỉ số trực tiếp trong trận">
-        <div class="live-vital-tile is-hp ${room.hp <= 30 ? "is-danger" : ""}">
+        <div class="live-vital-tile is-hp ${!isPregame && Number(room.hp) <= 30 ? "is-danger" : ""}">
           <span class="live-vital-lbl">Máu Linh Thú</span>
           <strong class="live-vital-val">${escapeHtml(room.hp)} HP</strong>
         </div>
         <div class="live-vital-tile is-gold">
           <span class="live-vital-lbl">Tiền Hiện Có</span>
           <strong class="live-vital-val">${escapeHtml(room.gold)}g</strong>
-          <span class="live-vital-sub">Lãi +${interestGold}g/vòng · Kinh tế ${escapeHtml(ai.econ_grade || "B")}</span>
+          <span class="live-vital-sub">Lãi +${interestGold}g/vòng · Kinh tế ${escapeHtml(ai.econ_grade || (isPregame ? "A" : "B"))}</span>
         </div>
         <div class="live-vital-tile">
           <span class="live-vital-lbl">Cấp &amp; Chuỗi</span>
           <strong class="live-vital-val">Lv.${escapeHtml(room.level)}</strong>
           <span class="live-vital-sub">${room.streak > 0 ? `Chuỗi thắng +${room.streak}` : room.streak < 0 ? `Chuỗi thua ${room.streak}` : "Chưa có chuỗi"}</span>
         </div>
-        <div class="live-vital-tile is-winrate">
-          <span class="live-vital-lbl">Dự Đoán Tỉ Thắng</span>
-          <strong class="live-vital-val">Top 4: ${formatNumber(ai.top4_rate_est ?? 50, 1)}%</strong>
-          <span class="live-vital-sub">Top 1: ${formatNumber(ai.win_rate_est ?? 12.5, 1)}% · Sức mạnh ${escapeHtml(ai.board_power ?? 50)}/100</span>
-        </div>
+        ${
+          isPregame
+            ? `
+              <div class="live-vital-tile">
+                <span class="live-vital-lbl">Dự Đoán Tỉ Thắng</span>
+                <strong class="live-vital-val">Chờ vào trận · 50%</strong>
+                <span class="live-vital-sub">Trung lập (Top 4: 50% · Top 1: 12.5%) · Chưa chấm điểm bàn cờ</span>
+              </div>
+            `
+            : `
+              <div class="live-vital-tile is-winrate">
+                <span class="live-vital-lbl">Dự Đoán Tỉ Thắng</span>
+                <strong class="live-vital-val">Top 4: ${formatNumber(ai.top4_rate_est ?? 50, 1)}%</strong>
+                <span class="live-vital-sub">Top 1: ${formatNumber(ai.win_rate_est ?? 12.5, 1)}% · Sức mạnh ${escapeHtml(ai.board_power ?? 50)}/100</span>
+              </div>
+            `
+        }
         <div class="live-vital-tile">
           <span class="live-vital-lbl">Giá Trị Đội Hình</span>
           <strong class="live-vital-val">${escapeHtml(ai.board_value_gold ?? 0)}g</strong>
-          <span class="live-vital-sub">${escapeHtml(ai.item_tier_summary || "Theo dõi trang bị")}</span>
+          <span class="live-vital-sub">${escapeHtml(ai.item_tier_summary || (isPregame ? "Chờ vào trận" : "Theo dõi trang bị"))}</span>
         </div>
       </div>
 
@@ -26020,12 +26263,42 @@
       }
       const rmUnit = e.target.closest("[data-live-remove-unit]");
       if (rmUnit && state.liveRoomState) {
-        const hexIdx = Number(rmUnit.dataset.liveRemoveUnit);
-        const nextUnits = (state.liveRoomState.board_units || []).filter((u, idx) => {
-          const slot = u.hex_index != null ? Number(u.hex_index) : idx;
-          return slot !== hexIdx;
-        });
-        pushLiveRoomPatch({ board_units: nextUnits }, "Đã bỏ tướng khỏi bàn cờ Live.");
+        const currentUnits = Array.isArray(state.liveRoomState.board_units) ? state.liveRoomState.board_units : [];
+        const rawUnitIdx = rmUnit.dataset.liveRemoveUnitIdx;
+        let targetIdx = rawUnitIdx != null && rawUnitIdx !== "" ? Number(rawUnitIdx) : -1;
+        if (!Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= currentUnits.length) {
+          const hexIdx = Number(rmUnit.dataset.liveRemoveUnit);
+          const slots = resolveLiveBoardUnitSlots(currentUnits);
+          if (Number.isInteger(hexIdx) && hexIdx >= 0 && hexIdx < slots.length && slots[hexIdx]) {
+            targetIdx = slots[hexIdx].unitIdx;
+          }
+        }
+        if (targetIdx >= 0 && targetIdx < currentUnits.length) {
+          const nextUnits = currentUnits.filter((_, idx) => idx !== targetIdx);
+          pushLiveRoomPatch({ board_units: nextUnits }, "Đã bỏ tướng khỏi bàn cờ Live.");
+        }
+        return;
+      }
+      const rmUnitItem = e.target.closest("[data-live-remove-unit-item-u]");
+      if (rmUnitItem && state.liveRoomState) {
+        const uIdx = Number(rmUnitItem.dataset.liveRemoveUnitItemU);
+        const iIdx = Number(rmUnitItem.dataset.liveRemoveUnitItemI);
+        const currentUnits = Array.isArray(state.liveRoomState.board_units) ? state.liveRoomState.board_units : [];
+        if (Number.isInteger(uIdx) && uIdx >= 0 && uIdx < currentUnits.length) {
+          const nextUnits = currentUnits.map((u, idx) => {
+            if (idx !== uIdx) return u;
+            const nextItems = (Array.isArray(u.items) ? u.items : []).filter((_, j) => j !== iIdx);
+            return {
+              champion_id: u.champion_id,
+              name: u.name,
+              cost: u.cost,
+              star: u.star,
+              hex_index: u.hex_index,
+              items: nextItems,
+            };
+          });
+          pushLiveRoomPatch({ board_units: nextUnits }, "Đã gỡ trang bị khỏi tướng.");
+        }
         return;
       }
       const rmAug = e.target.closest("[data-live-remove-aug]");
@@ -26096,11 +26369,18 @@
       if (form.id === "liveHostAddUnitForm") {
         const cid = String(fd.get("champion_id") || "");
         const star = Number(fd.get("star") || 2);
-        const iid = String(fd.get("item_id") || "");
+        const selectedItems = [fd.get("item_id"), fd.get("item_id_2"), fd.get("item_id_3")]
+          .map((v) => String(v || "").trim())
+          .filter(Boolean)
+          .slice(0, 3);
         if (!cid) return;
         const ch = resolveChamp(cid);
         const current = Array.isArray(state.liveRoomState.board_units) ? state.liveRoomState.board_units.slice() : [];
-        const occupied = new Set(current.map((u) => u.hex_index).filter((v) => v != null));
+        const occupiedSlots = resolveLiveBoardUnitSlots(current);
+        const occupied = new Set();
+        occupiedSlots.forEach((slotEntry, slotIdx) => {
+          if (slotEntry) occupied.add(slotIdx);
+        });
         const role = classifyRole(ch);
         const pref =
           role === 0
@@ -26123,9 +26403,46 @@
           cost: ch ? ch.cost : 1,
           star,
           hex_index: hexIdx ?? 0,
-          items: iid ? [iid] : [],
+          items: selectedItems,
         });
-        await pushLiveRoomPatch({ board_units: current }, `Đã thêm ${ch ? ch.name_vi || ch.name : cid} (${star}★) lên bàn cờ Live.`);
+        const patch = { board_units: current };
+        if (["lobby", "matchmaking", "loading"].includes(String(state.liveRoomState.client_phase || ""))) {
+          patch.client_phase = "in_game";
+        }
+        const itemsSuffix = selectedItems.length ? ` · ${selectedItems.length} trang bị` : "";
+        await pushLiveRoomPatch(patch, `Đã thêm ${ch ? ch.name_vi || ch.name : cid} (${star}★${itemsSuffix}) lên bàn cờ Live.`);
+        return;
+      }
+
+      if (form.id === "liveHostEquipItemForm") {
+        const uIdx = Number(fd.get("unit_idx"));
+        const iid = String(fd.get("equip_item_id") || "").trim();
+        const currentUnits = Array.isArray(state.liveRoomState.board_units) ? state.liveRoomState.board_units : [];
+        if (!Number.isInteger(uIdx) || uIdx < 0 || uIdx >= currentUnits.length || !iid) return;
+        const targetUnit = currentUnits[uIdx];
+        const existingItems = Array.isArray(targetUnit.items) ? targetUnit.items.slice(0, 3) : [];
+        if (existingItems.length >= 3) {
+          showSyncToast(`${targetUnit.name || targetUnit.champion_id} đã đủ tối đa 3 trang bị — gỡ bớt 1 món trước khi gắn thêm.`);
+          return;
+        }
+        const it = resolveItem(iid);
+        const nextItems = [...existingItems, it ? it.id : iid].slice(0, 3);
+        const nextUnits = currentUnits.map((u, idx) =>
+          idx !== uIdx
+            ? u
+            : {
+                champion_id: u.champion_id,
+                name: u.name,
+                cost: u.cost,
+                star: u.star,
+                hex_index: u.hex_index,
+                items: nextItems,
+              }
+        );
+        await pushLiveRoomPatch(
+          { board_units: nextUnits },
+          `Đã gắn ${it ? it.name_vi || it.name : iid} cho ${targetUnit.name || targetUnit.champion_id} (${nextItems.length}/3 đồ).`
+        );
         return;
       }
 

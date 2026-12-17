@@ -4861,6 +4861,58 @@ class Round3TraitAndItemTooltipTests(unittest.TestCase):
             self.assertTrue(all(i.get("desc_vi") and i.get("desc_rich") for i in exported))
             self.assertGreaterEqual(sum(1 for i in exported if i.get("stats")), 140)
 
+    def test_player_nfc_riot_id_and_riot_match_end_timestamp(self) -> None:
+        import unicodedata
+        from datetime import datetime, timezone
+        from app.player import _resolve_riot_match_end_time, build_match_detail_response
+
+        nfc_id = unicodedata.normalize("NFC", "TIKTOK BỐGIÀTFT#HEHE")
+        nfd_id = unicodedata.normalize("NFD", "TIKTOK BỐGIÀTFT#HEHE")
+        self.assertEqual(parse_riot_id(nfd_id), parse_riot_id(nfc_id))
+
+        # Match end time uses game_datetime directly and clamps <= now
+        end_ms = int(datetime(2026, 12, 17, 12, 45, 27, tzinfo=timezone.utc).timestamp() * 1000)
+        now_ts = datetime(2026, 12, 17, 12, 55, 27, tzinfo=timezone.utc).timestamp()
+        ended_iso, mins_ago = _resolve_riot_match_end_time(
+            {"game_datetime": end_ms, "game_length": 2220.0},
+            now_sec=now_ts,
+        )
+        self.assertEqual(ended_iso, "2026-12-17T12:45:27Z")
+        self.assertEqual(mins_ago, 10)
+
+        # Match detail focus matching works across NFC vs NFD Riot IDs
+        catalog = _build_synthetic_catalog()
+        raw_match = {
+            "info": {
+                "game_datetime": end_ms,
+                "game_length": 2220.0,
+                "queue_id": 1100,
+                "participants": [
+                    {
+                        "puuid": "p-focus",
+                        "riotIdGameName": unicodedata.normalize("NFC", "TIKTOK BỐGIÀTFT"),
+                        "riotIdTagline": "HEHE",
+                        "placement": 3,
+                        "level": 10,
+                        "last_round": 34,
+                        "units": [],
+                        "traits": [],
+                        "augments": [],
+                    }
+                ],
+            }
+        }
+        detail = build_match_detail_response(
+            "VN2_1675510570",
+            raw_match,
+            [],
+            catalog,
+            region="vn",
+            focus_riot_id=nfd_id,
+        )
+        self.assertEqual(len(detail.participants), 1)
+        self.assertTrue(detail.participants[0].is_focused_player)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
