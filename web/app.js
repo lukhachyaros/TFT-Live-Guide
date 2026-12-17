@@ -1927,48 +1927,271 @@
     return html ? `<span class="kb-icon-strip">${html}</span>` : "";
   }
 
+  function shortenHexBadge(hexHint) {
+    const raw = String(hexHint || "").trim();
+    if (!raw) return "";
+    const compactMap = {
+      "A2 / A6": "A2/A6",
+      "A3 / A5": "A3/A5",
+      "C2 / C6": "C2/C6",
+      "Hàng 2 / Hàng 3": "H2–3",
+      "Hàng 1 góc ngoài": "H1 góc",
+      "Chéo góc Carry địch": "Chéo góc",
+    };
+    return compactMap[raw] || "";
+  }
+
+  const EARLY_ONLY_KB_CHAMPS = new Set([
+    "DA_Elise19",
+    "DA_Kennen19",
+    "DA_Gnar19",
+    "DA_Ashe19",
+    "DA_Samira19",
+    "DA_Qiyana19",
+    "DA_Lucian19",
+  ]);
+
+  function getChampionKbProfile(cid, opts = {}) {
+    const kb = state.knowledgeBase;
+    if (!kb || !cid) return null;
+    const ch = resolveChamp(cid);
+    const canonId = ch ? ch.id : cid;
+    const cName = ch ? champDisplayName(ch) : canonId;
+    const bis = resolveKbChampionBis(kb, canonId);
+    const syn = resolveKbChampSynergy(kb, canonId);
+    const compTraitSet = opts.compTraitSet || null;
+
+    const topFlex = (kb.flex_tanks?.top_flex || []).find(
+      (t) => (resolveChamp(t.champion_id)?.id || t.champion_id) === canonId
+    );
+    const trapTank = (kb.flex_tanks?.traps || []).find(
+      (t) => (resolveChamp(t.champion_id)?.id || t.champion_id) === canonId
+    );
+
+    const posRules = (kb.positioning_rules || []).filter((r) => {
+      if (r.scope === "trait") return false;
+      return (r.champion_ids || []).some((id) => (resolveChamp(id)?.id || id) === canonId);
+    });
+    const primaryPos = posRules[0] || null;
+
+    // Avoid items (deduplicated)
+    const avoidMap = new Map();
+    for (const rawAv of [...(bis?.avoid_items || []), ...(syn?.avoid_items || [])]) {
+      const ref = normalizeKbItemRef(rawAv);
+      if (ref.id && !avoidMap.has(ref.id)) avoidMap.set(ref.id, ref);
+    }
+    const avoidItems = Array.from(avoidMap.values());
+
+    // Special synergy/artifact items (excluding standard items already in Core Items)
+    const specialItems = (syn?.recommended_items || [])
+      .map(normalizeKbItemRef)
+      .filter((it) => it.id && (it.id.includes("Artifact") || it.id.includes("Emblem")));
+
+    const bisItems = (bis?.items || []).map(normalizeKbItemRef).filter((x) => x.id);
+
+    // Unlock rules specifically targeting this champion
+    const directUnlock = (kb.unlock_rules || []).find(
+      (u) => u.champion_id && (resolveChamp(u.champion_id)?.id || u.champion_id) === canonId
+    );
+    const bridgeUnlock = !directUnlock
+      ? (kb.unlock_rules || []).find(
+          (u) =>
+            u.id === "unlock_samira_bridge" &&
+            (u.related_champion_ids || []).some((id) => (resolveChamp(id)?.id || id) === canonId)
+        )
+      : null;
+    const unlockRule = directUnlock || bridgeUnlock || null;
+
+    // Tempo hacks specifically targeting this champion (exclude multi-trait Bonus Gift)
+    const tempoHack = (kb.tempo_hacks || []).find(
+      (th) =>
+        th.id !== "tempo_bonus_gift_synergy" &&
+        (th.champion_ids || []).some((id) => (resolveChamp(id)?.id || id) === canonId)
+    );
+
+    // Augment / Artifact synergies specifically targeting this champion
+    const augSynergies = (kb.augment_artifact_synergies || []).filter((aug) =>
+      (aug.champion_ids || []).some((id) => (resolveChamp(id)?.id || id) === canonId)
+    );
+
+    const badges = [];
+    const bullets = [];
+    const seenBulletNorm = new Set();
+    const pushBullet = (kind, label, text) => {
+      const clean = String(text || "").trim();
+      if (!clean) return;
+      const norm = normalizeText(clean).slice(0, 44);
+      if (seenBulletNorm.has(norm)) return;
+      seenBulletNorm.add(norm);
+      bullets.push({ kind, label, text: clean });
+    };
+
+    const hexHint = primaryPos?.hex_hint || "";
+    if (hexHint) {
+      badges.push({ kind: "hex", text: hexHint });
+    }
+
+    if (trapTank) {
+      const isMundo = canonId === "DA_DrMundo19";
+      badges.push({ kind: "warning", text: isMundo ? "Bẫy 1–2 vòng đầu" : "Bẫy Solo Tank" });
+      const rawTrap = String(trapTank.note || "").replace(/^Bẫy[^:]*:\s*/i, "").trim();
+      const cleanTrap = rawTrap ? rawTrap.charAt(0).toUpperCase() + rawTrap.slice(1) : "";
+      pushBullet("warning", "Lưu ý Tank", cleanTrap);
+    } else if (topFlex) {
+      badges.push({ kind: "synergy", text: "Tank Flex" });
+    }
+
+    if (syn) {
+      badges.push({ kind: "synergy", text: "Cơ chế ẩn" });
+    }
+    if (directUnlock) {
+      badges.push({ kind: "unlock", text: "Mở khóa" });
+    }
+    if (tempoHack && tempoHack.id !== "tempo_qiyana_losestreak") {
+      badges.push({ kind: "info", text: tempoHack.stage ? `Nhịp ${tempoHack.stage}` : "Mẹo nhịp" });
+    }
+
+    // 1. Positioning bullet
+    if (primaryPos) {
+      let posText = primaryPos.tip || "";
+      if (canonId === "DA_Amumu19") {
+        posText = "Xếp hàng 1 góc ngoài làm off-tank choáng tuyến sau (mạnh với Vương Miện / Giáp Tâm Linh).";
+      } else if (canonId === "DA_Elise19") {
+        posText = "Đầu/giữa trận xếp hàng 1 góc ngoài (hợp Lời Thề Hộ Vệ) để choáng thẳng tuyến sau.";
+      } else if (canonId === "DA_Garen19") {
+        posText = "Tank Flex 4g dễ kẹp mọi bài; xếp cùng cánh Đấu Sĩ địch để giảm tốc đánh.";
+      }
+      pushBullet("hex", "Vị trí", posText);
+    }
+
+    // 2. Hidden Mechanic bullet
+    if (syn) {
+      pushBullet("synergy", "Cơ chế", syn.mechanic);
+    }
+
+    // 3. Unlock bullet
+    if (directUnlock) {
+      pushBullet("unlock", "Mở khóa", directUnlock.tip);
+    } else if (bridgeUnlock && (!opts.compChampSet || !opts.compChampSet.has("DA_Samira19"))) {
+      pushBullet("unlock", "Mở khóa", `Kẹp sớm Samira (3 tộc hệ) để mở khóa ${cName} nhanh hơn.`);
+    }
+
+    // 4. Top Flex Tank unique bullet (only when not already covered by positioning)
+    if (topFlex && !primaryPos && !directUnlock) {
+      pushBullet("synergy", "Tank Flex", topFlex.note);
+    }
+
+    // 5. Tempo Hack bullet (skip Qiyana if already covered by syn.mechanic)
+    if (tempoHack && !(tempoHack.id === "tempo_qiyana_losestreak" && syn)) {
+      pushBullet("info", tempoHack.stage ? `Nhịp ${tempoHack.stage}` : "Mẹo", tempoHack.tip);
+    }
+
+    // 6. Key Augment / Artifact synergy bullets (skip ones already covered by syn.mechanic)
+    const skipAugIdsWhenSyn = new Set(["art_jax_universal_holder", "aug_jeweled_lotus_baron"]);
+    for (const aug of augSynergies) {
+      if (syn && skipAugIdsWhenSyn.has(aug.id)) continue;
+      if (syn && canonId === "DA_Gnar19" && aug.id === "art_gamblers_blade_gold") continue;
+      if (bullets.length >= 3) break;
+      const prefix =
+        aug.id === "aug_glass_cannon_yone"
+          ? "Lấy Công Bù Thủ: "
+          : aug.id === "aug_frontline_dash_vayne_lucian"
+            ? "Có Giữ Vững Hàng Ngũ / Tập Chịu Đòn: "
+            : aug.id === "aug_solo_leveling_early"
+              ? "Tôi Thăng Cấp Một Mình: "
+              : aug.id === "aug_cry_woven_jax_kaisa"
+                ? "Giọt Lệ / Ma Thuật Đan Kết → Cuồng Đao + Shojin: "
+                : aug.id === "aug_reforger_pandora_smeech"
+                  ? "Búa Rèn / Pandora cuối trận: "
+                  : aug.id === "art_gamblers_blade_gold"
+                    ? "Kiếm Của Tay Bạc: "
+                    : aug.id === "aug_bard_odd_xp_fix"
+                      ? "Sửa XP lẻ: "
+                      : "";
+      pushBullet(
+        "synergy",
+        aug.kind === "artifact" ? "Tạo Tác" : "Lõi",
+        `${prefix}${aug.tip || aug.title}`
+      );
+    }
+
+    // Check trait-specific avoid notes (e.g., Zeri / Beach Pop avoid BlueBuff, Slayer avoid early AS)
+    const hasUniqueTips = Boolean(
+      badges.length || bullets.length || avoidItems.length || specialItems.length
+    );
+
+    if (!hasUniqueTips) return null;
+
+    // Build concise 1-liner for tooltips & player quick strip
+    const oneLiner =
+      bullets[0]?.text ||
+      (avoidItems.length ? `Tránh ghép: ${avoidItems.map((x) => x.name).join(", ")}.` : bis?.note || "");
+
+    const priority =
+      (trapTank ? 100 : 0) +
+      (avoidItems.length ? 45 : 0) +
+      (syn ? 40 : 0) +
+      (primaryPos ? 35 : 0) +
+      (topFlex ? 25 : 0) +
+      (directUnlock ? 22 : 0) +
+      (tempoHack ? 20 : 0) +
+      (augSynergies.length ? 12 : 0);
+
+    return {
+      champion_id: canonId,
+      champion_name: cName,
+      cost: Number(ch?.cost || bis?.cost || 1),
+      icon_url: ch?.icon_url || bis?.icon_url || "",
+      online_icon_url: ch?.online_icon_url || bis?.online_icon_url || "",
+      hexHint,
+      shortHexBadge: shortenHexBadge(hexHint),
+      tankStatus: trapTank ? "trap" : topFlex ? "top_flex" : "",
+      badges: badges.slice(0, 3),
+      bullets: bullets.slice(0, 3),
+      avoidItems,
+      specialItems,
+      bisItems,
+      oneLiner,
+      priority,
+      hasCoreAvoid: avoidItems.length > 0,
+      hasCompTraitMatch: Boolean(
+        compTraitSet && primaryPos?.trait_ids?.some((tid) => compTraitSet.has(tid))
+      ),
+    };
+  }
+
   function analyzeCompWithKb(comp) {
     const kb = state.knowledgeBase;
     if (!kb || !comp) return null;
 
     const compChampIds = [];
     const compChampSet = new Set();
-    const addChamp = (raw) => {
+    const coreSet = new Set();
+    const mainChampSet = new Set();
+    const addChamp = (raw, isMain = true) => {
       const ch = resolveChamp(raw);
       const cid = ch ? ch.id : raw;
       if (cid && !compChampSet.has(cid)) {
         compChampSet.add(cid);
         compChampIds.push(cid);
       }
+      if (cid && isMain) mainChampSet.add(cid);
     };
-    const coreIds = [];
     for (const rawCid of Object.keys(comp.core_items || {})) {
       const cid = resolveChamp(rawCid)?.id || rawCid;
-      if (cid && !coreIds.includes(cid)) coreIds.push(cid);
-      addChamp(cid);
+      if (cid) coreSet.add(cid);
+      addChamp(cid, true);
     }
-    for (const rawCid of comp.champions || []) addChamp(rawCid);
-    for (const rawCid of comp.early_champions || []) addChamp(rawCid);
+    for (const rawCid of comp.champions || []) addChamp(rawCid, true);
+    for (const rawCid of comp.early_champions || []) addChamp(rawCid, false);
 
     const compTraitSet = new Set();
     for (const tr of comp.traits || []) {
       const canon = resolveTrait(tr.id || tr.name)?.id || tr.id;
       if (canon) compTraitSet.add(canon);
     }
-    const compItemSet = new Set();
-    for (const arr of Object.values(comp.core_items || {})) {
-      for (const rawIt of arr || []) {
-        const canon = resolveItem(rawIt)?.id || rawIt;
-        if (canon) compItemSet.add(canon);
-      }
-    }
-    const compAugSet = new Set();
-    for (const rawAug of comp.augments_suggested || []) {
-      const canon = resolveAugment(rawAug)?.id || rawAug;
-      if (canon) compAugSet.add(canon);
-    }
 
-    // 1. Match Comp Archetype
+    // 1. Match Comp Archetype (compact 1-line win condition)
     const compNameNorm = normalizeText(comp.name || "");
     let bestArchetype = null;
     let bestArchScore = 0;
@@ -1986,7 +2209,7 @@
       }
       for (const cid of arch.key_champion_ids || []) {
         const canon = resolveChamp(cid)?.id || cid;
-        if (compChampSet.has(canon)) score += 2.2;
+        if (mainChampSet.has(canon)) score += 2.2;
       }
       for (const tid of arch.key_trait_ids || []) {
         const canon = resolveTrait(tid)?.id || tid;
@@ -1999,186 +2222,114 @@
     }
     const archetype = bestArchScore >= 3.2 ? bestArchetype : null;
 
-    // 2. Champion BiS & Hidden Mechanics for core & high-cost units
-    const rankedChamps = compChampIds.slice().sort((a, b) => {
-      const aCore = coreIds.includes(a) ? 0 : 1;
-      const bCore = coreIds.includes(b) ? 0 : 1;
-      if (aCore !== bCore) return aCore - bCore;
-      const aSyn = resolveKbChampSynergy(kb, a) ? 0 : 1;
-      const bSyn = resolveKbChampSynergy(kb, b) ? 0 : 1;
-      if (aSyn !== bSyn) return aSyn - bSyn;
-      return (resolveChamp(b)?.cost || 1) - (resolveChamp(a)?.cost || 1);
-    });
+    // 2. Per-Champion Unified Cards (ONLY champions in this comp that have meaningful KB tips)
+    const championCards = [];
+    const hexBadgeByChamp = new Map();
+    const profileByChamp = new Map();
+    let hasTopFlexTank = false;
+    let hasTrapTank = false;
 
-    const championGuides = [];
-    for (const cid of rankedChamps) {
-      if (championGuides.length >= 6) break;
-      const bis = resolveKbChampionBis(kb, cid);
-      const syn = resolveKbChampSynergy(kb, cid);
-      if (!bis && !syn) continue;
-      const ch = resolveChamp(cid);
-      const bisItems = (bis?.items || syn?.recommended_items || []).map(normalizeKbItemRef).filter((x) => x.id);
-      const altItems = (bis?.alt_items || []).map(normalizeKbItemRef).filter((x) => x.id);
-      const avoidMap = new Map();
-      for (const rawAv of [...(bis?.avoid_items || []), ...(syn?.avoid_items || [])]) {
-        const ref = normalizeKbItemRef(rawAv);
-        if (ref.id && !avoidMap.has(ref.id)) avoidMap.set(ref.id, ref);
+    for (const cid of compChampIds) {
+      const prof = getChampionKbProfile(cid, { compChampSet, compTraitSet });
+      if (!prof) continue;
+      profileByChamp.set(cid, prof);
+      if (prof.shortHexBadge) hexBadgeByChamp.set(cid, { short: prof.shortHexBadge, full: prof.hexHint });
+      if (mainChampSet.has(cid)) {
+        if (prof.tankStatus === "top_flex") hasTopFlexTank = true;
+        if (prof.tankStatus === "trap") hasTrapTank = true;
       }
-      championGuides.push({
-        champion_id: cid,
-        champion_name: bis?.champion_name || syn?.champion_name || (ch ? champDisplayName(ch) : cid),
-        cost: Number(bis?.cost || syn?.cost || ch?.cost || 1),
-        role: bis?.role || (coreIds.includes(cid) ? "Chủ lực" : ""),
-        icon_url: bis?.icon_url || syn?.icon_url || ch?.icon_url || "",
-        online_icon_url: bis?.online_icon_url || syn?.online_icon_url || ch?.online_icon_url || "",
-        items: bisItems,
-        alt_items: altItems,
-        avoid_items: Array.from(avoidMap.values()),
-        note: bis?.note || "",
-        mechanic: syn?.mechanic || "",
-        is_core: coreIds.includes(cid),
+      const isCore = coreSet.has(cid);
+      const isEarlyOnly = !mainChampSet.has(cid);
+      // For early-only units, only include true early-stage tip holders (avoid injecting unrelated late-game carry guides)
+      if (isEarlyOnly && !EARLY_ONLY_KB_CHAMPS.has(cid)) continue;
+      championCards.push({
+        ...prof,
+        bullets: isEarlyOnly ? prof.bullets.slice(0, 1) : prof.bullets,
+        specialItems: isEarlyOnly ? [] : prof.specialItems,
+        isCore,
+        isEarlyOnly,
+        sortScore: (isEarlyOnly ? -30 : 0) + (isCore ? 35 : 0) + prof.priority + prof.cost * 2,
       });
     }
+    championCards.sort((a, b) => b.sortScore - a.sortScore);
 
-    // 3. Positioning Rules & Counter Positioning
-    const positioningRules = [];
-    const seenPos = new Set();
-    for (const rule of kb.positioning_rules || []) {
-      const champHits = (rule.champion_ids || []).filter((id) => compChampSet.has(resolveChamp(id)?.id || id));
-      const traitHits = (rule.trait_ids || []).filter((id) => compTraitSet.has(resolveTrait(id)?.id || id));
-      if (!champHits.length && !traitHits.length) continue;
-      const key = rule.id || rule.title;
-      if (seenPos.has(key)) continue;
-      seenPos.add(key);
-      positioningRules.push({
-        ...rule,
-        priority: champHits.length * 3 + traitHits.length,
-      });
-    }
-    positioningRules.sort((a, b) => b.priority - a.priority);
-
-    const counterRules = (kb.counter_positioning || []).slice(0, 4);
-
-    // 4. Unlock, Tempo, Augment/Artifact, Flex Tank & Item Rules
-    const tacticalNotes = [];
-    const seenTac = new Set();
-    const pushTac = (id, category, badge, severity, title, tip, icons, fallbackRefs = null) => {
-      if (seenTac.has(id) || tacticalNotes.length >= 10) return;
-      seenTac.add(id);
-      tacticalNotes.push({ id, category, badge, severity, title, tip, icons, fallbackRefs });
+    // 3. Compact Trait-Level / Comp-Level Notes (ONLY non-champ-specific rules, max 3)
+    const traitNotes = [];
+    const seenTraitNotes = new Set();
+    const pushTraitNote = (id, severity, badge, text, icons = []) => {
+      if (seenTraitNotes.has(id) || traitNotes.length >= 3) return;
+      seenTraitNotes.add(id);
+      traitNotes.push({ id, severity, badge, text, icons });
     };
 
-    for (const rule of kb.item_rules || []) {
-      const cHit = (rule.champion_ids || []).some((id) => compChampSet.has(resolveChamp(id)?.id || id));
-      const tHit = (rule.trait_ids || []).some((id) => compTraitSet.has(resolveTrait(id)?.id || id));
-      const iHit = (rule.item_ids || []).some((id) => compItemSet.has(resolveItem(id)?.id || id));
-      if (cHit || tHit || (iHit && (rule.champion_ids || []).length === 0 && (rule.trait_ids || []).length === 0)) {
-        const sev = rule.severity === "danger" || rule.severity === "high" ? "danger" : rule.severity === "warning" ? "warning" : "info";
-        pushTac(
-          `ir:${rule.id}`,
-          "item_rule",
-          sev === "danger" ? "Lưu ý Đồ" : "Meta Trang Bị",
-          sev,
-          rule.title,
-          rule.action || rule.condition || "",
-          rule.icons,
-          rule
-        );
-      }
+    if (compTraitSet.has("DA_Mosher19")) {
+      pushTraitNote(
+        "trait_slayer_as",
+        "warning",
+        "Đồ Tể",
+        "Tránh ghép sớm Cuồng Đao / Bùa Đỏ (tộc đã tự cộng Tốc Đánh) — ưu tiên Huyết Kiếm, Quyền Năng Khổng Lồ, Sterak.",
+        buildKbIconsFromRefs([], ["DA_GuinsoosRageblade", "DA_RedBuff"], ["DA_Mosher19"], [], 3)
+      );
+    }
+    if (compTraitSet.has("DA_OceanSong19")) {
+      pushTraitNote(
+        "trait_beachpop_bb",
+        "warning",
+        "Beach Pop",
+        "Ưu tiên Ngọn Giáo Shojin hơn Bùa Xanh (Beach Pop tự cộng năng lượng).",
+        buildKbIconsFromRefs([], ["DA_SpearOfShojin"], ["DA_OceanSong19"], [], 2)
+      );
+    }
+    if (compTraitSet.has("DA_Trickshot19")) {
+      pushTraitNote(
+        "trait_trickshot_pos",
+        "hex",
+        "Xạ Thuật Sư",
+        "Xếp chủ lực Xạ Thuật Sư cùng cánh Carry địch để đạn nảy lan vào góc tuyến sau.",
+        buildKbIconsFromRefs([], [], ["DA_Trickshot19"], [], 2)
+      );
+    }
+    const bonusGiftTraits = ["DA_GlitterBomb19", "DA_IonicSpark19", "DA_MissFortune19_UniqueTrait", "DA_Collab19"];
+    if (bonusGiftTraits.some((tid) => compTraitSet.has(tid)) || mainChampSet.has("DA_Seraphine19_Indie")) {
+      pushTraitNote(
+        "trait_bonus_gift",
+        "synergy",
+        "Lõi Quà Tặng Thêm",
+        "Cộng hưởng cực lớn với bài này — ưu tiên chọn nếu xuất hiện ở 2-1 / 3-2 / 4-2.",
+        buildKbIconsFromRefs([], [], [], ["DA_BonusGift"], 2)
+      );
     }
 
-    for (const u of kb.unlock_rules || []) {
-      const mainCid = resolveChamp(u.champion_id)?.id || u.champion_id;
-      const hit =
-        (mainCid && compChampSet.has(mainCid)) ||
-        (u.related_champion_ids || []).some((id) => compChampSet.has(resolveChamp(id)?.id || id)) ||
-        (u.related_trait_ids || []).some((id) => compTraitSet.has(resolveTrait(id)?.id || id));
-      if (hit) {
-        const uIcons = mainCid ? [normalizeKbChampRef(u)] : buildKbIconsFromRefs(u.related_champion_ids, [], u.related_trait_ids);
-        pushTac(`ul:${u.id}`, "unlock", "Mở Khóa", "unlock", u.title || `Mở khóa ${u.champion_name || ""}`, u.tip, uIcons.map((x) => ({ ...x, kind: "champions" })), {
-          champion_ids: [u.champion_id, ...(u.related_champion_ids || [])].filter(Boolean),
-          trait_ids: u.related_trait_ids,
-        });
-      }
+    // 4. Flex Tank suggestion strip (only when comp has a Trap Tank OR no Top Flex Tank)
+    const suggestedFlexTanks =
+      hasTrapTank || !hasTopFlexTank
+        ? (kb.flex_tanks?.top_flex || [])
+            .filter((t) => !mainChampSet.has(resolveChamp(t.champion_id)?.id || t.champion_id))
+            .map((t) => ({ ...normalizeKbChampRef(t), note: t.note || "" }))
+        : [];
+
+    // 5. Late-game 4 Counters (rendered inside collapsible compact accordion; contextual highlight for Manager/SoloTank comps)
+    const counterRules = (kb.counter_positioning || []).slice(0, 4);
+    let counterHintTag = "";
+    if (compTraitSet.has("DA_Manager19")) {
+      counterHintTag = "Chú ý né góc Ô Quản Lý";
+    } else if (compTraitSet.has("DA_Prodigy19") || mainChampSet.has("DA_Ekko19")) {
+      counterHintTag = "Gặp Viego/Smeech: tránh Solo Tank";
     }
 
-    for (const th of kb.tempo_hacks || []) {
-      const cHit = (th.champion_ids || []).some((id) => compChampSet.has(resolveChamp(id)?.id || id));
-      const tHit = (th.trait_ids || []).some((id) => compTraitSet.has(resolveTrait(id)?.id || id));
-      if (cHit || tHit) {
-        pushTac(
-          `th:${th.id}`,
-          "tempo",
-          th.stage ? `Nhịp ${th.stage}` : "Nhịp Độ",
-          "info",
-          th.title,
-          th.tip,
-          th.icons,
-          th
-        );
-      }
-    }
-
-    for (const aug of kb.augment_artifact_synergies || []) {
-      const cHit = (aug.champion_ids || []).some((id) => compChampSet.has(resolveChamp(id)?.id || id));
-      const tHit = (aug.trait_ids || []).some((id) => compTraitSet.has(resolveTrait(id)?.id || id));
-      const iHit = (aug.item_ids || []).some((id) => compItemSet.has(resolveItem(id)?.id || id));
-      const aHit = (aug.augment_ids || []).some((id) => compAugSet.has(resolveAugment(id)?.id || id));
-      if (cHit || tHit || iHit || aHit) {
-        pushTac(
-          `aug:${aug.id}`,
-          "augment",
-          aug.kind === "artifact" ? "Tạo Tác" : "Lõi Nâng Cấp",
-          "synergy",
-          aug.title,
-          aug.tip,
-          aug.icons,
-          aug
-        );
-      }
-    }
-
-    for (const trap of kb.flex_tanks?.traps || []) {
-      const cid = resolveChamp(trap.champion_id)?.id || trap.champion_id;
-      if (cid && compChampSet.has(cid)) {
-        pushTac(
-          `trap:${cid}`,
-          "flex_tank_trap",
-          "Cảnh Báo Tank",
-          "warning",
-          `${trap.champion_name || champDisplayName(cid)} — Lưu ý Tank`,
-          trap.note,
-          [{ kind: "champions", ...normalizeKbChampRef(trap) }]
-        );
-      }
-    }
-
-    for (const ft of kb.flex_tanks?.top_flex || []) {
-      const cid = resolveChamp(ft.champion_id)?.id || ft.champion_id;
-      if (cid && compChampSet.has(cid)) {
-        pushTac(
-          `ft:${cid}`,
-          "flex_tank",
-          "Top 5 Tank Flex",
-          "synergy",
-          `${ft.champion_name || champDisplayName(cid)} — Tank Flex Chuẩn`,
-          ft.note,
-          [{ kind: "champions", ...normalizeKbChampRef(ft) }]
-        );
-      }
-    }
-
-    const hasAnything = Boolean(
-      archetype || championGuides.length || positioningRules.length || tacticalNotes.length
-    );
+    const hasAnything = Boolean(archetype || championCards.length || traitNotes.length || counterRules.length);
     if (!hasAnything) return null;
 
     return {
       archetype,
-      championGuides,
-      positioningRules: positioningRules.slice(0, 8),
+      championCards,
+      traitNotes,
+      suggestedFlexTanks,
+      hasTrapTank,
       counterRules,
-      tacticalNotes,
+      counterHintTag,
+      hexBadgeByChamp,
+      profileByChamp,
     };
   }
 
@@ -3147,6 +3298,28 @@
       }
     }
 
+    const kbProf = getChampionKbProfile(champ.id);
+    const kbFooterHtml = kbProf
+      ? (() => {
+          const badgeHtml = (kbProf.badges || [])
+            .slice(0, 2)
+            .map(
+              (b) =>
+                `<span class="${b.kind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(b.kind)}`}">${escapeHtml(b.text)}</span>`
+            )
+            .join("");
+          const avoidTxt = (kbProf.avoidItems || []).length
+            ? ` · Tránh: ${kbProf.avoidItems.map((it) => it.name).join(", ")}`
+            : "";
+          return `
+            <div class="tt-kb-footer">
+              <div class="tt-kb-badges">${badgeHtml}</div>
+              <p class="tt-kb-line">${escapeHtml(kbProf.oneLiner)}${escapeHtml(avoidTxt)}</p>
+            </div>
+          `;
+        })()
+      : "";
+
     dom.champTooltip.innerHTML = `
       <div class="tt-head">
         <div class="tt-head-left">
@@ -3175,6 +3348,7 @@
         </div>
         <p class="tt-skill-desc">${escapeHtml(skill.desc || "Chưa có mô tả kỹ năng.")}</p>
       </div>
+      ${kbFooterHtml}
     `;
     dom.champTooltip.hidden = false;
 
@@ -3563,18 +3737,38 @@
           const avgCls = Number.isFinite(avgVal) && avgVal <= 4.25 ? "ta-stat-v is-good" : "ta-stat-v";
 
           const expandHtml = isExpanded
-            ? `
-              <div class="ta-expand-body">
-                <div class="ta-expand-box">
-                  <h4 class="ta-expand-title">Cách đánh &amp; Đầu trận</h4>
-                  <p class="ta-expand-text">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
-                </div>
-                <div class="ta-expand-box">
-                  <h4 class="ta-expand-title">Lõi nâng cấp gợi ý</h4>
-                  <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 6)}</div>
-                </div>
-              </div>
-            `
+            ? (() => {
+                const kbQuick = analyzeCompWithKb(comp);
+                const champPills = (kbQuick?.championCards || [])
+                  .filter((c) => !c.isEarlyOnly)
+                  .slice(0, 4)
+                  .map((c) => {
+                    const b = c.badges[0];
+                    const tagTxt = b ? b.text : c.avoidItems.length ? `Tránh ${c.avoidItems[0].name}` : "";
+                    const tagCls = b ? (b.kind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(b.kind)}`) : "kb-tip-badge kb-badge-danger";
+                    return `
+                      <span class="ta-kb-pill" data-champ-id="${escapeHtml(c.champion_id)}" title="${escapeHtml(c.champion_name)}: ${escapeHtml(c.oneLiner)}">
+                        ${renderKbIconImg({ id: c.champion_id, name: c.champion_name, cost: c.cost, icon_url: c.icon_url, online_icon_url: c.online_icon_url }, "champions", 20)}
+                        <strong>${escapeHtml(c.champion_name)}</strong>
+                        ${tagTxt ? `<span class="${tagCls}">${escapeHtml(tagTxt)}</span>` : ""}
+                      </span>
+                    `;
+                  })
+                  .join("");
+                return `
+                  <div class="ta-expand-body">
+                    <div class="ta-expand-box">
+                      <h4 class="ta-expand-title">Cách đánh &amp; Đầu trận</h4>
+                      <p class="ta-expand-text">${escapeHtml(comp.early_game || "Giữ máu bằng khung tướng 2 sao rẻ tiền cầm tạm trang bị cho chủ lực.")}</p>
+                      ${champPills ? `<div class="ta-kb-pills-row">${champPills}</div>` : ""}
+                    </div>
+                    <div class="ta-expand-box">
+                      <h4 class="ta-expand-title">Lõi nâng cấp gợi ý</h4>
+                      <div class="modal-augments-grid">${buildCompAugmentChipsHtml(comp, 6)}</div>
+                    </div>
+                  </div>
+                `;
+              })()
             : "";
 
           return `
@@ -3685,7 +3879,7 @@
     dom.tierListContainer.innerHTML = groupsHtml.join("");
   }
 
-  function renderStaticHexBoardHtml(comp) {
+  function renderStaticHexBoardHtml(comp, kbData = null) {
     const slots = buildCompPreviewPositions(comp);
     const rowsHtml = [];
     for (let r = 0; r < BOARD_ROWS; r += 1) {
@@ -3702,8 +3896,13 @@
           cellClasses.push("is-occupied", costClass(champ.cost));
           const name = champDisplayName(champ);
           const icons = getEntityIcons(champ, "champions", champ.id);
+          const hexInfo = kbData?.hexBadgeByChamp?.get(champ.id) || null;
+          const titleText = hexInfo
+            ? `${name} (${champ.cost} vàng) · Xếp ô: ${hexInfo.full}`
+            : `${name} (${champ.cost} vàng)`;
           inner = `
-            <div class="static-hex-unit" data-champ-id="${escapeHtml(champ.id)}" title="${escapeHtml(name)} (${champ.cost} vàng)">
+            <div class="static-hex-unit" data-champ-id="${escapeHtml(champ.id)}" title="${escapeHtml(titleText)}">
+              ${hexInfo ? `<span class="hex-kb-tag">${escapeHtml(hexInfo.short)}</span>` : ""}
               <img
                 src="${escapeHtml(icons.src)}"
                 alt="${escapeHtml(name)}"
@@ -3761,6 +3960,7 @@
     const playstyle = inferCompPlaystyle(comp);
     const compPatch = comp.patch || getCurrentPatchLabel();
     const tierKey = normalizeCompTier(comp.tier);
+    const kbData = analyzeCompWithKb(comp);
 
     const traitsHtml = (comp.traits || [])
       .map((tr) => {
@@ -3796,8 +3996,10 @@
       ? coreEntries
           .map(([cid, itemIds]) => {
             const champ = resolveChamp(cid);
+            const canonId = champ ? champ.id : cid;
             const cName = champ ? champDisplayName(champ) : cid;
             const cIcons = getEntityIcons(champ, "champions", cid);
+            const cProf = kbData?.profileByChamp?.get(canonId) || null;
             const itemsListHtml = (itemIds || [])
               .map((iid) => {
                 const it = resolveItem(iid);
@@ -3843,8 +4045,29 @@
               })
               .join("");
 
+            const headTagHtml = cProf?.hexHint
+              ? `<span class="kb-hex-badge" title="Xếp ô: ${escapeHtml(cProf.hexHint)}">${escapeHtml(cProf.shortHexBadge || cProf.hexHint)}</span>`
+              : cProf?.tankStatus === "trap"
+                ? `<span class="kb-tip-badge kb-badge-warning">${escapeHtml(cProf.badges[0]?.text || "Bẫy Tank")}</span>`
+                : "";
+
+            const inlineAvoidHtml = cProf?.avoidItems?.length
+              ? `
+                <div class="core-avoid-strip">
+                  <span class="kb-avoid-label">Tránh:</span>
+                  ${cProf.avoidItems
+                    .slice(0, 3)
+                    .map(
+                      (it) =>
+                        `<span class="kb-avoid-chip" title="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 16)}<span>${escapeHtml(it.name)}</span></span>`
+                    )
+                    .join("")}
+                </div>
+              `
+              : "";
+
             return `
-              <div class="core-item-champ">
+              <div class="core-item-champ" data-champ-id="${escapeHtml(canonId)}">
                 <div class="core-item-champ-head">
                   <img
                     class="${costClass(champ?.cost || 1)}"
@@ -3857,8 +4080,10 @@
                     ${onlineAttrs(cIcons)}
                   >
                   <strong>${escapeHtml(cName)}</strong>
+                  ${headTagHtml}
                 </div>
                 <div class="core-item-list">${itemsListHtml || '<span class="panel-meta">Linh hoạt</span>'}</div>
+                ${inlineAvoidHtml}
               </div>
             `;
           })
@@ -3871,7 +4096,7 @@
         const cName = champ ? champDisplayName(champ) : cid;
         const cIcons = getEntityIcons(champ, "champions", cid);
         return `
-          <span class="early-unit-pill">
+          <span class="early-unit-pill" data-champ-id="${escapeHtml(champ?.id || cid)}">
             <img
               src="${escapeHtml(cIcons.src)}"
               alt="${escapeHtml(cName)}"
@@ -3981,7 +4206,7 @@
         <div class="comp-detail-col">
           <section class="comp-detail-card" aria-label="Sơ đồ xếp vị trí đội hình 4x7">
             <h3 class="modal-section-title">Sơ đồ xếp vị trí (Positioning 4×7)</h3>
-            ${renderStaticHexBoardHtml(comp)}
+            ${renderStaticHexBoardHtml(comp, kbData)}
           </section>
 
           <section class="comp-detail-card" aria-label="Lộ trình lên cấp theo vòng đấu">
@@ -4021,105 +4246,145 @@
         </div>
       </div>
 
-      ${renderCompKbSectionHtml(comp)}
+      ${renderCompKbSectionHtml(comp, kbData)}
 
       ${relatedHtml}
     `;
   }
 
-  function renderCompKbSectionHtml(comp) {
-    const kbData = analyzeCompWithKb(comp);
+  function renderCompKbSectionHtml(comp, precomputedKbData = null) {
+    const kbData = precomputedKbData || analyzeCompWithKb(comp);
     if (!kbData) return "";
 
     const arch = kbData.archetype;
-    const archHtml = arch
+    const archSummaryHtml = arch?.win_condition
       ? `
-        <div class="kb-archetype-callout">
-          <div class="kb-archetype-head">
-            <div class="kb-archetype-title-wrap">
-              <span class="kb-tip-badge kb-badge-info">Khung Bài Mùa 19</span>
-              <strong class="kb-archetype-name">${escapeHtml(arch.name)}</strong>
-            </div>
-            ${renderKbIconsStrip(arch.icons, 24, 6, { champion_ids: arch.key_champion_ids, trait_ids: arch.key_trait_ids })}
-          </div>
-          ${arch.carries_and_tanks ? `<p class="kb-arch-line"><strong>Chủ lực &amp; Tank:</strong> ${escapeHtml(arch.carries_and_tanks)}</p>` : ""}
-          ${arch.strategy ? `<p class="kb-arch-line"><strong>Chiến thuật vận hành:</strong> ${escapeHtml(arch.strategy)}</p>` : ""}
-          ${arch.win_condition ? `<p class="kb-arch-win"><strong>Điều kiện thắng (Win Condition):</strong> ${escapeHtml(arch.win_condition)}</p>` : ""}
+        <div class="kb-arch-compact">
+          <span class="kb-tip-badge kb-badge-info">${escapeHtml(arch.name)}</span>
+          <span class="kb-arch-win-inline"><strong>Điều kiện thắng:</strong> ${escapeHtml(arch.win_condition)}</span>
         </div>
       `
       : "";
 
-    const bisCardsHtml = kbData.championGuides.length
+    const champCardsHtml = kbData.championCards.length
       ? `
-        <div class="kb-subsection">
-          <h4 class="kb-sub-heading">Trang Bị Chuẩn (BiS) &amp; Cơ Chế Ẩn Tướng Trong Bài</h4>
-          <div class="kb-bis-grid">
-            ${kbData.championGuides
-              .map((g) => {
-                const champImg = renderKbIconImg(
-                  { id: g.champion_id, name: g.champion_name, cost: g.cost, icon_url: g.icon_url, online_icon_url: g.online_icon_url },
-                  "champions",
-                  28
-                );
-                const bisItemsHtml = (g.items || [])
-                  .slice(0, 4)
-                  .map((it) => `<span class="kb-item-pill" title="${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 24)}<span>${escapeHtml(it.name)}</span></span>`)
-                  .join("");
-                const altItemsHtml = (g.alt_items || [])
-                  .slice(0, 3)
-                  .map((it) => `<span class="kb-item-pill is-alt" title="Đồ thay thế: ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 20)}<span>${escapeHtml(it.name)}</span></span>`)
-                  .join("");
-                const avoidHtml = (g.avoid_items || []).length
+        <div class="kb-champ-notes-grid">
+          ${kbData.championCards
+            .map((c) => {
+              const cardCls =
+                c.tankStatus === "trap"
+                  ? "is-trap"
+                  : c.tankStatus === "top_flex"
+                    ? "is-flex"
+                    : c.badges.some((b) => b.kind === "hex")
+                      ? "is-hex"
+                      : "is-synergy";
+              const champImg = renderKbIconImg(
+                { id: c.champion_id, name: c.champion_name, cost: c.cost, icon_url: c.icon_url, online_icon_url: c.online_icon_url },
+                "champions",
+                28
+              );
+              const badgesHtml = (c.badges || [])
+                .map(
+                  (b) =>
+                    `<span class="${b.kind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(b.kind)}`}">${escapeHtml(b.text)}</span>`
+                )
+                .join("");
+
+              const avoidRowHtml =
+                !c.isCore && c.avoidItems.length
                   ? `
-                    <div class="kb-avoid-row">
-                      <span class="kb-avoid-label">Tránh ghép:</span>
-                      ${g.avoid_items
+                    <div class="kb-avoid-row is-tight">
+                      <span class="kb-avoid-label">Tránh:</span>
+                      ${c.avoidItems
                         .slice(0, 3)
-                        .map((it) => `<span class="kb-avoid-chip" title="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 20)}<span>${escapeHtml(it.name)}</span></span>`)
+                        .map(
+                          (it) =>
+                            `<span class="kb-avoid-chip" title="Tránh ghép ${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 16)}<span>${escapeHtml(it.name)}</span></span>`
+                        )
                         .join("")}
                     </div>
                   `
                   : "";
-                return `
-                  <div class="kb-bis-card${g.mechanic ? " has-mechanic" : ""}">
-                    <div class="kb-bis-card-head">
-                      ${champImg}
-                      <div class="kb-bis-champ-meta">
-                        <strong>${escapeHtml(g.champion_name)}</strong>
-                        ${g.role ? `<span class="kb-role-tag">${escapeHtml(g.role)}</span>` : ""}
-                      </div>
-                      ${g.mechanic ? '<span class="kb-tip-badge kb-badge-synergy">Cơ Chế Ẩn</span>' : ""}
-                    </div>
-                    ${bisItemsHtml ? `<div class="kb-items-row">${bisItemsHtml}</div>` : ""}
-                    ${altItemsHtml ? `<div class="kb-alt-row"><span class="kb-alt-label">Thay thế:</span>${altItemsHtml}</div>` : ""}
-                    ${avoidHtml}
-                    ${g.mechanic ? `<p class="kb-bis-mechanic">${escapeHtml(g.mechanic)}</p>` : ""}
-                    ${g.note ? `<p class="kb-bis-note">${escapeHtml(g.note)}</p>` : ""}
+
+              const specialRowHtml = c.specialItems.length
+                ? `
+                  <div class="kb-special-items-row">
+                    <span class="kb-alt-label">Hợp Tạo Tác / Ấn:</span>
+                    ${c.specialItems
+                      .slice(0, 5)
+                      .map((it) => renderKbIconImg(it, "items", 20))
+                      .join("")}
                   </div>
-                `;
-              })
-              .join("")}
-          </div>
+                `
+                : "";
+
+              const bulletsHtml = c.bullets.length
+                ? `
+                  <ul class="kb-champ-bullets">
+                    ${c.bullets
+                      .map(
+                        (bl) =>
+                          `<li>${c.bullets.length > 1 ? `<strong>${escapeHtml(bl.label)}:</strong> ` : ""}${escapeHtml(bl.text)}</li>`
+                      )
+                      .join("")}
+                  </ul>
+                `
+                : "";
+
+              return `
+                <article class="kb-champ-note-card ${cardCls}" data-champ-id="${escapeHtml(c.champion_id)}">
+                  <div class="kb-champ-note-head">
+                    ${champImg}
+                    <div class="kb-champ-note-title">
+                      <div class="kb-champ-name-row">
+                        <strong>${escapeHtml(c.champion_name)}</strong>
+                        ${c.isEarlyOnly ? '<span class="kb-early-tag">Đầu trận</span>' : ""}
+                      </div>
+                      ${badgesHtml ? `<div class="kb-champ-badges">${badgesHtml}</div>` : ""}
+                    </div>
+                  </div>
+                  ${avoidRowHtml}
+                  ${specialRowHtml}
+                  ${bulletsHtml}
+                </article>
+              `;
+            })
+            .join("")}
         </div>
       `
       : "";
 
-    const posRulesHtml = kbData.positioningRules.length
+    const traitNotesHtml = kbData.traitNotes.length
       ? `
-        <div class="kb-pos-col">
-          <h4 class="kb-sub-heading">Xếp Bài Chuẩn Theo Ô (Mùa 19)</h4>
-          <div class="kb-rule-list">
-            ${kbData.positioningRules
+        <div class="kb-trait-notes-list">
+          ${kbData.traitNotes
+            .map(
+              (tn) => `
+                <div class="kb-trait-note-row is-${escapeHtml(tn.severity)}">
+                  <span class="${tn.severity === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(tn.severity)}`}">${escapeHtml(tn.badge)}</span>
+                  ${renderKbIconsStrip(tn.icons, 18, 3)}
+                  <span>${escapeHtml(tn.text)}</span>
+                </div>
+              `
+            )
+            .join("")}
+        </div>
+      `
+      : "";
+
+    const flexStripHtml = kbData.suggestedFlexTanks.length
+      ? `
+        <div class="kb-flex-strip${kbData.hasTrapTank ? " is-warn" : ""}">
+          <span class="kb-flex-strip-label">${kbData.hasTrapTank ? "Nên kẹp cùng Tank Flex:" : "Tank Flex có thể kẹp thêm:"}</span>
+          <div class="kb-flex-strip-pills">
+            ${kbData.suggestedFlexTanks
               .map(
-                (r) => `
-                  <div class="kb-rule-row">
-                    <div class="kb-rule-head">
-                      ${r.hex_hint ? `<span class="kb-hex-badge">${escapeHtml(r.hex_hint)}</span>` : '<span class="kb-tip-badge kb-badge-hex">Vị Trí</span>'}
-                      ${renderKbIconsStrip(r.icons, 20, 4, r)}
-                      <strong>${escapeHtml(r.title)}</strong>
-                    </div>
-                    <p class="kb-rule-tip">${escapeHtml(r.tip)}</p>
-                  </div>
+                (t) => `
+                  <span class="kb-flex-champ-pill" data-champ-id="${escapeHtml(t.id)}" title="${escapeHtml(t.name)} — ${escapeHtml(t.note)}">
+                    ${renderKbIconImg(t, "champions", 20)}
+                    <span>${escapeHtml(t.name)}</span>
+                  </span>
                 `
               )
               .join("")}
@@ -4128,19 +4393,33 @@
       `
       : "";
 
-    const counterRulesHtml = kbData.counterRules.length
+    const counterAccordionHtml = kbData.counterRules.length
       ? `
-        <div class="kb-pos-col">
-          <h4 class="kb-sub-heading">Khắc Chế Cuối Trận (Counter-Positioning)</h4>
-          <div class="kb-rule-list">
+        <details class="kb-counter-accordion">
+          <summary class="kb-counter-summary">
+            <span class="kb-counter-summary-left">
+              <span class="kb-counter-caret" aria-hidden="true">▸</span>
+              <strong>Khắc chế cuối trận (${kbData.counterRules.length} tình huống)</strong>
+              ${
+                kbData.counterHintTag
+                  ? `<span class="kb-tip-badge kb-badge-warning">${escapeHtml(kbData.counterHintTag)}</span>`
+                  : ""
+              }
+            </span>
+            <span class="kb-counter-summary-icons">
+              ${buildKbIconsFromRefs(["DA_Viego19", "DA_Locke19", "DA_Draven19", "DA_Syndra19"], [], [], [], 4)
+                .map((ic) => renderKbIconImg(ic, "champions", 18))
+                .join("")}
+            </span>
+          </summary>
+          <div class="kb-counter-grid">
             ${kbData.counterRules
               .map(
                 (c) => `
-                  <div class="kb-rule-row is-counter">
+                  <div class="kb-counter-card">
                     <div class="kb-rule-head">
-                      <span class="kb-tip-badge kb-badge-warning">Khắc Chế</span>
-                      ${renderKbIconsStrip(c.icons, 20, 4, c)}
-                      <strong>${escapeHtml(c.against)}</strong>
+                      ${renderKbIconsStrip(c.icons, 18, 3, c)}
+                      <strong>vs ${escapeHtml(c.against)}</strong>
                     </div>
                     <p class="kb-rule-tip">${escapeHtml(c.tip)}</p>
                   </div>
@@ -4148,52 +4427,21 @@
               )
               .join("")}
           </div>
-        </div>
-      `
-      : "";
-
-    const posAndCounterHtml =
-      posRulesHtml || counterRulesHtml
-        ? `<div class="kb-subsection kb-pos-counter-grid">${posRulesHtml}${counterRulesHtml}</div>`
-        : "";
-
-    const tacticalHtml = kbData.tacticalNotes.length
-      ? `
-        <div class="kb-subsection">
-          <h4 class="kb-sub-heading">Mẹo Mở Khóa, Nhịp Độ, Lõi &amp; Tank Flex</h4>
-          <div class="kb-tactical-grid">
-            ${kbData.tacticalNotes
-              .map(
-                (t) => `
-                  <div class="kb-tactical-card kb-tac-${escapeHtml(t.severity)}">
-                    <div class="kb-tactical-head">
-                      <span class="kb-tip-badge kb-badge-${escapeHtml(t.severity)}">${escapeHtml(t.badge)}</span>
-                      ${renderKbIconsStrip(t.icons, 20, 4, t.fallbackRefs)}
-                      <strong>${escapeHtml(t.title)}</strong>
-                    </div>
-                    <p class="kb-tactical-tip">${escapeHtml(t.tip)}</p>
-                  </div>
-                `
-              )
-              .join("")}
-          </div>
-        </div>
+        </details>
       `
       : "";
 
     return `
-      <section class="comp-detail-card comp-kb-section" aria-label="Phân tích chuyên sâu AI Mùa 19">
+      <section class="comp-detail-card comp-kb-section is-compact" aria-label="Mẹo xếp bài và cơ chế theo từng tướng">
         <div class="kb-section-header">
-          <div>
-            <h3 class="modal-section-title">Phân Tích Chuyên Sâu AI · Cẩm Nang Mùa 19</h3>
-            <p class="kb-section-sub">Tổng hợp BiS chuẩn, cơ chế ẩn trang bị, tọa độ xếp bài chuẩn ô và mẹo vận hành chuyên biệt cho đội hình này.</p>
-          </div>
+          <h3 class="modal-section-title">Mẹo Theo Từng Tướng &amp; Vận Hành</h3>
           <span class="patch-pill">${escapeHtml(state.knowledgeBase?.set_name_vi || "Mùa 19")}</span>
         </div>
-        ${archHtml}
-        ${bisCardsHtml}
-        ${posAndCounterHtml}
-        ${tacticalHtml}
+        ${archSummaryHtml}
+        ${champCardsHtml}
+        ${traitNotesHtml}
+        ${flexStripHtml}
+        ${counterAccordionHtml}
       </section>
     `;
   }
@@ -9245,11 +9493,11 @@
       }
     });
     dom.tierListContainer.addEventListener("mouseover", (e) => {
-      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id], .ta-kb-pill[data-champ-id]");
       if (unitTile) showChampionTooltip(unitTile.dataset.champId, unitTile);
     });
     dom.tierListContainer.addEventListener("mouseout", (e) => {
-      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id]");
+      const unitTile = e.target.closest(".ta-unit-tile[data-champ-id], .ta-kb-pill[data-champ-id]");
       if (unitTile && !unitTile.contains(e.relatedTarget)) hideChampionTooltip();
     });
   }
@@ -9269,11 +9517,11 @@
   }
   if (dom.compDetailContent) {
     dom.compDetailContent.addEventListener("mouseover", (e) => {
-      const unit = e.target.closest(".static-hex-unit[data-champ-id]");
+      const unit = e.target.closest(".static-hex-unit[data-champ-id], .kb-flex-champ-pill[data-champ-id], .early-unit-pill[data-champ-id]");
       if (unit) showChampionTooltip(unit.dataset.champId, unit);
     });
     dom.compDetailContent.addEventListener("mouseout", (e) => {
-      const unit = e.target.closest(".static-hex-unit[data-champ-id]");
+      const unit = e.target.closest(".static-hex-unit[data-champ-id], .kb-flex-champ-pill[data-champ-id], .early-unit-pill[data-champ-id]");
       if (unit && !unit.contains(e.relatedTarget)) hideChampionTooltip();
     });
   }
@@ -11258,14 +11506,13 @@
         .map(normalizeKbItemRef)
         .filter((x) => x.id);
       const avoidIds = new Set(avoidItemsList.map((x) => x.id));
+      const kbCarryProf = getChampionKbProfile(ch.id);
       const kbCarryNote =
+        kbCarryProf?.oneLiner ||
         bis.kb_note ||
-        [
-          resolveKbChampSynergy(state.knowledgeBase, ch.id)?.mechanic,
-          resolveKbChampionBis(state.knowledgeBase, ch.id)?.note,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+        resolveKbChampSynergy(state.knowledgeBase, ch.id)?.mechanic ||
+        resolveKbChampionBis(state.knowledgeBase, ch.id)?.note ||
+        "";
 
       const playerBuiltHtml = (bis.player_items || [])
         .map((it) => {
@@ -11457,7 +11704,7 @@
             <span>Giáo Án AI Coaching &amp; Minh Hoạ Cách Chơi / Xoay Bài (Flex)</span>
             <span class="panel-meta">${escapeHtml(p.coach_method || "AI Coach 5 Trục")}</span>
           </h3>
-          <p class="ai-playbook-intro">Giải thích minh bạch cách AI chấm 5 trục trên biểu đồ Radar, phân tích phổ lối chơi Flex của bạn và sơ đồ quyết định xoay bài trực quan theo đồ &amp; Ấn.</p>
+          <p class="ai-playbook-intro">Giải thích điểm Radar 5 trục, phổ lối chơi Flex, kiểm định đồ Mùa 19 và hướng xoay bài.</p>
         </div>
       </div>
 
@@ -11550,65 +11797,47 @@
           </div>
         </div>
       `
-      : '<p class="panel-meta">Chưa có dữ liệu trang bị trận đấu Mùa 19 — xem bảng xếp hạng trang bị chuẩn bên dưới để khởi đầu tối ưu.</p>';
+      : '<p class="panel-meta">Chưa có dữ liệu trang bị Mùa 19 — ưu tiên slam đồ bậc S (Quỷ Thư, Bùa Xanh, Thú Tượng, Vương Miện).</p>';
 
     const antiHealCls = totalGames >= 3 ? (antiHealPct >= 50 ? "is-ok" : antiHealPct < 40 ? "is-warn" : "") : "";
     const antiHealPillHtml =
       totalGames > 0
-        ? `<span class="kb-antiheal-pill ${antiHealCls}">Giảm Hồi Máu: <strong>${antiHealGames}/${totalGames} trận (${antiHealPct}%)</strong></span>`
-        : `<span class="kb-antiheal-pill">Mục tiêu Giảm Hồi Máu: <strong>≥ 50% số trận</strong></span>`;
+        ? `<span class="kb-antiheal-pill ${antiHealCls}">Giảm Hồi Máu: <strong>${antiHealGames}/${totalGames} (${antiHealPct}%)</strong></span>`
+        : `<span class="kb-antiheal-pill">Mục tiêu Giảm Hồi Máu: <strong>≥ 50%</strong></span>`;
 
-    const renderAuditAlert = (entry, fallbackSev) => {
-      if (!entry) return "";
-      const isStr = typeof entry === "string";
-      const rawSev = isStr ? fallbackSev : String(entry.severity || fallbackSev).toLowerCase();
-      const sev = rawSev === "critical" || rawSev === "danger" ? "danger" : rawSev === "warning" ? "warning" : "synergy";
-      const title = isStr ? "" : entry.title || "";
-      const detail = isStr ? entry : entry.detail || entry.tip || entry.message || "";
-      const iconsHtml = !isStr && Array.isArray(entry.icons) ? renderKbIconsStrip(entry.icons, 20, 4) : "";
-      const badgeText = sev === "danger" ? "Cảnh Báo Cao" : sev === "warning" ? "Cần Cải Thiện" : "Điểm Mạnh";
-      return `
-        <div class="kb-audit-alert kb-alert-${sev}">
-          <div class="kb-audit-alert-head">
-            <span class="kb-tip-badge kb-badge-${sev}">${badgeText}</span>
-            ${iconsHtml}
-            ${title ? `<strong>${escapeHtml(title)}</strong>` : ""}
+    // Show at most 3 high-signal alerts (prioritize real match warnings, fill with strengths)
+    const prioritizedAlerts = [
+      ...(audit.warnings || []).slice(0, 2).map((w) => ({ entry: w, fb: "warning" })),
+      ...(audit.highlights || []).slice(0, 2).map((h) => ({ entry: h, fb: "synergy" })),
+    ].slice(0, 3);
+
+    const alertsHtml = prioritizedAlerts
+      .map(({ entry, fb }) => {
+        if (!entry) return "";
+        const isStr = typeof entry === "string";
+        const rawSev = isStr ? fb : String(entry.severity || fb).toLowerCase();
+        const sev = rawSev === "critical" || rawSev === "danger" ? "danger" : rawSev === "warning" ? "warning" : "synergy";
+        const title = isStr ? "" : entry.title || "";
+        const detail = isStr ? entry : entry.detail || entry.tip || entry.message || "";
+        const iconsHtml = !isStr && Array.isArray(entry.icons) ? renderKbIconsStrip(entry.icons, 20, 3) : "";
+        const badgeText = sev === "danger" ? "Cần Tránh" : sev === "warning" ? "Lưu Ý" : "Điểm Mạnh";
+        return `
+          <div class="kb-audit-alert kb-alert-${sev}">
+            <div class="kb-audit-alert-head">
+              <span class="kb-tip-badge kb-badge-${sev}">${badgeText}</span>
+              ${iconsHtml}
+              ${title ? `<strong>${escapeHtml(title)}</strong>` : ""}
+            </div>
+            ${detail ? `<p class="kb-audit-alert-body">${escapeHtml(detail)}</p>` : ""}
           </div>
-          ${detail ? `<p class="kb-audit-alert-body">${escapeHtml(detail)}</p>` : ""}
-        </div>
-      `;
-    };
+        `;
+      })
+      .join("");
 
-    const alertsHtml = [
-      ...(audit.warnings || []).map((w) => renderAuditAlert(w, "warning")),
-      ...(audit.highlights || []).map((h) => renderAuditAlert(h, "synergy")),
-    ].join("");
-
-    // Expandable Set 19 Item Tier List (S/A/B/C) & Core Meta Changes Reference
+    // Compact collapsible Set 19 Item Tier List (icon + name pills, full note on hover)
     let itemRefPanelHtml = "";
-    if (kb && (kb.item_meta_changes?.length || kb.item_tier_list)) {
+    if (kb && kb.item_tier_list) {
       const expanded = Boolean(state.kbItemRefExpanded);
-      const changesHtml = expanded
-        ? (kb.item_meta_changes || [])
-            .map((ch) => {
-              const ref = normalizeKbItemRef(ch);
-              return `
-                <div class="kb-change-card">
-                  <div class="kb-change-head">
-                    ${renderKbIconImg(ref, "items", 28)}
-                    <div class="kb-change-meta">
-                      <strong>${escapeHtml(ref.name)}</strong>
-                      ${ch.role_hint ? `<span class="kb-role-tag">${escapeHtml(ch.role_hint)}</span>` : ""}
-                    </div>
-                    ${ch.verdict ? `<span class="kb-tip-badge kb-badge-info">${escapeHtml(ch.verdict)}</span>` : ""}
-                  </div>
-                  <p class="kb-change-summary">${escapeHtml(ch.summary || "")}</p>
-                </div>
-              `;
-            })
-            .join("")
-        : "";
-
       const tierRowsHtml = expanded
         ? ["S", "A", "B", "C"]
             .map((tier) => {
@@ -11618,20 +11847,17 @@
                 .map((raw) => {
                   const it = normalizeKbItemRef(raw);
                   return `
-                    <div class="kb-ref-item-chip" title="${escapeHtml(it.name)}${it.note ? " — " + escapeHtml(it.note) : ""}">
-                      ${renderKbIconImg(it, "items", 24)}
-                      <div class="kb-ref-item-text">
-                        <strong>${escapeHtml(it.name)}</strong>
-                        ${it.note ? `<span>${escapeHtml(it.note)}</span>` : ""}
-                      </div>
-                    </div>
+                    <span class="kb-ref-item-pill" title="${escapeHtml(it.name)}${it.note ? " — " + escapeHtml(it.note) : ""}">
+                      ${renderKbIconImg(it, "items", 20)}
+                      <span>${escapeHtml(it.name)}</span>
+                    </span>
                   `;
                 })
                 .join("");
               return `
-                <div class="kb-tierlist-row">
+                <div class="kb-tierlist-row is-compact">
                   <span class="kb-tierlist-emblem is-tier-${tier.toLowerCase()}">${tier}</span>
-                  <div class="kb-tierlist-items">${chips}</div>
+                  <div class="kb-tierlist-pills">${chips}</div>
                 </div>
               `;
             })
@@ -11647,296 +11873,127 @@
             aria-expanded="${expanded ? "true" : "false"}"
             aria-controls="kbItemRefPanel"
           >
-            <span>${expanded ? "▾ Ẩn" : "▸ Xem"} Bảng Xếp Hạng Trang Bị Mùa 19 (S/A/B/C) &amp; Thay Đổi Cốt Lõi</span>
+            <span>${expanded ? "▾ Ẩn" : "▸ Xem nhanh"} Bảng Trang Bị Mùa 19 (S / A / B / C)</span>
           </button>
           <div id="kbItemRefPanel" class="kb-item-ref-panel"${expanded ? "" : " hidden"}>
-            ${
-              changesHtml
-                ? `
-                  <div class="kb-ref-subblock">
-                    <h5 class="kb-ref-subtitle">Thay Đổi Trang Bị Cốt Lõi Mùa 19</h5>
-                    <div class="kb-changes-grid">${changesHtml}</div>
-                  </div>
-                `
-                : ""
-            }
-            ${
-              tierRowsHtml
-                ? `
-                  <div class="kb-ref-subblock">
-                    <h5 class="kb-ref-subtitle">Bảng Xếp Hạng Trang Bị Mùa 19 (S / A / B / C)</h5>
-                    <div class="kb-tierlist-rows">${tierRowsHtml}</div>
-                  </div>
-                `
-                : ""
-            }
+            <p class="panel-meta" style="margin:0;">Di chuột vào từng trang bị để xem ghi chú chi tiết.</p>
+            <div class="kb-tierlist-rows">${tierRowsHtml}</div>
           </div>
         </div>
       `;
     }
 
-    // Block 2: Champion BiS & Hidden Mechanics for player's top played units
-    const bisGuides = Array.isArray(kbInsights?.champion_bis_guides) ? kbInsights.champion_bis_guides : [];
-    const bisGuidesHtml = bisGuides.length
+    // Curated Quick Notes for Player's Top Played Champions ONLY (max 3 compact 1-line rows)
+    const quickNotes = [];
+    const seenQuickChamp = new Set();
+    const flexTankNotes = kbInsights?.flex_tank_notes || {};
+
+    // 1. Detected Tank Trap in match history (only if actually triggered)
+    for (const trap of flexTankNotes.detected_traps || []) {
+      if (quickNotes.length >= 3) break;
+      const cid = resolveChamp(trap.champion_id || trap.id)?.id || trap.champion_id || trap.id;
+      if (!cid || seenQuickChamp.has(cid)) continue;
+      seenQuickChamp.add(cid);
+      const prof = getChampionKbProfile(cid);
+      quickNotes.push({
+        cid,
+        name: trap.champion_name || prof?.champion_name || champDisplayName(cid),
+        cost: trap.cost || prof?.cost || 4,
+        icon_url: trap.icon_url || prof?.icon_url || "",
+        online_icon_url: trap.online_icon_url || prof?.online_icon_url || "",
+        badge: cid === "DA_DrMundo19" ? "Bẫy 1–2 vòng đầu" : "Bẫy Solo Tank",
+        badgeKind: "warning",
+        text: prof?.oneLiner || trap.note || "",
+      });
+    }
+
+    // 2. Top played champions with crisp hex / mechanic / avoid notes
+    const candidateChamps = [];
+    if (p.top_carry?.id) candidateChamps.push(p.top_carry.id);
+    for (const mp of p.most_played?.champions || []) {
+      if (mp?.id) candidateChamps.push(mp.id);
+    }
+    for (const rawCid of candidateChamps) {
+      if (quickNotes.length >= 3) break;
+      const cid = resolveChamp(rawCid)?.id || rawCid;
+      if (!cid || seenQuickChamp.has(cid)) continue;
+      const prof = getChampionKbProfile(cid);
+      if (!prof || !prof.oneLiner) continue;
+      seenQuickChamp.add(cid);
+      const primaryBadge = prof.badges[0] || { kind: "info", text: "Mẹo Mùa 19" };
+      quickNotes.push({
+        cid,
+        name: prof.champion_name,
+        cost: prof.cost,
+        icon_url: prof.icon_url,
+        online_icon_url: prof.online_icon_url,
+        badge: primaryBadge.text,
+        badgeKind: primaryBadge.kind,
+        text: prof.oneLiner,
+      });
+    }
+
+    // Starter fallback (0 games): only 2 ultra-short highlights
+    if (!quickNotes.length && totalGames === 0) {
+      for (const cid of ["DA_Sona19", "DA_Alistar19"]) {
+        const prof = getChampionKbProfile(cid);
+        if (!prof) continue;
+        const primaryBadge = prof.badges[0] || { kind: "info", text: "Lưu ý" };
+        quickNotes.push({
+          cid,
+          name: prof.champion_name,
+          cost: prof.cost,
+          icon_url: prof.icon_url,
+          online_icon_url: prof.online_icon_url,
+          badge: primaryBadge.text,
+          badgeKind: primaryBadge.kind,
+          text: prof.oneLiner,
+        });
+      }
+    }
+
+    const quickNotesHtml = quickNotes.length
       ? `
-        <div class="kb-subsection">
-          <h5 class="kb-sub-heading">2. BiS Chuẩn &amp; Cơ Chế Ẩn Cho Tướng Tủ</h5>
-          <div class="kb-bis-grid">
-            ${bisGuides
-              .slice(0, 6)
-              .map((g) => {
-                const cid = g.champion_id || g.id;
-                const cName = g.champion_name || g.name || champDisplayName(cid);
-                const bisItems = (g.items || []).map(normalizeKbItemRef).filter((x) => x.id);
-                const altItems = (g.alt_items || []).map(normalizeKbItemRef).filter((x) => x.id);
-                const avoidItems = (g.avoid_items || []).map(normalizeKbItemRef).filter((x) => x.id);
-                const metaLine = [
-                  g.role || "",
-                  g.games ? `${g.games} trận` : "",
-                  g.avg_placement ? `TB ${formatNumber(g.avg_placement, 2)}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                return `
-                  <div class="kb-bis-card${g.mechanic ? " has-mechanic" : ""}">
-                    <div class="kb-bis-card-head">
-                      ${renderKbIconImg({ id: cid, name: cName, cost: g.cost, icon_url: g.icon_url, online_icon_url: g.online_icon_url }, "champions", 28)}
-                      <div class="kb-bis-champ-meta">
-                        <strong>${escapeHtml(cName)}</strong>
-                        ${metaLine ? `<span class="kb-role-tag">${escapeHtml(metaLine)}</span>` : ""}
-                      </div>
-                      ${g.mechanic ? '<span class="kb-tip-badge kb-badge-synergy">Cơ Chế Ẩn</span>' : ""}
-                    </div>
-                    ${
-                      bisItems.length
-                        ? `<div class="kb-items-row">${bisItems
-                            .slice(0, 4)
-                            .map((it) => `<span class="kb-item-pill" title="${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 24)}<span>${escapeHtml(it.name)}</span></span>`)
-                            .join("")}</div>`
-                        : ""
-                    }
-                    ${
-                      altItems.length
-                        ? `<div class="kb-alt-row"><span class="kb-alt-label">Thay thế:</span>${altItems
-                            .slice(0, 3)
-                            .map((it) => `<span class="kb-item-pill is-alt" title="${escapeHtml(it.name)}">${renderKbIconImg(it, "items", 20)}<span>${escapeHtml(it.name)}</span></span>`)
-                            .join("")}</div>`
-                        : ""
-                    }
-                    ${
-                      avoidItems.length
-                        ? `<div class="kb-avoid-row"><span class="kb-avoid-label">Tránh:</span>${avoidItems
-                            .slice(0, 3)
-                            .map((it) => `<span class="kb-avoid-chip">${renderKbIconImg(it, "items", 20)}<span>${escapeHtml(it.name)}</span></span>`)
-                            .join("")}</div>`
-                        : ""
-                    }
-                    ${g.mechanic ? `<p class="kb-bis-mechanic">${escapeHtml(g.mechanic)}</p>` : ""}
-                    ${g.note ? `<p class="kb-bis-note">${escapeHtml(g.note)}</p>` : ""}
+        <div class="kb-player-quick-box">
+          <div class="kb-player-quick-head">
+            <span class="ai-bis-col-lbl">Lưu ý nhanh theo tướng bạn hay chơi</span>
+            <a href="${escapeHtml(routeHref("/tier-list"))}" data-route="/tier-list" class="kb-quick-more-link">
+              Xem xếp bài &amp; Tank Flex theo từng đội hình →
+            </a>
+          </div>
+          <div class="kb-player-quick-list">
+            ${quickNotes
+              .map(
+                (q) => `
+                  <div class="kb-quick-row is-${escapeHtml(q.badgeKind)}" data-champ-id="${escapeHtml(q.cid)}">
+                    ${renderKbIconImg({ id: q.cid, name: q.name, cost: q.cost, icon_url: q.icon_url, online_icon_url: q.online_icon_url }, "champions", 22)}
+                    <strong class="kb-quick-name">${escapeHtml(q.name)}</strong>
+                    <span class="${q.badgeKind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(q.badgeKind)}`}">${escapeHtml(q.badge)}</span>
+                    <span class="kb-quick-text">${escapeHtml(q.text)}</span>
                   </div>
-                `;
-              })
+                `
+              )
               .join("")}
           </div>
         </div>
       `
       : "";
 
-    // Block 3: Positioning Checklist & Late-Game Counters
-    const posList = Array.isArray(kbInsights?.positioning_checklist) ? kbInsights.positioning_checklist : [];
-    const counterList = Array.isArray(kbInsights?.counter_positioning)
-      ? kbInsights.counter_positioning
-      : (kb?.counter_positioning || []).slice(0, 4);
-
-    const posChecklistHtml =
-      posList.length || counterList.length
-        ? `
-          <div class="kb-subsection">
-            <h5 class="kb-sub-heading">3. Checklist Xếp Bài Theo Tướng Tủ &amp; 4 Khắc Chế Cuối Trận</h5>
-            <div class="kb-pos-counter-grid">
-              <div class="kb-pos-col">
-                <span class="ai-bis-col-lbl">Tọa độ xếp bài chuẩn cho tướng bạn hay chơi</span>
-                <div class="kb-rule-list">
-                  ${posList
-                    .slice(0, 6)
-                    .map(
-                      (r) => `
-                        <div class="kb-rule-row">
-                          <div class="kb-rule-head">
-                            ${r.hex_hint ? `<span class="kb-hex-badge">${escapeHtml(r.hex_hint)}</span>` : '<span class="kb-tip-badge kb-badge-hex">Vị Trí</span>'}
-                            ${renderKbIconsStrip(r.icons, 20, 4, r)}
-                            <strong>${escapeHtml(r.title || "")}</strong>
-                          </div>
-                          <p class="kb-rule-tip">${escapeHtml(r.tip || "")}</p>
-                        </div>
-                      `
-                    )
-                    .join("")}
-                </div>
-              </div>
-              <div class="kb-pos-col">
-                <span class="ai-bis-col-lbl">4 tình huống khắc chế cuối trận bắt buộc nhớ</span>
-                <div class="kb-rule-list">
-                  ${counterList
-                    .slice(0, 4)
-                    .map(
-                      (c) => `
-                        <div class="kb-rule-row is-counter">
-                          <div class="kb-rule-head">
-                            <span class="kb-tip-badge kb-badge-warning">Khắc Chế</span>
-                            ${renderKbIconsStrip(c.icons, 20, 4, c)}
-                            <strong>${escapeHtml(c.against || c.title || "")}</strong>
-                          </div>
-                          <p class="kb-rule-tip">${escapeHtml(c.tip || "")}</p>
-                        </div>
-                      `
-                    )
-                    .join("")}
-                </div>
-              </div>
-            </div>
-          </div>
-        `
-        : "";
-
-    // Block 4: Unlock, Tempo, Augment & Flex Tank Verdict
-    const tempoTips = Array.isArray(kbInsights?.tempo_and_unlock_tips) ? kbInsights.tempo_and_unlock_tips : [];
-    const flexTankNotes = kbInsights?.flex_tank_notes || {};
-    const topFlexTanks = Array.isArray(flexTankNotes.top_flex)
-      ? flexTankNotes.top_flex
-      : kb?.flex_tanks?.top_flex || [];
-    const trapTanks = Array.isArray(flexTankNotes.traps) ? flexTankNotes.traps : kb?.flex_tanks?.traps || [];
-    const detectedTrapSet = new Set(
-      (flexTankNotes.detected_traps || flexTankNotes.player_traps_used || []).map((t) =>
-        typeof t === "string" ? normalizeText(t) : normalizeText(t.champion_name || t.champion_id || t.id || "")
-      )
-    );
-
-    const tempoCardsHtml = tempoTips.length
-      ? `
-        <div class="kb-tactical-grid">
-          ${tempoTips
-            .slice(0, 6)
-            .map((t) => {
-              const kind = String(t.kind || t.category || "tempo").toLowerCase();
-              const sev = kind === "unlock" ? "unlock" : kind === "augment" || kind === "artifact" ? "synergy" : "info";
-              const badge =
-                t.badge ||
-                (kind === "unlock"
-                  ? "Mở Khóa"
-                  : kind === "artifact"
-                    ? "Tạo Tác"
-                    : kind === "augment"
-                      ? "Lõi Nâng Cấp"
-                      : t.stage
-                        ? `Nhịp ${t.stage}`
-                        : "Nhịp Độ");
-              return `
-                <div class="kb-tactical-card kb-tac-${sev}">
-                  <div class="kb-tactical-head">
-                    <span class="kb-tip-badge kb-badge-${sev}">${escapeHtml(badge)}</span>
-                    ${renderKbIconsStrip(t.icons, 20, 4, t.fallbackRefs || t)}
-                    <strong>${escapeHtml(t.title || "")}</strong>
-                  </div>
-                  <p class="kb-tactical-tip">${escapeHtml(t.tip || t.detail || "")}</p>
-                </div>
-              `;
-            })
-            .join("")}
-        </div>
-      `
-      : "";
-
-    const flexTankGridHtml =
-      topFlexTanks.length || trapTanks.length
-        ? `
-          <div class="kb-flex-tanks-grid">
-            <div class="kb-tank-box is-top">
-              <div class="kb-tank-box-head">
-                <span class="kb-tip-badge kb-badge-synergy">Top 5 Tank Flex</span>
-                <strong>Chống chịu đa dụng khỏe nhất Mùa 19</strong>
-              </div>
-              <div class="kb-tank-list">
-                ${topFlexTanks
-                  .map((raw) => {
-                    const t = normalizeKbChampRef(raw);
-                    return `
-                      <div class="kb-tank-row">
-                        ${renderKbIconImg(t, "champions", 24)}
-                        <div>
-                          <strong>${escapeHtml(t.name)}</strong>
-                          <span>${escapeHtml(raw.note || t.note || "")}</span>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join("")}
-              </div>
-            </div>
-            <div class="kb-tank-box is-trap">
-              <div class="kb-tank-box-head">
-                <span class="kb-tip-badge kb-badge-warning">Bẫy Tank Cần Tránh</span>
-                <strong>Không dùng làm Tank đơn thiếu tích lũy</strong>
-              </div>
-              <div class="kb-tank-list">
-                ${trapTanks
-                  .map((raw) => {
-                    const t = normalizeKbChampRef(raw);
-                    const isUsed =
-                      raw.played ||
-                      detectedTrapSet.has(normalizeText(t.name)) ||
-                      detectedTrapSet.has(normalizeText(t.id));
-                    return `
-                      <div class="kb-tank-row${isUsed ? " is-detected" : ""}">
-                        ${renderKbIconImg(t, "champions", 24)}
-                        <div>
-                          <strong>${escapeHtml(t.name)}${isUsed ? ' <span class="kb-detected-pill">Có trong lịch sử</span>' : ""}</strong>
-                          <span>${escapeHtml(raw.note || t.note || "")}</span>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join("")}
-              </div>
-            </div>
-          </div>
-        `
-        : "";
-
-    const tempoAndFlexHtml =
-      tempoCardsHtml || flexTankGridHtml
-        ? `
-          <div class="kb-subsection">
-            <h5 class="kb-sub-heading">4. Mẹo Mở Khóa, Nhịp Độ, Lõi &amp; Tank Flex Cá Nhân Hoá</h5>
-            ${tempoCardsHtml}
-            ${flexTankGridHtml}
-          </div>
-        `
-        : "";
-
     return `
-      <div class="ai-block ai-kb-block">
-        <div class="kb-playbook-banner">
-          <div>
-            <h4 class="ai-sub-title">Cẩm Nang AI Mùa 19 Cá Nhân Hoá</h4>
-            <p class="panel-meta">${escapeHtml(kbInsights?.summary || "Đánh giá lịch sử trận đấu theo Cẩm Nang Meta Mùa 19.")}</p>
-          </div>
-          <span class="player-tag-pill is-accent">${escapeHtml(kb?.set_name_vi || "Mùa 19")}</span>
-        </div>
-
-        <div class="kb-item-audit-card">
+      <div class="ai-block ai-kb-block is-compact">
+        <div class="kb-item-audit-card is-compact">
           <div class="kb-item-audit-head">
-            <h5 class="kb-sub-heading">1. Kiểm Định Trang Bị Meta Mùa 19</h5>
+            <div>
+              <h4 class="ai-sub-title">Kiểm Định Trang Bị &amp; Mẹo Nhanh Mùa 19</h4>
+              <p class="panel-meta">${escapeHtml(kbInsights?.summary || "Đánh giá nhanh trang bị theo Meta Mùa 19.")}</p>
+            </div>
             ${antiHealPillHtml}
           </div>
           ${tierBarHtml}
           ${alertsHtml ? `<div class="kb-audit-alerts">${alertsHtml}</div>` : ""}
+          ${quickNotesHtml}
           ${itemRefPanelHtml}
         </div>
-
-        ${bisGuidesHtml}
-        ${posChecklistHtml}
-        ${tempoAndFlexHtml}
       </div>
     `;
   }

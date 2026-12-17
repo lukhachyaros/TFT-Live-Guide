@@ -7829,6 +7829,497 @@ a.btn {
   vertical-align: middle;
 }
 
+/* Compact Hex Coordinate Tag on Static Comp Board */
+.hex-kb-tag {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(11, 14, 20, 0.92);
+  border: 1px solid var(--cost-6);
+  color: #E0F7FA;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  letter-spacing: 0.01em;
+}
+
+.core-item-champ-head {
+  flex-wrap: wrap;
+}
+
+/* Inline Avoid Strip inside Core Items card */
+.core-avoid-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(251, 113, 133, 0.45);
+}
+
+/* Compact KB Footer inside Champion Hover Tooltip */
+.tt-kb-footer {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tt-kb-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.tt-kb-line {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+/* Tier List Quick-Expand Per-Champion Pills */
+.ta-kb-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.ta-kb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: default;
+}
+
+.ta-kb-pill strong {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+/* Compact Per-Champion Comp Guide Section */
+.comp-kb-section.is-compact {
+  gap: var(--space-3);
+}
+
+.kb-arch-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-accent-tint);
+  border-left: 3px solid var(--accent);
+}
+
+.kb-arch-win-inline {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.kb-arch-win-inline strong {
+  color: var(--status-ok);
+}
+
+.kb-champ-notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 9px;
+}
+
+.kb-champ-note-card {
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-champ-note-card.is-trap {
+  background: var(--bg-warn-tint);
+  border-left-color: var(--status-warn);
+}
+
+.kb-champ-note-card.is-flex {
+  border-left-color: var(--status-ok);
+}
+
+.kb-champ-note-card.is-hex {
+  border-left-color: var(--cost-6);
+}
+
+.kb-champ-note-card.is-synergy {
+  border-left-color: var(--accent);
+}
+
+.kb-champ-note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-champ-note-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kb-champ-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kb-champ-name-row strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.kb-early-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.kb-champ-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kb-avoid-row.is-tight {
+  padding: 4px 7px;
+  gap: 4px;
+}
+
+.kb-special-items-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.kb-champ-bullets {
+  margin: 0;
+  padding-left: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+
+.kb-champ-bullets strong {
+  color: var(--text-primary);
+}
+
+/* Compact Trait Notes & Flex Tank Suggestion Strip */
+.kb-trait-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-trait-note-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.kb-trait-note-row.is-warning {
+  background: var(--bg-warn-tint);
+  border-left-color: var(--status-warn);
+  color: var(--text-primary);
+}
+
+.kb-trait-note-row.is-hex {
+  border-left-color: var(--cost-6);
+}
+
+.kb-trait-note-row.is-synergy {
+  background: var(--bg-ok-tint);
+  border-left-color: var(--status-ok);
+}
+
+.kb-flex-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.kb-flex-strip.is-warn {
+  background: var(--bg-warn-tint);
+  border-color: var(--status-warn);
+}
+
+.kb-flex-strip-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.kb-flex-strip-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kb-flex-champ-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: default;
+  transition: border-color var(--dur-fast) ease;
+}
+
+.kb-flex-champ-pill:hover {
+  border-color: var(--status-ok);
+}
+
+/* Collapsible Late-Game 4-Counter Accordion */
+.kb-counter-accordion {
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.kb-counter-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  user-select: none;
+  transition: background-color var(--dur-fast) ease;
+}
+
+.kb-counter-summary::-webkit-details-marker {
+  display: none;
+}
+
+.kb-counter-summary:hover {
+  background: var(--bg-elevated);
+}
+
+.kb-counter-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.kb-counter-caret {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--text-secondary);
+  transition: transform 180ms var(--ease-out-expo);
+}
+
+.kb-counter-accordion[open] .kb-counter-caret {
+  transform: rotate(90deg);
+}
+
+.kb-counter-summary-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kb-counter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+.kb-counter-card {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-warn-tint);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--status-warn);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Streamlined Player Info Compact KB Block */
+.ai-kb-block.is-compact {
+  padding: 0;
+  background: transparent;
+  border: none;
+  gap: 0;
+}
+
+.kb-item-audit-card.is-compact {
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.kb-player-quick-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.kb-player-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kb-quick-more-link {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.kb-quick-more-link:hover {
+  text-decoration: underline;
+}
+
+.kb-player-quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.kb-quick-row.is-warning {
+  background: var(--bg-warn-tint);
+  border-left-color: var(--status-warn);
+}
+
+.kb-quick-row.is-hex {
+  border-left-color: var(--cost-6);
+}
+
+.kb-quick-row.is-synergy {
+  border-left-color: var(--status-ok);
+}
+
+.kb-quick-name {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.kb-quick-text {
+  color: var(--text-secondary);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+/* Compact Item Tier List Pills inside Player Info toggle */
+.kb-tierlist-row.is-compact {
+  align-items: center;
+  padding: 6px 8px;
+}
+
+.kb-tierlist-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.kb-ref-item-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
 @media (max-width: 1199px) {
   .kb-pos-counter-grid,
   .kb-flex-tanks-grid {
@@ -7840,7 +8331,9 @@ a.btn {
   .kb-bis-grid,
   .kb-tactical-grid,
   .kb-changes-grid,
-  .kb-tierlist-items {
+  .kb-tierlist-items,
+  .kb-champ-notes-grid,
+  .kb-counter-grid {
     grid-template-columns: 1fr;
   }
 

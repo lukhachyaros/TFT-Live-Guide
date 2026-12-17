@@ -320,9 +320,9 @@ ITEM_TIER_MAP: dict[str, str] = {
 ITEM_RULES_RAW: list[dict[str, Any]] = [
     {
         "id": "rule_early_utility_slam",
-        "title": "Ghép sớm đồ đa dụng để giữ thế Flex",
-        "condition": "Ở Stage 2–3 khi chưa chốt khung chủ lực cuối trận",
-        "action": "Ưu tiên slam đồ Giảm Hồi Máu (Quỷ Thư Morello, Bùa Đỏ, Áo Choàng Lửa) và Trừ Giáp/Kháng Phép (Cung Xanh, Trượng Hư Vô, Nỏ Sét, Giáp Vai Nguyệt Thần) để giữ máu và xoay bài linh hoạt.",
+        "title": "Ghép sớm đồ đa dụng giữ thế Flex",
+        "condition": "Stage 2–3 chưa chốt khung chủ lực",
+        "action": "Slam sớm Giảm Hồi Máu (Quỷ Thư, Bùa Đỏ, Áo Choàng Lửa) và Trừ Giáp/KC (Cung Xanh, Trượng Hư Vô, Nỏ Sét, Giáp Vai).",
         "severity": "info",
         "champion_ids": [],
         "item_ids": [
@@ -338,9 +338,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_slayer_as_trap",
-        "title": "Tránh bẫy ghép sớm đồ Tốc Đánh cho Đồ Tể",
-        "condition": "Đang chơi tướng Đồ Tể (Slayer) đầu hoặc giữa trận",
-        "action": "Không slam Cuồng Đao Guinsoo hay Bùa Đỏ sớm cho Đồ Tể vì tộc hệ đã tự cộng sẵn Tốc Đánh lớn; hãy ưu tiên Huyết Kiếm, Quyền Năng Khổng Lồ, Móng Vuốt Sterak hoặc Vô Cực Kiếm.",
+        "title": "Đồ Tể tránh ghép sớm Cuồng Đao / Bùa Đỏ",
+        "condition": "Chơi Đồ Tể (Slayer) đầu–giữa trận",
+        "action": "Đồ Tể đã tự cộng Tốc Đánh lớn — ưu tiên Huyết Kiếm, Quyền Năng Khổng Lồ, Sterak hoặc Vô Cực thay vì Cuồng Đao/Bùa Đỏ.",
         "severity": "warning",
         "champion_ids": ["DA_Yasuo19", "DA_Yone19", "DA_Viego19", "DA_Briar19", "DA_Camille19", "DA_Kayn19", "DA_Katarina19"],
         "item_ids": ["DA_GuinsoosRageblade", "DA_RedBuff"],
@@ -349,8 +349,8 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     {
         "id": "rule_lulu_buff_inherit",
         "title": "Lulu truyền hiệu ứng trang bị qua kỹ năng Buff",
-        "condition": "Có Lulu trên sân (đặc biệt bài Hyperpop / Biên Đạo)",
-        "action": "Hiệu ứng buff kỹ năng của Lulu kế thừa hiệu ứng trang bị trên người cô — lắp đồ hồi năng lượng (Bùa Xanh / Shojin) + đồ đa dụng (Quỷ Thư Morello, Trượng Hư Vô, Cung Xanh).",
+        "condition": "Có Lulu trên sân",
+        "action": "Kỹ năng buff của Lulu kế thừa hiệu ứng đồ — lắp Bùa Xanh/Shojin + Quỷ Thư, Trượng Hư Vô hoặc Cung Xanh.",
         "severity": "synergy",
         "champion_ids": ["DA_Lulu19"],
         "item_ids": ["DA_BlueBuff", "DA_SpearOfShojin", "DA_Morellonomicon", "DA_VoidStaff", "DA_LastWhisper"],
@@ -359,8 +359,8 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     {
         "id": "rule_graves_5_pellets",
         "title": "Graves 5 viên đạn kích hoạt mọi hiệu ứng On-Hit",
-        "condition": "Chơi Graves hoặc nhặt Tạo Tác / Ấn Tốc Kích",
-        "action": "Mỗi phát bắn 5 viên của Graves đều kích hoạt hiệu ứng đòn đánh: tận dụng tối đa Rìu Hỏa Ngục, Rìu Đại Mãng Xà, Đao Tím và Ấn Tốc Kích.",
+        "condition": "Chơi Graves có Tạo Tác / Ấn Tốc Kích",
+        "action": "Mỗi phát bắn 5 viên kích on-hit — rất mạnh với Rìu Hỏa Ngục, Rìu Đại Mãng Xà, Đao Tím và Ấn Tốc Kích.",
         "severity": "synergy",
         "champion_ids": ["DA_Graves19"],
         "item_ids": [
@@ -373,9 +373,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_gnar_ap_holder",
-        "title": "Gnar giữ đồ SMPT cực khỏe đầu/giữa trận",
-        "condition": "Có Gnar 2★ và đang giữ mảnh/đồ SMPT đầu trận",
-        "action": "Cho Gnar cầm hộ đồ SMPT ở Stage 2–3 vì SMPT trực tiếp tăng tốc độ cộng dồn Tốc Đánh từ nội tại của Gnar.",
+        "title": "Gnar giữ đồ SMPT cực khỏe Stage 2–3",
+        "condition": "Có Gnar 2★ và mảnh SMPT đầu trận",
+        "action": "Cho Gnar cầm tạm đồ SMPT vì SMPT tăng tốc cộng dồn Tốc Đánh nội tại.",
         "severity": "info",
         "champion_ids": ["DA_Gnar19"],
         "item_ids": ["DA_JeweledGauntlet", "DA_Morellonomicon", "DA_RabadonsDeathcap"],
@@ -383,9 +383,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_sona_no_auto_avoid_shojin_nashor",
-        "title": "Sona (7g) không đánh thường — TUYỆT ĐỐI TRÁNH Shojin & Nanh Nashor",
-        "condition": "Chơi Sona 7 vàng trên bàn cờ",
-        "action": "Sona không đánh thường và tự chuyển toàn bộ SMCK & Tốc Đánh thành SMPT — dùng tốt gần như mọi đồ sát thương (kể cả Vô Cực Kiếm, Kiếm Tử Thần), NHƯNG không bao giờ lắp Ngọn Giáo Shojin hay Nanh Nashor.",
+        "title": "Sona (7g) không đánh thường — TRÁNH Shojin & Nanh Nashor",
+        "condition": "Chơi Sona 7 vàng",
+        "action": "Tự chuyển toàn bộ SMCK & TĐĐ sang SMPT (dùng được Vô Cực, Kiếm Tử Thần), tuyệt đối KHÔNG lắp Shojin hay Nanh Nashor.",
         "severity": "critical",
         "champion_ids": ["DA_Sona19"],
         "item_ids": ["DA_SpearOfShojin", "DA_NashorsTooth", "DA_InfinityEdge", "DA_Deathblade", "DA_BlueBuff"],
@@ -393,9 +393,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_senna_double_mana",
-        "title": "Senna 2 đồ hồi năng lượng tung chiêu liên hoàn",
-        "condition": "Chơi Senna chủ lực (True Damage Mặt B)",
-        "action": "Có thể ghép 2 trang bị hồi năng lượng (Bùa Xanh + Shojin/Mũ Thích Nghi) giúp Senna tung chiêu liên tục gần như không cần đánh thường.",
+        "title": "Senna 2 đồ hồi năng lượng xả chiêu liên tục",
+        "condition": "Chơi Senna chủ lực",
+        "action": "Ghép 2 món năng lượng (Bùa Xanh + Shojin/Mũ Thích Nghi) để tung chiêu liên hoàn gần như không cần đánh thường.",
         "severity": "synergy",
         "champion_ids": ["DA_Senna19"],
         "item_ids": ["DA_BlueBuff", "DA_SpearOfShojin", "DA_AdaptiveHelm"],
@@ -403,9 +403,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_baron_crit_steal",
-        "title": "Baron Nashor (7g) đánh cắp chí mạng — ưu tiên đồ Chí Mạng",
+        "title": "Baron Nashor (7g) ưu tiên đồ Chí Mạng",
         "condition": "Chơi Baron Nashor 7 vàng",
-        "action": "Baron đánh cắp tỷ lệ chí mạng của đối thủ, nên ưu tiên ghép Vô Cực Kiếm, Găng Bảo Thạch và lấy Lõi Khảm Bảo Thạch để tối đa sát thương.",
+        "action": "Đánh cắp chí mạng địch — ưu tiên Vô Cực Kiếm, Găng Bảo Thạch và Lõi Khảm Bảo Thạch.",
         "severity": "synergy",
         "champion_ids": ["DA_BaronNashor19"],
         "item_ids": ["DA_InfinityEdge", "DA_JeweledGauntlet"],
@@ -413,9 +413,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_blue_buff_exceptions",
-        "title": "Ngoại lệ Bùa Xanh: Zeri và Beach Pop",
-        "condition": "Định ghép Bùa Xanh cho Zeri hoặc đội hình Beach Pop",
-        "action": "Bùa Xanh mạnh cho đa số chủ lực tung chiêu, nhưng Zeri và Beach Pop đã có sẵn cơ chế cộng Tốc Đánh / Năng lượng nội tại — ưu tiên đồ sát thương hoặc Shojin thay thế.",
+        "title": "Zeri & Beach Pop không cần Bùa Xanh",
+        "condition": "Chơi Zeri hoặc Beach Pop",
+        "action": "Đã tự cộng Tốc Đánh / Năng lượng nội tại — ưu tiên đồ sát thương hoặc Shojin thay cho Bùa Xanh.",
         "severity": "warning",
         "champion_ids": ["DA_Zeri19", "DA_Taliyah19", "DA_Syndra19", "DA_Zoe19"],
         "item_ids": ["DA_BlueBuff"],
@@ -423,9 +423,9 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
     },
     {
         "id": "rule_anti_heal_mandatory",
-        "title": "Meta Tank hồi máu/lá chắn bắt buộc có Giảm Hồi Máu",
-        "condition": "Đã ghép từ 3 trang bị trở lên ở giữa/cuối trận",
-        "action": "Vương Miện Hoàng Gia (+25% hồi máu/lá chắn) và Giáp Tâm Linh khiến tuyến trước hồi phục rất mạnh — luôn có ít nhất 1 món Giảm Hồi Máu (Quỷ Thư Morello, Bùa Đỏ hoặc Áo Choàng Lửa).",
+        "title": "Luôn có ít nhất 1 món Giảm Hồi Máu",
+        "condition": "Từ 3 trang bị hoàn chỉnh trở lên",
+        "action": "Tank Vương Miện + Giáp Tâm Linh hồi phục rất mạnh — cần Quỷ Thư Morello, Bùa Đỏ hoặc Áo Choàng Lửa.",
         "severity": "warning",
         "champion_ids": [],
         "item_ids": ["DA_Morellonomicon", "DA_RedBuff", "DA_SunfireCape"],
@@ -436,13 +436,13 @@ ITEM_RULES_RAW: list[dict[str, Any]] = [
 CHAMPION_ITEM_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "champion_id": "DA_Lulu19",
-        "mechanic": "Hiệu ứng buff từ kỹ năng Lulu kế thừa toàn bộ hiệu ứng trang bị trên người cô — biến Lulu thành máy rải debuff toàn bản đồ.",
+        "mechanic": "Kỹ năng buff kế thừa hiệu ứng trang bị — rải Quỷ Thư, Trượng Hư Vô, Cung Xanh cực hiệu quả.",
         "recommended_item_ids": ["DA_BlueBuff", "DA_SpearOfShojin", "DA_Morellonomicon", "DA_VoidStaff", "DA_LastWhisper"],
         "avoid_item_ids": [],
     },
     {
         "champion_id": "DA_Graves19",
-        "mechanic": "5 viên đạn mỗi phát bắn đều kích hoạt hiệu ứng đòn đánh (on-hit) — cộng hưởng đột biến với Rìu Hỏa Ngục, Rìu Đại Mãng Xà, Đao Tím và Ấn Tốc Kích.",
+        "mechanic": "5 viên đạn đều kích on-hit — bùng nổ với Rìu Hỏa Ngục, Rìu Đại Mãng Xà, Đao Tím và Ấn Tốc Kích.",
         "recommended_item_ids": [
             "DA_Artifact_HellfireHatchet",
             "DA_Artifact_TitanicHydra",
@@ -453,31 +453,31 @@ CHAMPION_ITEM_SYNERGIES_RAW: list[dict[str, Any]] = [
     },
     {
         "champion_id": "DA_Gnar19",
-        "mechanic": "SMPT trực tiếp tăng tốc độ tích Tốc Đánh nội tại, giúp Gnar giữ đồ phép cực khỏe đầu–giữa trận và in vàng cùng Kiếm Của Tay Bạc.",
+        "mechanic": "SMPT tăng tốc tích Tốc Đánh nội tại — giữ đồ phép Stage 2–3 khỏe và in vàng với Kiếm Của Tay Bạc.",
         "recommended_item_ids": ["DA_JeweledGauntlet", "DA_Morellonomicon", "DA_RabadonsDeathcap", "DA_Artifact_GamblersBlade"],
         "avoid_item_ids": [],
     },
     {
         "champion_id": "DA_Sona19",
-        "mechanic": "Sona (7g) KHÔNG đánh thường và tự chuyển toàn bộ SMCK & Tốc Đánh thành SMPT — dùng tốt cả Vô Cực Kiếm và Kiếm Tử Thần, nhưng TUYỆT ĐỐI tránh Shojin và Nanh Nashor.",
+        "mechanic": "Không đánh thường, tự chuyển SMCK & TĐĐ → SMPT (dùng được Vô Cực, Kiếm Tử Thần); TUYỆT ĐỐI tránh Shojin & Nanh Nashor.",
         "recommended_item_ids": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_InfinityEdge", "DA_Deathblade", "DA_RabadonsDeathcap"],
         "avoid_item_ids": ["DA_SpearOfShojin", "DA_NashorsTooth"],
     },
     {
         "champion_id": "DA_Senna19",
-        "mechanic": "Có thể trang bị 2 món hồi năng lượng để tung chiêu liên hoàn mà hầu như không cần đánh thường.",
+        "mechanic": "Lắp 2 món hồi năng lượng giúp tung chiêu liên hoàn gần như không cần đánh thường.",
         "recommended_item_ids": ["DA_BlueBuff", "DA_SpearOfShojin", "DA_AdaptiveHelm", "DA_InfinityEdge"],
         "avoid_item_ids": [],
     },
     {
         "champion_id": "DA_BaronNashor19",
-        "mechanic": "Baron Nashor (7g) đánh cắp tỷ lệ chí mạng của kẻ địch — tối đa sức mạnh với Vô Cực Kiếm, Găng Bảo Thạch và Lõi Khảm Bảo Thạch.",
+        "mechanic": "Đánh cắp tỷ lệ chí mạng kẻ địch — ưu tiên Vô Cực Kiếm, Găng Bảo Thạch và Lõi Khảm Bảo Thạch.",
         "recommended_item_ids": ["DA_InfinityEdge", "DA_JeweledGauntlet", "DA_Bloodthirster", "DA_LastWhisper"],
         "avoid_item_ids": [],
     },
     {
         "champion_id": "DA_Jax19",
-        "mechanic": "Hấp thụ cực tốt gần như mọi Tạo Tác (Đại Bác Liên Thanh, Kiếm Tai Ương, Lõi Bình Minh, Đao Tím, Giáp Tay Seeker) và cặp Cuồng Đao + Shojin cùng Lõi hồi năng lượng/SMPT.",
+        "mechanic": "Hợp gần như mọi Tạo Tác (Đại Bác, Kiếm Tai Ương, Lõi Bình Minh, Đao Tím, Seeker) & cặp Cuồng Đao + Shojin.",
         "recommended_item_ids": [
             "DA_Bloodthirster",
             "DA_TitansResolve",
@@ -491,13 +491,13 @@ CHAMPION_ITEM_SYNERGIES_RAW: list[dict[str, Any]] = [
     },
     {
         "champion_id": "DA_Karthus19",
-        "mechanic": "Cần tối đa chỉ số SMPT bùng nổ để quét sạch mục tiêu trong 1–2 lần tung chiêu, ưu tiên sát thương thuần hơn là hồi năng lượng.",
+        "mechanic": "Cần SMPT thuần bùng nổ (Găng Bảo Thạch, Mũ Phù Thủy, Chùy Đoản Côn) — tránh Shojin & Bùa Xanh.",
         "recommended_item_ids": ["DA_JeweledGauntlet", "DA_RabadonsDeathcap", "DA_StrikersFlail"],
         "avoid_item_ids": ["DA_SpearOfShojin", "DA_BlueBuff"],
     },
     {
         "champion_id": "DA_Qiyana19",
-        "mechanic": "Kiếm Tử Thần mạnh hơn Vô Cực Kiếm trên Qiyana; ở đầu trận lắp hồi năng lượng + sinh tồn để đánh chuỗi thua farm vàng cực hiệu quả.",
+        "mechanic": "Kiếm Tử Thần mạnh hơn Vô Cực Kiếm; đầu trận lắp năng lượng + sinh tồn để chuỗi thua farm vàng.",
         "recommended_item_ids": ["DA_Deathblade", "DA_Bloodthirster", "DA_EdgeOfNight"],
         "avoid_item_ids": ["DA_InfinityEdge"],
     },
@@ -512,8 +512,8 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
         "id": "unlock_avoid_early_traitbot",
         "champion_id": "",
         "fallback_name": "Nguyên tắc Mở Khóa",
-        "title": "Không mở khóa sớm tướng kích hệ nếu chưa đưa vào sân ngay",
-        "tip": "Mở khóa sớm các tướng kích hệ mà chưa sử dụng ngay sẽ làm loãng bể tướng cửa hàng và thất thoát lợi tức vàng ở Stage 2–3.",
+        "title": "Không mở khóa sớm tướng kích hệ nếu chưa dùng ngay",
+        "tip": "Mở sớm khi chưa ra sân làm loãng bể shop và hao lợi tức Stage 2–3.",
         "related_champion_ids": [],
         "related_trait_ids": [],
     },
@@ -521,8 +521,8 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
         "id": "unlock_samira_bridge",
         "champion_id": "DA_Samira19",
         "fallback_name": "Samira",
-        "title": "Samira (2g, 3 tộc hệ) làm cầu nối mở khóa siêu tốc Evelynn & Vayne",
-        "tip": "Samira sở hữu cùng lúc 3 tộc hệ (Cổ Điển, Ngoại Đạo, Xạ Thuật Sư) — kẹp sớm Samira giúp hoàn thành điều kiện mở khóa Evelynn và Vayne nhanh hơn nhiều.",
+        "title": "Samira (3 tộc hệ) mở khóa nhanh Evelynn & Vayne",
+        "tip": "Kẹp sớm Samira (Cổ Điển / Ngoại Đạo / Xạ Thuật Sư) để rút ngắn điều kiện mở Evelynn & Vayne.",
         "related_champion_ids": ["DA_Evelynn19", "DA_Vayne19"],
         "related_trait_ids": ["DA_Virtuosos19", "DA_Renegade19", "DA_Trickshot19"],
     },
@@ -530,8 +530,8 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
         "id": "unlock_ashe_pve",
         "champion_id": "DA_Ashe19",
         "fallback_name": "Ashe",
-        "title": "Ashe mở khóa ngay từ vòng quái PvE — giữ đồ AD/AS đầu–giữa trận",
-        "tip": "Tận dụng các vòng quái đầu trận để mở khóa sớm Ashe: đây là một trong những tướng cầm hộ đồ SMCK và Tốc Đánh mạnh nhất ở Stage 2–3.",
+        "title": "Mở khóa Ashe ngay vòng PvE để giữ đồ AD/AS",
+        "tip": "Mở sớm từ vòng quái đầu trận; giữ đồ SMCK/Tốc Đánh cực khỏe ở Stage 2–3.",
         "related_champion_ids": [],
         "related_trait_ids": ["DA_OceanSong19", "DA_Swiftstriker19"],
     },
@@ -539,8 +539,8 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
         "id": "unlock_alistar_chainvest",
         "champion_id": "DA_Alistar19",
         "fallback_name": "Alistar",
-        "title": "Alistar mở khóa bằng BẤT KỲ đồ Giáp Lưới nào (trừ Gnar & Jhin)",
-        "tip": "Lắp bất kỳ trang bị nào có mảnh Giáp Lưới (kể cả Ấn Tộc/Hệ ghép từ Giáp Lưới) lên Pháp Sư hoặc Xạ Thủ để mở khóa Alistar — ngoại trừ Gnar và Jhin.",
+        "title": "Mở Alistar bằng bất kỳ đồ Giáp Lưới nào (trừ Gnar & Jhin)",
+        "tip": "Lắp đồ có mảnh Giáp Lưới (kể cả Ấn) lên Pháp Sư hoặc Xạ Thủ — ngoại trừ Gnar & Jhin.",
         "related_champion_ids": ["DA_Gnar19", "DA_Jhin19"],
         "related_trait_ids": ["DA_Alistar19_UniqueTrait", "DA_Arcanist19"],
     },
@@ -548,8 +548,8 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
         "id": "unlock_taliyah_pyke_vladimir",
         "champion_id": "DA_Taliyah19",
         "fallback_name": "Taliyah",
-        "title": "Thiếu tướng 5 vàng mở khóa Taliyah → chủ động mở Pyke hoặc Vladimir trước",
-        "tip": "Khi cần hoàn thành điều kiện tướng 5 vàng cho Taliyah, hãy chủ động mở khóa Pyke hoặc Vladimir trước vì cả hai không đòi hỏi ép khung đội hình cứng.",
+        "title": "Thiếu 5g mở Taliyah → mở Pyke hoặc Vladimir trước",
+        "tip": "Pyke và Vladimir không ép khung bài cứng, dễ mở trước để hoàn tất điều kiện 5 vàng cho Taliyah.",
         "related_champion_ids": ["DA_Pyke19", "DA_Vladimir19"],
         "related_trait_ids": ["DA_OceanSong19"],
     },
@@ -557,8 +557,8 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
         "id": "unlock_smeech_traits",
         "champion_id": "DA_Smeech19",
         "fallback_name": "Smeech",
-        "title": "Tận dụng Collab / Heartsteel / Illbeats để mở khóa Smeech dễ dàng",
-        "tip": "Kẹp các tộc hệ Collab, Heartsteel hoặc Illbeats giúp kích đủ điều kiện mở khóa Smeech (7 vàng) mượt hơn rất nhiều ở giai đoạn giữa–cuối trận.",
+        "title": "Kẹp Collab / Heartsteel / Illbeats mở khóa Smeech dễ hơn",
+        "tip": "Dùng khung Collab, Heartsteel hoặc Illbeats để kích nhanh điều kiện mở Smeech (7g).",
         "related_champion_ids": ["DA_Sona19"],
         "related_trait_ids": ["DA_Collab19", "DA_Heartsteel19", "DA_Illbeats19", "DA_Jazz19"],
     },
@@ -567,49 +567,49 @@ UNLOCK_RULES_RAW: list[dict[str, Any]] = [
 TEMPO_HACKS_RAW: list[dict[str, Any]] = [
     {
         "id": "tempo_fast_lv7",
-        "title": "Fast Lv.7 ở 3-3 hoặc 3-5 để mở khóa & bắt sớm tướng 4 vàng",
+        "title": "Fast Lv.7 ở 3-3 / 3-5 bắt sớm tướng 4 vàng",
         "stage": "3-3 / 3-5",
-        "tip": "Khi đang giữ chuỗi thắng dài hoặc chuỗi thua 8-Bit cực giàu vàng, lên thẳng cấp 7 ở 3-3 hoặc 3-5 để mở khóa và roll sớm các chủ lực/tank 4 vàng mạnh áp đảo lobby.",
+        "tip": "Khi chuỗi thắng dài hoặc chuỗi thua 8-Bit giàu vàng, lên thẳng Lv.7 mở khóa và bắt sớm tướng 4g.",
         "champion_ids": ["DA_MissFortune19"],
         "trait_ids": ["DA_MissFortune19_UniqueTrait"],
     },
     {
         "id": "tempo_qiyana_losestreak",
-        "title": "Qiyana chuỗi thua farm vàng với đồ Hồi Năng Lượng + Sinh Tồn",
+        "title": "Qiyana chuỗi thua farm vàng (Năng lượng + Sinh tồn)",
         "stage": "Stage 2–3",
-        "tip": "Khi đánh chuỗi thua có Qiyana sớm, lắp đồ hồi năng lượng và sinh tồn cho Qiyana để kéo dài thời gian sống, tạo nguồn vàng ổn định trước khi xoay bài.",
+        "tip": "Lắp đồ năng lượng + sinh tồn cho Qiyana khi đánh chuỗi thua để câu giờ farm vàng trước khi xoay bài.",
         "champion_ids": ["DA_Qiyana19"],
         "trait_ids": ["DA_TrueDamage19", "DA_Renegade19"],
     },
     {
         "id": "tempo_kennen_pve_solo",
-        "title": "Kennen 1 vàng solo trọn 3 vòng quái PvE KHÔNG cần trang bị",
-        "stage": "Stage 1 (PvE)",
-        "tip": "Kennen 1 vàng một mình dọn sạch cả 3 vòng quái đầu trận mà không cần lắp đồ — giúp bạn bán hết hàng chờ tối ưu mốc lợi tức 10 vàng cực sớm.",
+        "title": "Kennen 1g solo 3 vòng PvE không cần đồ",
+        "stage": "Stage 1",
+        "tip": "Một mình dọn sạch 3 vòng quái đầu — bán hết bench để chạm mốc 10 vàng cực sớm.",
         "champion_ids": ["DA_Kennen19"],
         "trait_ids": ["DA_TrueDamage19", "DA_Bodyguard19"],
     },
     {
         "id": "tempo_seraphine_bank_hack",
-        "title": "Hack ngân hàng Seraphine từ vòng 3-2 (lên 3★ sớm & farm Duplicator)",
-        "stage": "3-2 → Stage 4",
-        "tip": "Từ 3-2, Seraphine có tỷ lệ rất cao tặng đúng tướng bạn vừa ra sân ở vòng trước: roll tích 5–6 bản sao một tướng 1 vàng ở Stage 3; đạt 7–8 bản sao thì roll xuống 30–40 vàng để lên 3★ sớm lấy mốc nâng cấp kỹ năng (1 và 4 tướng 3★). Tướng 3★ để trên hàng chờ vẫn tiếp tục sinh Máy Sao Chép Tướng!",
+        "title": "Hack ngân hàng Seraphine từ 3-2 (lên 3★ & farm Duplicator)",
+        "stage": "3-2+",
+        "tip": "Từ 3-2 hay tặng đúng tướng vừa ra sân: tích 5–6 bản 1g ở Stage 3, chạm 7–8 bản thì roll 30–40g lên 3★ sớm (mốc 1 & 4 tướng 3★). Tướng 3★ trên bench vẫn sinh Máy Sao Chép.",
         "champion_ids": ["DA_Seraphine19_Indie"],
         "trait_ids": ["DA_Seraphine19_IndieTrait"],
     },
     {
         "id": "tempo_tf_bench_gift",
-        "title": "Hack quà hàng chờ Twisted Fate (4-of-a-kind / 5-of-a-kind)",
+        "title": "Hack quà hàng chờ Twisted Fate (4/5 lá giống nhau)",
         "stage": "Stage 4–5",
-        "tip": "Giữ Twisted Fate trên hàng chờ và chỉ kéo vào sân khi cửa hàng xuất hiện 4 lá giống nhau hoặc 5 lá giống nhau (cực giá trị khi còn mảnh trang bị lẻ) hoặc khi cần Giảm Hồi Máu khẩn cấp; kết hợp cực mạnh với Lõi reroll để spam quà.",
+        "tip": "Giữ trên bench, chỉ kéo vào sân khi shop ra 4–5 lá giống nhau (nhất là khi dư mảnh đồ) hoặc cần Giảm Hồi Máu gấp.",
         "champion_ids": ["DA_TwistedFate19"],
         "trait_ids": ["DA_TwistedFate19_UniqueTrait"],
     },
     {
         "id": "tempo_bonus_gift_synergy",
-        "title": "Lõi Quà Tặng Thêm (Bonus Gift) cộng hưởng 7 cơ chế thưởng",
-        "stage": "2-1 / 3-2 / 4-2",
-        "tip": "Lõi Quà Tặng Thêm / Quà Tặng Thêm+ áp dụng trực tiếp cho Hyperpop, Ionic Spark, 8-Bit, Twisted Fate, Ấn Smeech, Seraphine và Collab — giá trị kinh tế tăng đột biến.",
+        "title": "Lõi Quà Tặng Thêm cộng hưởng 7 cơ chế thưởng",
+        "stage": "Lõi",
+        "tip": "Áp dụng cho Hyperpop, Ionic Spark, 8-Bit, Twisted Fate, Ấn Smeech, Seraphine và Collab — giá trị kinh tế cực lớn.",
         "champion_ids": ["DA_TwistedFate19", "DA_Seraphine19_Indie", "DA_Smeech19"],
         "trait_ids": ["DA_GlitterBomb19", "DA_IonicSpark19", "DA_MissFortune19_UniqueTrait", "DA_Collab19"],
         "augment_ids": ["DA_BonusGift", "DA_BonusGiftPlus"],
@@ -621,7 +621,7 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
         "id": "aug_glass_cannon_yone",
         "kind": "augment",
         "title": "Lấy Công Bù Thủ + Heartsteel Yone",
-        "tip": "Combo cực lỗi: Lấy Công Bù Thủ khuếch đại mạnh lượng sát thương dồn và hút máu của Yone trong đội hình Heartsteel.",
+        "tip": "Khuếch đại mạnh sát thương dồn và hút máu của Yone trong đội hình Heartsteel.",
         "augment_ids": ["DA_GlassCannon_Silver", "DA_GlassCannon_Gold"],
         "item_ids": ["DA_Bloodthirster", "DA_TitansResolve"],
         "champion_ids": ["DA_Yone19"],
@@ -630,8 +630,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_frontline_dash_vayne_lucian",
         "kind": "augment",
-        "title": "Giữ Vững Hàng Ngũ / Tập Chịu Đòn / Ôm Tập Thể + Vayne & Lucian hàng đầu",
-        "tip": "Đặt Vayne hoặc Lucian ở hàng đầu để nhận trọn chỉ số cộng thêm từ Giữ Vững Hàng Ngũ / Tập Chịu Đòn / Ôm Tập Thể vì cả hai sẽ lập tức lướt lùi về tuyến sau an toàn.",
+        "title": "Xếp hàng 1 khi có Giữ Vững Hàng Ngũ / Tập Chịu Đòn / Ôm Tập Thể",
+        "tip": "Vayne & Lucian tự lướt lùi về tuyến sau an toàn nên ăn trọn chỉ số hàng đầu.",
         "augment_ids": ["DA_HoldTheLine", "DA_BoxingLessons", "DA_GroupHugI", "DA_GroupHugII"],
         "item_ids": [],
         "champion_ids": ["DA_Vayne19", "DA_Lucian19"],
@@ -640,8 +640,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_solo_leveling_early",
         "kind": "augment",
-        "title": "Tôi Thăng Cấp Một Mình trên Katarina / Kennen 2★ / Qiyana",
-        "tip": "Chọn Katarina, Kennen 2★ hoặc Qiyana để gánh một mình đầu trận khi lấy Lõi Tôi Thăng Cấp Một Mình — thắng dễ chuỗi đầu và tích kinh tế vượt trội.",
+        "title": "Tôi Thăng Cấp Một Mình: chọn Katarina / Kennen 2★ / Qiyana",
+        "tip": "Gánh 1 mình cực mạnh đầu trận để giữ chuỗi thắng và tích kinh tế sớm.",
         "augment_ids": ["DA_SoloLeveling"],
         "item_ids": [],
         "champion_ids": ["DA_Katarina19", "DA_Kennen19", "DA_Qiyana19"],
@@ -650,8 +650,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_cry_woven_jax_kaisa",
         "kind": "augment",
-        "title": "Giọt Lệ Bi Ai / Ma Thuật Đan Kết + Jax & Kai'Sa (Cuồng Đao + Shojin)",
-        "tip": "Lắp bộ đôi Cuồng Đao Guinsoo + Ngọn Giáo Shojin cho Jax hoặc Kai'Sa khi có Giọt Lệ Bi Ai hoặc Ma Thuật Đan Kết để cộng dồn năng lượng/SMPT không giới hạn.",
+        "title": "Giọt Lệ Bi Ai / Ma Thuật Đan Kết → Cuồng Đao + Shojin",
+        "tip": "Cộng dồn năng lượng/SMPT vô hạn cực lỗi trên Jax và Kai'Sa.",
         "augment_ids": ["DA_CryMeARiver", "DA_WovenMagic"],
         "item_ids": ["DA_GuinsoosRageblade", "DA_SpearOfShojin"],
         "champion_ids": ["DA_Jax19", "DA_Kaisa19"],
@@ -660,8 +660,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_destiny_blindbox_econ",
         "kind": "augment",
-        "title": "Vận Mệnh / Hộp Mù chỉ chọn khi chưa chốt bài & kinh tế khỏe",
-        "tip": "Chỉ nên lấy các Lõi Vận Mệnh (Bạc/Vàng/Kim Cương) hoặc Hộp Mù khi bạn chưa khóa chặt vào một khung đội hình cố định và lượng vàng đang ổn định.",
+        "title": "Vận Mệnh / Hộp Mù: chỉ chọn khi chưa chốt bài & giàu vàng",
+        "tip": "Tránh lấy khi đã khóa khung đội hình cố định hoặc đang thiếu kinh tế.",
         "augment_ids": ["DA_SilverDestiny", "DA_GoldDestiny", "DA_PrismaticDestiny", "DA_VIPAccess", "DA_VIPAccessII"],
         "item_ids": [],
         "champion_ids": [],
@@ -670,8 +670,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_reforger_pandora_smeech",
         "kind": "augment",
-        "title": "Búa Rèn / Trang Bị Pandora cuối trận để xoay Ấn cho Smeech",
-        "tip": "Giữ Búa Rèn hoặc tận dụng Trang Bị Pandora ở cuối trận để xoay Ấn Tộc/Hệ phù hợp kích sức mạnh tối đa cho Smeech (7 vàng).",
+        "title": "Giữ Búa Rèn / Pandora cuối trận xoay Ấn cho Smeech",
+        "tip": "Đổi sang Ấn phù hợp để kích tối đa ngưỡng sức mạnh Smeech (7g).",
         "augment_ids": ["DA_PandorasItemsI", "DA_PandorasItemsIIMinus", "DA_PandorasItemsIIPlus", "DA_PandorasItemsIII"],
         "item_ids": ["DA_Reforger"],
         "champion_ids": ["DA_Smeech19"],
@@ -680,8 +680,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "art_gamblers_blade_gold",
         "kind": "artifact",
-        "title": "Kiếm Của Tay Bạc biến Gnar & Kai'Sa thành máy in vàng",
-        "tip": "Với tốc đánh cộng dồn cực nhanh, Gnar và Kai'Sa cầm Kiếm Của Tay Bạc tạo lượng vàng khổng lồ giúp lên cấp 8–9 trước toàn lobby.",
+        "title": "Kiếm Của Tay Bạc in vàng cực mạnh trên Gnar & Kai'Sa",
+        "tip": "Tốc đánh tích nhanh giúp farm lượng vàng lớn để lên Lv.8–9 trước lobby.",
         "augment_ids": [],
         "item_ids": ["DA_Artifact_GamblersBlade"],
         "champion_ids": ["DA_Gnar19", "DA_Kaisa19"],
@@ -690,8 +690,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "art_jax_universal_holder",
         "kind": "artifact",
-        "title": "Jax sử dụng hoàn hảo gần như mọi Tạo Tác",
-        "tip": "Jax tận dụng cực mạnh Đại Bác Liên Thanh, Kiếm Tai Ương, Lõi Bình Minh, Đao Tím và Giáp Tay Seeker — nhặt sớm các Tạo Tác này là tín hiệu chốt Vệ Sĩ Reroll.",
+        "title": "Jax dùng cực khỏe gần như mọi Tạo Tác",
+        "tip": "Nhặt sớm Đại Bác, Kiếm Tai Ương, Lõi Bình Minh, Đao Tím hay Seeker là tín hiệu chốt Vệ Sĩ Reroll.",
         "augment_ids": [],
         "item_ids": [
             "DA_Artifact_RapidFireCannon",
@@ -706,8 +706,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_bard_odd_xp_fix",
         "kind": "augment",
-        "title": "Bard xử lý XP lẻ từ Quá Tải Tư Duy / Thông Thoáng / Kiên Nhẫn Học Tập",
-        "tip": "Kẹp Bard để làm tròn lượng XP lẻ phát sinh từ Quá Tải Tư Duy, Thông Thoáng hoặc Kiên Nhẫn Học Tập (chú ý giữ nhịp chuỗi thắng/thua).",
+        "title": "Kẹp Bard làm tròn XP lẻ",
+        "tip": "Xử lý XP lẻ từ Quá Tải Tư Duy, Thông Thoáng hoặc Kiên Nhẫn Học Tập.",
         "augment_ids": ["DA_CognitiveOverload", "DA_ClearMind", "DA_PatientStudy"],
         "item_ids": [],
         "champion_ids": ["DA_Bard19"],
@@ -716,8 +716,8 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
     {
         "id": "aug_cheat_code_multi_line",
         "kind": "augment",
-        "title": "Mã Gian Lận: đọc cùng lúc 3–4 dòng nhiệm vụ",
-        "tip": "Khi chọn Mã Gian Lận, hãy đọc trước đồng thời 3–4 dòng nhiệm vụ để sắp xếp đội hình và trang bị hoàn thành song song nhiều mục tiêu trong cùng một vòng.",
+        "title": "Mã Gian Lận: đọc trước 3–4 dòng nhiệm vụ cùng lúc",
+        "tip": "Xếp bài và đồ để hoàn thành song song nhiều mục tiêu trong cùng 1 vòng.",
         "augment_ids": ["DA_CheatCode", "DA_CheatCodeGold", "DA_CheatCodePrismatic"],
         "item_ids": [],
         "champion_ids": [],
@@ -727,7 +727,7 @@ AUGMENT_ARTIFACT_SYNERGIES_RAW: list[dict[str, Any]] = [
         "id": "aug_jeweled_lotus_baron",
         "kind": "augment",
         "title": "Khảm Bảo Thạch + Baron Nashor đánh cắp chí mạng",
-        "tip": "Khảm Bảo Thạch cộng hưởng trực tiếp với nội tại đánh cắp tỷ lệ chí mạng của Baron Nashor (7g), giúp Baron bùng nổ sát thương diện rộng cuối trận.",
+        "tip": "Cộng hưởng trực tiếp nội tại đánh cắp chí mạng giúp Baron (7g) bùng nổ sát thương.",
         "augment_ids": ["DA_JeweledLotus_I", "DA_JeweledLotus_II"],
         "item_ids": ["DA_InfinityEdge", "DA_JeweledGauntlet"],
         "champion_ids": ["DA_BaronNashor19"],
@@ -886,33 +886,33 @@ FLEX_TANKS_RAW: dict[str, list[dict[str, str]]] = {
     "top_flex": [
         {
             "champion_id": "DA_Amumu19",
-            "note": "Tank Flex 3 vàng số 1: tạo lá chắn + choáng diện rộng, cực mạnh với Vương Miện Hoàng Gia / Giáp Tâm Linh; xếp góc hàng 1 làm off-tank choáng tuyến sau.",
+            "note": "Tank Flex 3g số 1 (Vương Miện / Giáp Tâm Linh); xếp góc hàng 1 làm off-tank choáng tuyến sau.",
         },
         {
             "champion_id": "DA_KSante19",
-            "note": "Vệ Sĩ / Heartsteel siêu bền ở mốc 3 vàng; xếp đối diện Solo Tank đối thủ để đá văng tuyến đầu mở đường vào chủ lực.",
+            "note": "Vệ Sĩ / Heartsteel 3g cực bền; xếp đối diện Solo Tank địch để đá văng tuyến đầu.",
         },
         {
             "champion_id": "DA_Garen19",
-            "note": "Synthwave / Biên Đạo 4 vàng rất lì đòn và dễ kẹp mọi bài; xếp cùng cánh Đấu Sĩ cận chiến địch để giảm tốc đánh.",
+            "note": "Tank 4g dễ kẹp mọi bài; xếp cùng cánh Đấu Sĩ cận chiến địch để giảm tốc đánh.",
         },
         {
             "champion_id": "DA_Alistar19",
-            "note": "Đồng Quê 4 vàng dễ mở khóa bằng bất kỳ trang bị Giáp Lưới nào trên Pháp Sư/Xạ Thủ (trừ Gnar & Jhin); xếp A2/A6 húc thẳng Carry địch.",
+            "note": "Mở bằng mọi đồ Giáp Lưới trên Pháp Sư/Xạ Thủ (trừ Gnar & Jhin); xếp A2/A6 húc Carry địch.",
         },
         {
             "champion_id": "DA_Rell19",
-            "note": "Tank 5 vàng cao cấp nhất cho bài Fast 9 / Exodia / R&B; Lời Thề Hộ Vệ giúp tung chiêu khống chế mở giao tranh cực sớm.",
+            "note": "Tank 5g tối ưu cho Fast 9 / Exodia / R&B; Lời Thề Hộ Vệ giúp mở giao tranh cực sớm.",
         },
     ],
     "traps": [
         {
             "champion_id": "DA_Shyvana19",
-            "note": "BẪY SOLO TANK: Shyvana thiên về gây sát thương hơn là chống chịu thuần nên rất dễ bốc hơi nếu đứng một mình — luôn kẹp thêm Tank chính tuyến trước.",
+            "note": "Bẫy Solo Tank: thiên sát thương nên dễ bốc hơi nếu đứng đơn — luôn kẹp thêm Tank chính.",
         },
         {
             "champion_id": "DA_DrMundo19",
-            "note": "BẪY 1–2 VÒNG ĐẦU: Dr. Mundo rất yếu ở 1–2 round đầu khi chưa kịp tích Máu — hãy đặt giữa hàng 1 cho tích máu trước vài vòng rồi mới chuyển bộ đồ Tank chính sang.",
+            "note": "Bẫy 1–2 vòng đầu: yếu khi chưa tích Máu — đặt giữa hàng 1 tích trước rồi mới chuyển đồ Tank.",
         },
     ],
 }
@@ -928,8 +928,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Alistar19"],
         "trait_ids": [],
         "hex_hint": "A2 / A6",
-        "title": "Alistar: xếp A2 hoặc A6 cùng cánh Carry địch",
-        "tip": "Đặt Alistar ở ô A2 hoặc A6 cùng phía với chủ lực đối thủ để cú húc đi thẳng vào tuyến sau và làm gián đoạn sát thương địch.",
+        "title": "Alistar: xếp A2 / A6 cùng cánh Carry địch",
+        "tip": "Húc thẳng vào tuyến sau làm gián đoạn chủ lực đối thủ.",
     },
     {
         "id": "pos_locke",
@@ -937,8 +937,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Locke19"],
         "trait_ids": [],
         "hex_hint": "A3 / A5",
-        "title": "Locke: xếp A3 hoặc A5 tỉa góc tuyến sau",
-        "tip": "Đặt Locke ở A3 hoặc A5 để nhắm tỉa chuẩn xác vào góc chủ lực đối thủ (đặc biệt hiệu quả khi địch đặt chủ lực trên Ô Quản Lý).",
+        "title": "Locke: xếp A3 / A5 tỉa góc tuyến sau",
+        "tip": "Tỉa chuẩn góc Carry địch — cực mạnh khi địch đứng trên Ô Quản Lý.",
     },
     {
         "id": "pos_janna",
@@ -946,8 +946,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Janna19"],
         "trait_ids": [],
         "hex_hint": "C2 / C6",
-        "title": "Janna: xếp C2 hoặc C6 quét trọn cả 3 ô góc tuyến sau",
-        "tip": "Đặt Janna tại C2 hoặc C6 để đường lốc xoáy quét trúng toàn bộ 3 ô góc hàng sau của đối thủ.",
+        "title": "Janna: xếp C2 / C6 quét 3 ô góc sau",
+        "tip": "Lốc xoáy quét trọn cả 3 ô góc hàng sau của đối thủ.",
     },
     {
         "id": "pos_kayn_heartsteel",
@@ -955,8 +955,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Kayn19"],
         "trait_ids": ["DA_Heartsteel19"],
         "hex_hint": "Hàng 1 góc ngoài",
-        "title": "Kayn (3 Heartsteel): xếp hàng 1 góc ngoài cùng cánh Carry địch",
-        "tip": "Khi kích 3 Heartsteel, đặt Kayn ở ô ngoài cùng hàng 1 cùng phía chủ lực địch để lướt vòng ra sau tuyến đầu.",
+        "title": "Kayn (3 Heartsteel): hàng 1 góc ngoài cùng cánh Carry",
+        "tip": "Khi kích 3 Heartsteel, lướt vòng qua tuyến đầu thẳng vào góc Carry địch.",
     },
     {
         "id": "pos_elise_amumu",
@@ -964,8 +964,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Elise19", "DA_Amumu19"],
         "trait_ids": [],
         "hex_hint": "Hàng 1 góc ngoài",
-        "title": "Elise đầu/giữa trận & Amumu Off-Tank: hàng 1 góc ngoài choáng tuyến sau",
-        "tip": "Xếp Elise (đặc biệt cầm Lời Thề Hộ Vệ ở đầu/giữa trận) hoặc Amumu off-tank tại hàng 1 góc ngoài để làm choáng thẳng tuyến sau đối thủ.",
+        "title": "Elise đầu/giữa trận & Amumu Off-Tank: hàng 1 góc ngoài",
+        "tip": "Xếp góc ngoài hàng 1 (Elise hợp Lời Thề Hộ Vệ) để choáng thẳng tuyến sau địch.",
     },
     {
         "id": "pos_bard",
@@ -973,8 +973,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Bard19"],
         "trait_ids": [],
         "hex_hint": "Chéo góc Carry địch",
-        "title": "Bard: xếp chéo góc chủ lực địch (khắc chế Beach Pop đứng tụm)",
-        "tip": "Đặt Bard ở góc chéo đối diện với chủ lực đối thủ để đường kỹ năng đi qua tối đa mục tiêu — cực kỳ lợi hại trước đội hình Beach Pop đứng cụm.",
+        "title": "Bard: xếp chéo góc chủ lực địch",
+        "tip": "Tối ưu đường chiêu qua nhiều mục tiêu — rất mạnh trước Beach Pop đứng cụm.",
     },
     {
         "id": "pos_graves",
@@ -982,8 +982,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Graves19"],
         "trait_ids": [],
         "hex_hint": "Cánh Tank yếu địch",
-        "title": "Graves: xếp phía Tank yếu hơn của địch để reset nhanh",
-        "tip": "Luôn hướng Graves sang cánh có Tank mỏng hơn của đối thủ để hạ gục sớm, tạo đà đẩy sâu vào hàng sau.",
+        "title": "Graves: xếp phía Tank yếu hơn của địch",
+        "tip": "Hạ Tank mỏng sớm để reset và đẩy thẳng vào tuyến sau.",
     },
     {
         "id": "pos_mel_tristana",
@@ -991,8 +991,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Mel19", "DA_Tristana19"],
         "trait_ids": [],
         "hex_hint": "Cùng cánh Carry địch",
-        "title": "Mel / Tristana: xếp cùng cánh chủ lực địch (3 mục tiêu gần nhất)",
-        "tip": "Kỹ năng của Mel và Tristana chọn 3 mục tiêu gần nhất — đặt cùng phía với chủ lực đối thủ để sát thương chạm tới tuyến sau sớm nhất.",
+        "title": "Mel / Tristana: xếp cùng cánh chủ lực địch",
+        "tip": "Kỹ năng nhắm 3 mục tiêu gần nhất — đặt cùng cánh để chạm Carry sớm nhất.",
     },
     {
         "id": "pos_camille",
@@ -1000,8 +1000,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Camille19"],
         "trait_ids": [],
         "hex_hint": "1 cột sau Camille",
-        "title": "Camille: đặt sát thương phụ thẳng 1 cột ngay phía sau Camille",
-        "tip": "Xếp tướng gây sát thương phụ thẳng hàng dọc ngay sau lưng Camille để dồn cùng mục tiêu và tối ưu hóa giá trị kỹ năng.",
+        "title": "Camille: đặt sát thương phụ thẳng 1 cột sau lưng",
+        "tip": "Dồn sát thương cùng 1 mục tiêu theo đường dọc để tối ưu kỹ năng.",
     },
     {
         "id": "pos_zoe_carry",
@@ -1009,26 +1009,26 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Zoe19"],
         "trait_ids": [],
         "hex_hint": "Tách Tank 2 góc",
-        "title": "Zoe chủ lực: tách Tank ra 2 góc tuyến trước",
-        "tip": "Khi chơi Zoe carry, chia đôi Tank sang 2 góc hàng đầu để kéo giãn đội hình địch, mở khe cho kỹ năng của Zoe lách thẳng vào chủ lực đối thủ.",
+        "title": "Zoe chủ lực: tách Tank ra 2 góc hàng đầu",
+        "tip": "Kéo giãn tuyến trước địch để mở khe cho kỹ năng lách thẳng vào Carry.",
     },
     {
         "id": "pos_ksante",
         "scope": "champion",
         "champion_ids": ["DA_KSante19"],
         "trait_ids": [],
-        "hex_hint": "Đối diện Solo Tank địch",
-        "title": "K'Sante: xếp thẳng mặt Solo Tank đối thủ để đá văng",
-        "tip": "Đặt K'Sante trực diện với Solo Tank của đối thủ để đẩy lùi Tank chính ra khỏi giao tranh, ép chủ lực mình đánh thẳng hàng sau địch.",
+        "hex_hint": "Đối diện Solo Tank",
+        "title": "K'Sante: xếp thẳng mặt Solo Tank địch",
+        "tip": "Đá văng Tank chính ra khỏi giao tranh để chủ lực bắn thẳng tuyến sau.",
     },
     {
         "id": "pos_wukong",
         "scope": "champion",
         "champion_ids": ["DA_Wukong19"],
         "trait_ids": [],
-        "hex_hint": "Giữa cụm tuyến trước địch",
-        "title": "Ngộ Không: xếp sát tối đa tuyến trước địch để cướp Giáp/Kháng Phép",
-        "tip": "Đặt Ngộ Không ở vị trí tiếp giáp nhiều tướng hàng đầu đối thủ nhất có thể nhằm đánh cắp tối đa chỉ số chống chịu.",
+        "hex_hint": "Giữa tuyến trước địch",
+        "title": "Ngộ Không: đặt sát tối đa tuyến trước địch",
+        "tip": "Tiếp giáp nhiều tướng hàng đầu nhất có thể để cướp tối đa Giáp & Kháng Phép.",
     },
     {
         "id": "pos_annie",
@@ -1036,8 +1036,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Annie19"],
         "trait_ids": [],
         "hex_hint": "Chếch trước Tank chính",
-        "title": "Annie: đặt ngay trước Tank chính hơi chếch để nhận aggro tung chiêu sớm",
-        "tip": "Xếp Annie ngay phía trước Tank chính lệch nhẹ góc để nhận đòn sớm, tích nhanh năng lượng kích hoạt chiêu đốt diện rộng.",
+        "title": "Annie: đặt chếch ngay trước Tank chính",
+        "tip": "Nhận đòn sớm tích nhanh năng lượng để tung chiêu đốt diện rộng đầu tiên.",
     },
     {
         "id": "pos_as_slow_debuff",
@@ -1045,17 +1045,17 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Lillia19", "DA_Garen19", "DA_Yorick19", "DA_Varus19"],
         "trait_ids": [],
         "hex_hint": "Cùng cánh Đấu Sĩ địch",
-        "title": "Lillia / Garen / Yorick / Varus: xếp cùng cánh chủ lực cận chiến địch",
-        "tip": "Đặt cùng phía với Đấu Sĩ / chủ lực cận chiến đối thủ để tung hiệu ứng suy yếu và làm chậm tốc đánh ngay đầu giao tranh.",
+        "title": "Lillia / Garen / Yorick / Varus: cùng cánh Đấu Sĩ địch",
+        "tip": "Áp hiệu ứng suy yếu & giảm tốc đánh lên chủ lực cận chiến địch từ đầu giao tranh.",
     },
     {
         "id": "pos_mr_shred_cluster",
         "scope": "champion",
         "champion_ids": ["DA_Yuumi19", "DA_Leona19", "DA_Malzahar19"],
         "trait_ids": [],
-        "hex_hint": "Cạnh chủ lực Phép khác",
-        "title": "Yuumi / Leona / Malzahar: xếp cạnh nguồn sát thương phép khác",
-        "tip": "Đặt Yuumi, Leona hoặc Malzahar gần các chủ lực phép khác trong đội để đồng bộ mục tiêu hưởng hiệu ứng trừ Kháng Phép.",
+        "hex_hint": "Cạnh chủ lực Phép",
+        "title": "Yuumi / Leona / Malzahar: xếp cạnh chủ lực Phép khác",
+        "tip": "Đồng bộ mục tiêu để khuếch đại hiệu ứng trừ Kháng Phép.",
     },
     {
         "id": "pos_trickshot_bounce",
@@ -1063,8 +1063,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Samira19", "DA_Draven19", "DA_Kaisa19", "DA_Vayne19", "DA_TwistedFate19"],
         "trait_ids": ["DA_Trickshot19"],
         "hex_hint": "Cùng cánh Carry địch",
-        "title": "Xạ Thuật Sư (Trickshot): xếp cùng cánh chủ lực địch để đạn nảy vào góc",
-        "tip": "Đặt chủ lực Xạ Thuật Sư cùng phía với chủ lực đối thủ để đòn đánh/kỹ năng nảy lan thẳng vào góc tuyến sau.",
+        "title": "Xạ Thuật Sư: xếp cùng cánh Carry địch",
+        "tip": "Đạn nảy Xạ Thuật Sư lan thẳng vào góc tuyến sau đối thủ.",
     },
     {
         "id": "pos_taliyah_row23",
@@ -1072,8 +1072,8 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Taliyah19"],
         "trait_ids": ["DA_OceanSong19"],
         "hex_hint": "Hàng 2 / Hàng 3",
-        "title": "Taliyah: xếp hàng 2 hoặc 3 nếu ô Beach Pop bị chặn",
-        "tip": "Không ngại xếp Taliyah lên hàng 2 hoặc hàng 3 khi ô Beach Pop bị kẹt — ở lần tung chiêu thứ 3, Taliyah tự lướt ra vị trí an toàn.",
+        "title": "Taliyah: xếp hàng 2–3 nếu ô Beach Pop bị chặn",
+        "tip": "Lần tung chiêu thứ 3 tự lướt ra vị trí an toàn nên không ngại đứng hàng 2–3.",
     },
     {
         "id": "pos_aurora_anywhere",
@@ -1081,48 +1081,48 @@ POSITIONING_RULES_RAW: list[dict[str, Any]] = [
         "champion_ids": ["DA_Aurora19"],
         "trait_ids": [],
         "hex_hint": "Linh hoạt mọi ô",
-        "title": "Aurora: có thể xếp ở bất kỳ vị trí nào",
-        "tip": "Aurora không phụ thuộc góc cố định — linh hoạt đổi vị trí để né kỹ năng diện rộng hoặc lốc của Janna/Locke.",
+        "title": "Aurora: xếp linh hoạt mọi ô",
+        "tip": "Không phụ thuộc góc cố định — dễ đổi vị trí né lốc Janna hoặc tia Locke.",
     },
     {
         "id": "pos_evelynn_bodyblock",
         "scope": "champion",
         "champion_ids": ["DA_Evelynn19"],
         "trait_ids": [],
-        "hex_hint": "Góc chặn đường cận chiến",
-        "title": "Evelynn: xếp ở góc có thể chặn đường di chuyển tướng cận chiến địch",
-        "tip": "Tận dụng vị trí góc của Evelynn để body-block đường áp sát của Đấu Sĩ/Sát Thủ cận chiến đối thủ.",
+        "hex_hint": "Góc chặn cận chiến",
+        "title": "Evelynn: xếp góc chặn đường cận chiến địch",
+        "tip": "Dùng vị trí góc để body-block đường áp sát của Đấu Sĩ/Sát Thủ địch.",
     },
 ]
 
 COUNTER_POSITIONING_RAW: list[dict[str, Any]] = [
     {
         "id": "counter_viego_smeech",
-        "against": "Viego / Smeech cuối trận",
+        "against": "Viego / Smeech",
         "champion_ids": ["DA_Viego19", "DA_Smeech19"],
         "trait_ids": ["DA_Mosher19"],
-        "tip": "KHÔNG xếp Solo Tank — hãy đặt một Tank ở Hàng 1 Cột 3 (A3/A5) cùng cánh với chủ lực để chặn hướng lao vào và ngắt chuỗi dứt điểm của Viego/Smeech.",
+        "tip": "Tránh Solo Tank — đặt 1 Tank ở A3/A5 cùng cánh Carry để chặn hướng lao vào.",
     },
     {
         "id": "counter_locke_janna_alistar_manager",
         "against": "Locke / Janna / Alistar vs Ô Quản Lý",
         "champion_ids": ["DA_Locke19", "DA_Janna19", "DA_Alistar19"],
         "trait_ids": ["DA_Manager19"],
-        "tip": "Ở cuối trận, chủ động di chuyển chủ lực ra khỏi Ô Quản Lý (Manager hex) nếu lobby có nhà cầm Locke (A3/A5), Janna (C2/C6) hoặc Alistar (A2/A6) canh sẵn góc.",
+        "tip": "Rời Carry khỏi Ô Quản Lý khi lobby có Locke (A3/A5), Janna (C2/C6) hoặc Alistar (A2/A6).",
     },
     {
         "id": "counter_draven_spread",
         "against": "Draven",
         "champion_ids": ["DA_Draven19"],
         "trait_ids": ["DA_Illbeats19", "DA_Trickshot19"],
-        "tip": "Xếp đội hình dàn trải tách rời (kiểu Đơn Độc / Lone Hero) để hạn chế tối đa sát thương xuyên và nảy rìu của Draven.",
+        "tip": "Xếp đội hình dàn trải tách rời (kiểu Đơn Độc) để né sát thương xuyên & nảy rìu.",
     },
     {
         "id": "counter_syndra_bait",
         "against": "Syndra",
         "champion_ids": ["DA_Syndra19"],
         "trait_ids": ["DA_OceanSong19"],
-        "tip": "Đặt một tướng tuyến sau sắp chết cầm sẵn 1 mảnh trang bị lẻ ở gần góc để làm mồi hứng loạt cầu của Syndra, bảo vệ an toàn cho chủ lực chính.",
+        "tip": "Đặt 1 tướng yếu cầm mảnh đồ lẻ gần góc làm mồi hứng cầu, bảo vệ Carry chính.",
     },
 ]
 
@@ -2308,9 +2308,8 @@ def analyze_player_with_kb(
 
         return {
             "summary": (
-                "Chưa có lịch sử trận Mùa 19 — áp dụng ngay quy tắc slam đồ hạng S "
-                "(Quỷ Thư Morello, Vương Miện Hoàng Gia, Thú Tượng Thạch Giáp, Bùa Xanh), "
-                "Top 5 Tank Flex và mẹo xếp góc chuẩn dưới đây để leo rank ổn định."
+                "Chưa có trận Mùa 19 — ưu tiên slam đồ hạng S (Quỷ Thư, Vương Miện, Thú Tượng, Bùa Xanh) "
+                "và xem mẹo xếp bài theo từng tướng trong trang Chi tiết đội hình."
             ),
             "item_audit": {
                 "s_tier_count": 0,
@@ -2323,8 +2322,8 @@ def analyze_player_with_kb(
                 "highlights": [
                     {
                         "severity": "info",
-                        "title": "Ưu tiên slam đồ hạng S giữ thế Flex từ Stage 2",
-                        "detail": "Quỷ Thư Morello, Thú Tượng Thạch Giáp, Vương Miện Hoàng Gia (+25% hồi máu/khiên), Giáp Tâm Linh và Bùa Xanh đang thống trị meta Mùa 19.",
+                        "title": "Ưu tiên slam đồ hạng S đầu trận",
+                        "detail": "Quỷ Thư Morello, Thú Tượng, Vương Miện Hoàng Gia, Giáp Tâm Linh và Bùa Xanh mạnh nhất meta.",
                         "icons": _build_icons(
                             catalog,
                             item_ids=[
@@ -2339,8 +2338,8 @@ def analyze_player_with_kb(
                     },
                     {
                         "severity": "info",
-                        "title": "Nắm rõ 2 cơ chế bắt buộc: Sona & Đồ Tể",
-                        "detail": "Sona (7g) không đánh thường nên tránh Shojin & Nanh Nashor; tướng Đồ Tể đã tự cộng Tốc Đánh nên tránh slam sớm Cuồng Đao/Bùa Đỏ.",
+                        "title": "2 lưu ý đồ bắt buộc: Sona & Đồ Tể",
+                        "detail": "Sona tránh Shojin & Nanh Nashor; Đồ Tể tránh slam sớm Cuồng Đao / Bùa Đỏ.",
                         "icons": _build_icons(
                             catalog,
                             champion_ids=["DA_Sona19"],
@@ -2519,7 +2518,7 @@ def analyze_player_with_kb(
             {
                 "severity": "critical",
                 "title": f"Lắp {bad_names} trên Sona ({sona_bad_items_games} trận)",
-                "detail": "Sona (7g) KHÔNG đánh thường và tự chuyển SMCK/Tốc Đánh sang SMPT — tuyệt đối tránh Ngọn Giáo Shojin và Nanh Nashor; hãy đổi sang Bùa Xanh, Găng Bảo Thạch, Vô Cực Kiếm hoặc Kiếm Tử Thần.",
+                "detail": "Sona không đánh thường — tránh Shojin & Nanh Nashor, ưu tiên Bùa Xanh, Găng Bảo Thạch, Vô Cực hoặc Kiếm Tử Thần.",
                 "icons": _build_icons(
                     catalog,
                     champion_ids=["DA_Sona19"],
@@ -2534,8 +2533,8 @@ def analyze_player_with_kb(
         warnings.append(
             {
                 "severity": "warning",
-                "title": f"Thiếu Giảm Hồi Máu trong meta Tank hồi phục ({anti_heal_games}/{total_games} trận)",
-                "detail": "Vương Miện Hoàng Gia (+25% hiệu lực hồi máu/lá chắn) và Giáp Tâm Linh đang rất mạnh — hãy ưu tiên slam sớm Quỷ Thư Morello, Bùa Đỏ hoặc Áo Choàng Lửa.",
+                "title": f"Thiếu Giảm Hồi Máu ({anti_heal_games}/{total_games} trận)",
+                "detail": "Ưu tiên slam sớm Quỷ Thư Morello, Bùa Đỏ hoặc Áo Choàng Lửa để khắc chế Tank Vương Miện + Giáp Tâm Linh.",
                 "icons": _build_icons(
                     catalog,
                     item_ids=["DA_Morellonomicon", "DA_RedBuff", "DA_SunfireCape"],
@@ -2548,7 +2547,7 @@ def analyze_player_with_kb(
             {
                 "severity": "strength",
                 "title": f"Kỷ luật Giảm Hồi Máu tốt ({anti_heal_games}/{total_games} trận)",
-                "detail": "Bạn duy trì đều Quỷ Thư Morello / Bùa Đỏ / Áo Choàng Lửa để khắc chế các tuyến trước hồi phục mạnh ở Mùa 19.",
+                "detail": "Duy trì đều Quỷ Thư Morello / Bùa Đỏ / Áo Choàng Lửa trước các tuyến trước hồi phục mạnh.",
                 "icons": _build_icons(
                     catalog, item_ids=["DA_Morellonomicon", "DA_RedBuff"], max_icons=3
                 ),
@@ -2559,8 +2558,8 @@ def analyze_player_with_kb(
         warnings.append(
             {
                 "severity": "warning",
-                "title": f"Bẫy ghép đồ Tốc Đánh cho Đồ Tể ({slayer_as_trap_games} trận)",
-                "detail": "Tộc Đồ Tể đã cộng sẵn rất nhiều Tốc Đánh — Cuồng Đao Guinsoo & Bùa Đỏ kém tối ưu hơn Huyết Kiếm (+35% hút máu) và Quyền Năng Khổng Lồ (+15% máu & miễn nhiễm CC).",
+                "title": f"Bẫy đồ Tốc Đánh cho Đồ Tể ({slayer_as_trap_games} trận)",
+                "detail": "Đồ Tể đã cộng sẵn Tốc Đánh — ưu tiên Huyết Kiếm & Quyền Năng Khổng Lồ thay vì Cuồng Đao / Bùa Đỏ.",
                 "icons": _build_icons(
                     catalog,
                     trait_ids=["DA_Mosher19"],
@@ -2580,8 +2579,8 @@ def analyze_player_with_kb(
         warnings.append(
             {
                 "severity": "warning",
-                "title": f"Dùng nhiều trang bị hạng C ({c_cnt}/{total_tiered} món — {round(c_cnt / total_tiered * 100)}%)",
-                "detail": f"Các món hạng C hay xuất hiện ({top_c_names}) kém ổn định ở Mùa 19; hãy ưu tiên chuyển mảnh sang hạng S/A như Bùa Xanh, Quỷ Thư Morello, Vương Miện Hoàng Gia, Giáp Tâm Linh hoặc Chùy Đoản Côn.",
+                "title": f"Dùng nhiều trang bị hạng C ({c_cnt}/{total_tiered} món · {round(c_cnt / total_tiered * 100)}%)",
+                "detail": f"Hay ghép {top_c_names} — nên xoay mảnh sang đồ hạng S/A (Bùa Xanh, Quỷ Thư, Vương Miện, Giáp Tâm Linh).",
                 "icons": _build_icons(catalog, item_ids=top_c_ids, max_icons=4),
             }
         )
@@ -2590,8 +2589,8 @@ def analyze_player_with_kb(
         highlights.append(
             {
                 "severity": "strength",
-                "title": f"Ưu tiên trang bị Meta S/A rất chuẩn ({sa_pct}%)",
-                "detail": f"Có tới {s_cnt} món hạng S và {a_cnt} món hạng A trên tổng {total_tiered} trang bị hoàn chỉnh — tối ưu hóa tốt sức mạnh bàn cờ Mùa 19.",
+                "title": f"Tư duy đồ Meta S/A chuẩn ({sa_pct}%)",
+                "detail": f"{s_cnt} món hạng S + {a_cnt} món hạng A trên tổng {total_tiered} trang bị hoàn chỉnh.",
                 "icons": _build_icons(
                     catalog,
                     item_ids=["DA_GargoyleStoneplate", "DA_Crownguard", "DA_Morellonomicon", "DA_BlueBuff"],
@@ -2604,8 +2603,8 @@ def analyze_player_with_kb(
         warnings.append(
             {
                 "severity": "warning",
-                "title": f"Karthus ghép Shojin/Bùa Xanh thay vì SMPT thuần ({karthus_mana_games} trận)",
-                "detail": "Karthus mạnh nhất với bộ SMPT bùng nổ (Găng Bảo Thạch, Mũ Phù Thủy, Chùy Đoản Côn) thay vì trang bị hồi năng lượng.",
+                "title": f"Karthus ghép Shojin/Bùa Xanh ({karthus_mana_games} trận)",
+                "detail": "Ưu tiên SMPT thuần (Găng Bảo Thạch, Mũ Phù Thủy, Chùy Đoản Côn) thay vì đồ hồi năng lượng.",
                 "icons": _build_icons(
                     catalog,
                     champion_ids=["DA_Karthus19"],
@@ -2619,8 +2618,8 @@ def analyze_player_with_kb(
         warnings.append(
             {
                 "severity": "warning",
-                "title": f"Qiyana ưu tiên Kiếm Tử Thần hơn Vô Cực Kiếm ({qiyana_ie_games} trận)",
-                "detail": "Ở Mùa 19, Kiếm Tử Thần cho hiệu quả sát thương tốt hơn Vô Cực Kiếm trên Qiyana.",
+                "title": f"Qiyana nên dùng Kiếm Tử Thần > Vô Cực ({qiyana_ie_games} trận)",
+                "detail": "Kiếm Tử Thần tối ưu sát thương hơn Vô Cực Kiếm trên Qiyana ở Mùa 19.",
                 "icons": _build_icons(
                     catalog,
                     champion_ids=["DA_Qiyana19"],
@@ -2639,7 +2638,7 @@ def analyze_player_with_kb(
             {
                 "severity": "warning",
                 "title": f"Bẫy Solo Tank Shyvana ({shyvana_solo_tank_games} trận)",
-                "detail": "Shyvana thiên sát thương nên rất mỏng nếu gánh tuyến trước một mình — hãy kẹp thêm Amumu, K'Sante, Garen, Alistar hoặc Tibbers cầm đồ Tank chính.",
+                "detail": "Shyvana dễ bốc hơi khi tank một mình — kẹp thêm Amumu, K'Sante, Garen, Alistar hoặc Tibbers.",
                 "icons": _build_icons(
                     catalog,
                     champion_ids=["DA_Shyvana19", "DA_Amumu19", "DA_Alistar19"],
@@ -2654,8 +2653,8 @@ def analyze_player_with_kb(
         warnings.append(
             {
                 "severity": "warning",
-                "title": f"Lưu ý Dr. Mundo chưa kịp tích máu ({mundo_solo_tank_games} trận out-top)",
-                "detail": "Dr. Mundo rất yếu 1–2 vòng đầu khi chưa tích đủ Máu: hãy xếp giữa hàng 1 tích máu trước rồi mới chuyển bộ đồ Tank chính sang.",
+                "title": f"Dr. Mundo chưa kịp tích máu ({mundo_solo_tank_games} trận)",
+                "detail": "Đặt giữa hàng 1 tích máu 1–2 vòng trước rồi mới chuyển bộ đồ Tank chính sang.",
                 "icons": _build_icons(catalog, champion_ids=["DA_DrMundo19", "DA_Rell19"], max_icons=3),
             }
         )
@@ -2895,15 +2894,14 @@ def analyze_player_with_kb(
     if total_tiered > 0:
         sa_pct = round((s_cnt + a_cnt) / total_tiered * 100)
         summary_parts.append(
-            f"Kiểm định {total_tiered} trang bị trong {total_games} trận: {sa_pct}% đạt hạng S/A ({s_cnt}S · {a_cnt}A · {b_cnt}B · {c_cnt}C), "
-            f"Giảm Hồi Máu xuất hiện {anti_heal_games}/{total_games} trận."
+            f"{sa_pct}% trang bị bậc S/A ({s_cnt}S · {a_cnt}A · {b_cnt}B · {c_cnt}C) · Giảm Hồi Máu {anti_heal_games}/{total_games} trận."
         )
     if warnings:
-        summary_parts.append(f"Phát hiện {len(warnings)} điểm cần chỉnh ngay theo Cẩm Nang Mùa 19: {warnings[0]['title']}.")
+        summary_parts.append(f"Ưu tiên chỉnh: {warnings[0]['title']}.")
     elif matched_archetypes:
-        summary_parts.append(f"Lối đánh sát nhất với giáo án {matched_archetypes[0]['name']} — bám chắc checklist xếp bài và BiS chuẩn bên dưới.")
+        summary_parts.append(f"Gần nhất với khung {matched_archetypes[0]['name']}.")
     else:
-        summary_parts.append("Kỷ luật ghép đồ và khung bài Mùa 19 khá ổn định; tối ưu thêm vị trí xếp bài góc để nâng tỷ lệ Top 1.")
+        summary_parts.append("Kỷ luật ghép đồ Mùa 19 khá ổn định.")
 
     return {
         "summary": " ".join(summary_parts),
