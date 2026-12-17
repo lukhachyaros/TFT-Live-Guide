@@ -17023,6 +17023,34 @@ img[data-item-id]:hover {
   font-weight: 700;
 }
 
+.live-backend-connect.is-connected {
+  padding: 10px 14px;
+}
+
+.live-backend-connect.is-connected > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.live-backend-connect.is-connected > summary::-webkit-details-marker {
+  display: none;
+}
+
+.live-backend-toggle-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-soft);
+}
+
+.live-backend-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 @media (max-width: 980px) {
   .live-broadcast-grid {
     grid-template-columns: 1fr;

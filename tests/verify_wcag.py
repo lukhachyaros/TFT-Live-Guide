@@ -33,6 +33,7 @@ ALLOWED_JS_API_PREFIXES = (
     "https://data.metatft.com/",
     "https://cdn.metatft.com/",
     "https://raw.communitydragon.org/",
+    "https://tft-live-guide-api.onrender.com",
 )
 DISALLOWED_JS_URL_PREFIXES = (
     "https://raw.communitydragon.org/latest/cdragon/tft",

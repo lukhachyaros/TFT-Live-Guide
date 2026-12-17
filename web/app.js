@@ -12,7 +12,7 @@
   const SHOW_COORDS_STORAGE_KEY = "tft_live_guide_show_coords";
   const LIVE_BACKEND_STORAGE_KEY = "tft_live_guide_backend_url";
   const LIVE_HOST_TOKENS_STORAGE_KEY = "tft_live_guide_host_tokens";
-  const DEFAULT_LIVE_API_BASE = "";
+  const DEFAULT_LIVE_API_BASE = "https://tft-live-guide-api.onrender.com";
 
   function isHostedStaticOrigin() {
     const host = String(window.location.hostname || "").toLowerCase();
@@ -23493,22 +23493,43 @@
   function renderLiveBackendConnectHtml() {
     if (!isHostedStaticOrigin()) return "";
     const activeBase = getLiveApiBase();
+    if (activeBase) {
+      return `
+        <details class="live-backend-connect is-connected">
+          <summary class="live-backend-connect-head">
+            <span><strong class="live-backend-status is-ok">● Backend Live đã kết nối</strong> · <code>${escapeHtml(activeBase)}</code></span>
+            <span class="live-backend-toggle-hint">Đổi máy chủ</span>
+          </summary>
+          <div class="live-backend-details-body">
+            <p class="live-backend-connect-sub">
+              Đang đồng bộ trực tiếp Online/In-Game Riot API, Phòng Live WebSocket và tải PC Companion Bridge từ máy chủ trên.
+            </p>
+            <form class="live-backend-row" data-live-backend-form>
+              <input
+                type="text"
+                inputmode="url"
+                class="live-backend-input"
+                name="backend_url"
+                value="${escapeHtml(activeBase)}"
+                placeholder="tft-live-guide-api.onrender.com"
+                aria-label="Địa chỉ máy chủ Backend Live"
+                required
+              >
+              <button type="submit" class="btn-primary btn-sm">Kiểm tra & Lưu</button>
+              <button type="button" class="btn-secondary btn-sm" data-clear-live-backend>Mặc định</button>
+            </form>
+            <div class="live-backend-status is-ok" data-live-backend-status>Sẵn sàng nhận dữ liệu trực tiếp.</div>
+          </div>
+        </details>
+      `;
+    }
     return `
       <div class="live-backend-connect">
         <div class="live-backend-connect-head">
-          <strong>${activeBase ? "Đã kết nối Backend Live" : "Kết nối Backend Live (Render.com miễn phí)"}</strong>
-          ${
-            activeBase
-              ? `<button type="button" class="btn-secondary btn-xs" data-clear-live-backend>Ngắt / Đổi server</button>`
-              : ""
-          }
+          <strong>Kết nối Backend Live</strong>
         </div>
         <p class="live-backend-connect-sub">
-          ${
-            activeBase
-              ? `Đang dùng máy chủ <code>${escapeHtml(activeBase)}</code> cho kiểm tra Online/In-Game Riot API, Phòng Live WebSocket và tải PC Companion Bridge.`
-              : "Dán tên miền Backend Live của bạn (ví dụ <code>tft-live-guide-api.onrender.com</code>) để bật theo dõi trận trực tiếp, WebSocket từng vòng và kiểm tra trạng thái Online."
-          }
+          Dán tên miền Backend Live của bạn (ví dụ <code>tft-live-guide-api.onrender.com</code>) để bật theo dõi trận trực tiếp, WebSocket từng vòng và kiểm tra trạng thái Online.
         </p>
         <form class="live-backend-row" data-live-backend-form>
           <input
@@ -23516,16 +23537,14 @@
             inputmode="url"
             class="live-backend-input"
             name="backend_url"
-            value="${escapeHtml(activeBase)}"
+            value=""
             placeholder="tft-live-guide-api.onrender.com"
             aria-label="Địa chỉ máy chủ Backend Live"
             required
           >
           <button type="submit" class="btn-primary btn-sm">Kiểm tra & Kết nối</button>
         </form>
-        <div class="live-backend-status ${activeBase ? "is-ok" : ""}" data-live-backend-status>
-          ${activeBase ? "Sẵn sàng nhận dữ liệu trực tiếp." : "Chưa kết nối server."}
-        </div>
+        <div class="live-backend-status" data-live-backend-status>Chưa kết nối server.</div>
       </div>
     `;
   }
