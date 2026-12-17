@@ -24,6 +24,9 @@ from .schemas import (
     EmblemTraitProgress,
     Item,
     Trait,
+    UnlockPlanCard,
+    UnlockPlannerRequest,
+    UnlockPlannerResponse,
 )
 from .static_data import (
     infer_trait_breakpoint_styles,
@@ -31,6 +34,19 @@ from .static_data import (
     sort_trait_summaries,
 )
 from .suggest import CatalogProtocol
+from .unlock_rules import (
+    COMMIT_GROUP_LABELS_VI,
+    SET19_UNLOCK_RULES,
+    SMEECH_PROVEN_BLUEPRINTS,
+    UNLOCK_PLANNER_TARGETS,
+    can_add_unit_unlock_safe,
+    check_board_unlock_compatibility,
+    count_active_non_unique_traits,
+    get_hard_commit_groups,
+    list_collab_groups,
+    solve_collab_sona_boards,
+    solve_dynamic_smeech_board,
+)
 
 # Canonical overrides for emblem IDs whose prefix differs from their trait ID.
 _EMBLEM_TO_TRAIT_OVERRIDES: dict[str, str] = {
@@ -176,7 +192,7 @@ _BRUISER_FRONTLINE_IDS: set[str] = {
     "DA_Vi19",
     "DA_Mordekaiser19",
     "DA_LeeSin19",
-    "DA_NunuWillump19",
+    "DA_Nunu19",
     "DA_Yone19",
     "DA_Yasuo19",
     "DA_Jax19",
@@ -809,17 +825,29 @@ def _pick_best_native_units(
     meta_freq: Counter[str],
     exclude: set[str] | None = None,
     prefer_traits: set[str] | None = None,
+    current_board: list[str] | None = None,
+    emblem_trait_counts: Counter[str] | None = None,
+    target_level: int = 8,
+    allow_hard_commit: bool = True,
 ) -> list[str]:
-    """Select the strongest native champions for a trait while preserving native tanks & carries."""
+    """Select the strongest unlock-legal native champions for a trait while preserving tanks & carries."""
     if count_needed <= 0:
         return []
     excl = exclude or set()
     pref = prefer_traits or set()
-    pool = [
-        c
-        for c in catalog.champions.values()
-        if trait_id in c.traits and c.id not in excl
-    ]
+    base_board = list(current_board or [])
+    emb_counts = emblem_trait_counts if emblem_trait_counts is not None else Counter({trait_id: 1})
+
+    pool = []
+    for c in catalog.champions.values():
+        if trait_id not in c.traits or c.id in excl or c.cost >= 7:
+            continue
+        ul = SET19_UNLOCK_RULES.get(c.id)
+        if ul and ul.get("is_hard_commit") and not allow_hard_commit:
+            continue
+        if not can_add_unit_unlock_safe(c.id, base_board, emb_counts, target_level, catalog):
+            continue
+        pool.append(c)
 
     def _unit_rank(c: Champion) -> float:
         score = _champion_power_score(c, meta_freq)
@@ -827,20 +855,37 @@ def _pick_best_native_units(
         score += shared_pref * 24.0
         if _is_true_tank(c) and c.id in _TOP_FLEX_TANKS:
             score += 8.0
+        # Gently prefer non-hard-commit units when another unit of same tier is equally strong
+        ul = SET19_UNLOCK_RULES.get(c.id)
+        if ul and ul.get("is_hard_commit") and trait_id not in emb_counts:
+            score -= 10.0
         return score
 
     pool.sort(key=lambda c: (-_unit_rank(c), -c.cost, c.name))
-    chosen = list(pool[:count_needed])
-    chosen_ids = {c.id for c in chosen}
+    chosen: list[Champion] = []
+    chosen_ids: set[str] = set()
+    for c in pool:
+        if len(chosen) >= count_needed:
+            break
+        if can_add_unit_unlock_safe(c.id, base_board + [x.id for x in chosen], emb_counts, target_level, catalog):
+            chosen.append(c)
+            chosen_ids.add(c.id)
 
     # Preserve native true tank presence (up to 2 when available in the trait's pool)
     pool_tanks = [c for c in pool if _is_true_tank(c)]
     target_native_tanks = min(len(pool_tanks), 2 if count_needed >= 4 else 1)
     while sum(1 for c in chosen if _is_true_tank(c)) < target_native_tanks:
-        next_tank = next((t for t in pool_tanks if t.id not in chosen_ids), None)
+        next_tank = next(
+            (
+                t
+                for t in pool_tanks
+                if t.id not in chosen_ids
+                and can_add_unit_unlock_safe(t.id, base_board + [x.id for x in chosen], emb_counts, target_level, catalog)
+            ),
+            None,
+        )
         if next_tank is None:
             break
-        # Replace lowest-ranked non-tank in chosen
         replace_idx = None
         for idx in range(len(chosen) - 1, -1, -1):
             if not _is_true_tank(chosen[idx]):
@@ -855,7 +900,15 @@ def _pick_best_native_units(
     # Likewise preserve at least 1 native carry if the trait pool has carries
     pool_carries = [c for c in pool if _is_true_carry(c)]
     if chosen and pool_carries and not any(_is_true_carry(c) for c in chosen):
-        next_carry = next((c for c in pool_carries if c.id not in chosen_ids), None)
+        next_carry = next(
+            (
+                c
+                for c in pool_carries
+                if c.id not in chosen_ids
+                and can_add_unit_unlock_safe(c.id, base_board + [x.id for x in chosen[:-1]], emb_counts, target_level, catalog)
+            ),
+            None,
+        )
         if next_carry is not None:
             chosen[-1] = next_carry
 
@@ -870,7 +923,7 @@ def _pick_focused_non_native_holders(
     meta_freq: Counter[str],
     preferred_partner_trait: str | None = None,
 ) -> list[str]:
-    """Fill remaining slots with cohesive, role-balanced tanks & carries (never all-DPS or all-tank)."""
+    """Fill remaining slots with cohesive, unlock-legal, role-balanced tanks & carries."""
     if slots_to_fill <= 0:
         return []
     chosen = list(current_ids)
@@ -923,8 +976,19 @@ def _pick_focused_non_native_holders(
         for champ in catalog.champions.values():
             if champ.id in chosen_set:
                 continue
-            # Never pick 7-cost conditional units as generic filler
-            if champ.cost >= 7:
+            # Never pick 7-cost conditional units or Stage-2 Seraphine reroll as generic filler
+            if champ.cost >= 7 or champ.id == "DA_Seraphine19_Indie":
+                continue
+
+            # Strictly block unlock-illegal units or conflicting hard early-game commit units!
+            if not can_add_unit_unlock_safe(
+                champ.id,
+                chosen,
+                required_holder_traits,
+                total_level,
+                catalog,
+                strict_final=True,
+            ):
                 continue
 
             # If any emblem trait still lacks non-native holders, enforce non-native constraint
@@ -943,7 +1007,6 @@ def _pick_focused_non_native_holders(
                 if tid not in champ.traits:
                     aff, _ = _emblem_holder_affinity(champ, tid)
                     emblem_fit = max(emblem_fit, aff)
-            # Only reward emblem fit strongly when we aren't urgently short on true tanks
             score += emblem_fit * (0.45 if must_pick_tank else 1.05)
 
             # Focus on completing existing board traits (depth, NOT splashing 1/2 dead traits!)
@@ -990,7 +1053,6 @@ def _pick_focused_non_native_holders(
                     score -= 150.0
             else:
                 if need_min_tanks > 0:
-                    # Still below minimum tank floor -> prioritize true tanks decisively
                     if is_tank:
                         score += 110.0
                         if champ.id in _TOP_FLEX_TANKS:
@@ -1002,7 +1064,6 @@ def _pick_focused_non_native_holders(
                     else:
                         score -= 35.0
                 elif need_min_carries > 0:
-                    # Below minimum carry floor -> prioritize strong damage carries
                     if is_carry:
                         score += 110.0
                         if champ.cost >= 4:
@@ -1016,10 +1077,8 @@ def _pick_focused_non_native_holders(
                     and is_carry
                     and emblem_fit >= 18.0
                 ):
-                    # Already hit min true tanks; use the final slot for an on-role carry holder
                     score += 62.0 + (12.0 if is_bruiser else 0.0)
                 elif need_ideal_tanks > 0:
-                    # Aim for ideal_tanks (e.g. 3 tanks at Lv.8) while still leaving room for 1 on-role carry holder
                     if is_tank:
                         score += 64.0
                         if champ.id in _TOP_FLEX_TANKS:
@@ -1032,7 +1091,6 @@ def _pick_focused_non_native_holders(
                     if is_carry and champ.cost >= 3:
                         score += 46.0
                 elif true_tanks >= max_tanks and is_tank:
-                    # Prevent bloated 6+ tank boards unless emblem trait itself is a tank trait
                     if not any(tid in _TANK_TRAIT_IDS for tid in required_holder_traits):
                         score -= 38.0
 
@@ -1057,12 +1115,13 @@ def _rebalance_board_roles(
     protected_ids: set[str] | None = None,
     enforce_ideal_tanks: bool = False,
 ) -> list[str]:
-    """Guarantee a playable tank/carry balance without breaking valid emblem holder capacity."""
+    """Guarantee playable tank/carry balance AND 100% Set 19 unlock legality."""
     board = list(dict.fromkeys(cid for cid in champ_ids if cid in catalog.champions))
     if len(board) < 4:
         return board
 
-    min_tanks, ideal_tanks, _, min_carries, _ = _role_quotas(max(target_level, len(board)))
+    eff_lvl = max(target_level, len(board))
+    min_tanks, ideal_tanks, _, min_carries, _ = _role_quotas(eff_lvl)
     desired_tanks = ideal_tanks if enforce_ideal_tanks else min_tanks
     prot = protected_ids or set()
     emblem_tids = set(emblem_trait_counts.keys())
@@ -1119,7 +1178,49 @@ def _rebalance_board_roles(
                 score += 7.0
         return score
 
-    # 1) Ensure enough true tanks
+    # 0) First repair any unlock-illegal units (e.g. unsatisfied unlock prereqs or conflicting hard commits)
+    for _ in range(len(board)):
+        illegal_cids = [
+            cid
+            for cid in board
+            if not can_add_unit_unlock_safe(
+                cid,
+                [x for x in board if x != cid],
+                emblem_trait_counts,
+                eff_lvl,
+                catalog,
+                strict_final=True,
+            )
+        ]
+        if not illegal_cids:
+            break
+        # Prefer replacing non-protected illegal unit first
+        drop_cid = next((c for c in illegal_cids if c not in prot), illegal_cids[0])
+        drop_is_tank = _is_true_tank(catalog.champions[drop_cid])
+        rest = [x for x in board if x != drop_cid]
+        board_set = set(board)
+        best_rep: str | None = None
+        best_key_r: tuple[int, int, int, float] | None = None
+        for cand in catalog.champions.values():
+            if cand.id in board_set or cand.cost >= 7:
+                continue
+            if not can_add_unit_unlock_safe(cand.id, rest, emblem_trait_counts, eff_lvl, catalog, strict_final=True):
+                continue
+            cand_board = rest + [cand.id]
+            if not _holders_valid(cand_board):
+                continue
+            same_role = 1 if (_is_true_tank(cand) == drop_is_tank) else 0
+            bp_v = _emblem_bp_value(cand_board)
+            syn = _unit_synergy_on_board(cand, rest)
+            key_r = (same_role, bp_v[0], bp_v[1], syn)
+            if best_key_r is None or key_r > best_key_r:
+                best_key_r = key_r
+                best_rep = cand.id
+        if best_rep is None:
+            break
+        board[board.index(drop_cid)] = best_rep
+
+    # 1) Ensure enough true tanks (strictly unlock-legal replacements!)
     while sum(1 for cid in board if _is_true_tank(catalog.champions[cid])) < desired_tanks:
         cur_tanks = sum(1 for cid in board if _is_true_tank(catalog.champions[cid]))
         cur_bp_val = _emblem_bp_value(board)
@@ -1128,7 +1229,6 @@ def _rebalance_board_roles(
         droppable = [cid for cid in board if not _is_true_tank(catalog.champions[cid])]
         if not droppable:
             break
-        # Prefer dropping non-protected units first
         non_prot_drop = [cid for cid in droppable if cid not in prot]
         if non_prot_drop:
             droppable = non_prot_drop
@@ -1150,6 +1250,11 @@ def _rebalance_board_roles(
                 cand_board = rest + [tank.id]
                 if not _holders_valid(cand_board):
                     continue
+                if not can_add_unit_unlock_safe(tank.id, rest, emblem_trait_counts, eff_lvl, catalog, strict_final=True):
+                    continue
+                # Dropping drop_cid must not break another unit's unlock prerequisite (e.g. dropping Xayah breaks Janna!)
+                if not check_board_unlock_compatibility(cand_board, emblem_trait_counts, eff_lvl, catalog)[0]:
+                    continue
                 new_bp = _emblem_bp_value(cand_board)
                 if strict_no_bp_loss and new_bp < cur_bp_val:
                     continue
@@ -1164,7 +1269,7 @@ def _rebalance_board_roles(
         drop_cid, add_cid = best_swap
         board[board.index(drop_cid)] = add_cid
 
-    # 2) Ensure enough true carries (e.g. pure 6-Bodyguard / 6-Frontman boards still need real damage!)
+    # 2) Ensure enough true carries (strictly unlock-legal replacements!)
     while sum(1 for cid in board if _is_true_carry(catalog.champions[cid])) < min_carries:
         cur_bp_val = _emblem_bp_value(board)
         droppable = [cid for cid in board if _is_true_tank(catalog.champions[cid])]
@@ -1189,6 +1294,10 @@ def _rebalance_board_roles(
             for carry in carry_pool:
                 cand_board = rest + [carry.id]
                 if not _holders_valid(cand_board):
+                    continue
+                if not can_add_unit_unlock_safe(carry.id, rest, emblem_trait_counts, eff_lvl, catalog, strict_final=True):
+                    continue
+                if not check_board_unlock_compatibility(cand_board, emblem_trait_counts, eff_lvl, catalog)[0]:
                     continue
                 new_bp = _emblem_bp_value(cand_board)
                 if new_bp[0] == 0 and cur_bp_val[0] > 0:
@@ -1223,7 +1332,7 @@ def _score_emblem_recommendation(
     meta_comp: Comp | None = None,
     swaps_count: int = 0,
 ) -> tuple[float, str]:
-    """Compute 0..100 fit score and effective tier rewarding depth AND real tank/carry balance."""
+    """Compute 0..100 fit score rewarding depth, tank/carry balance, AND real Set 19 unlock legality."""
     # 1. Breakpoint power & upgrade (max 38 pts)
     bp_pts = 0.0
     if progress_list:
@@ -1282,7 +1391,6 @@ def _score_emblem_recommendation(
     elif max_depth >= 3:
         purity_pts += 5.0
 
-    # Prefer focused boards (1-5 core multi-unit traits) over scattered 6+ shallow flex traits
     if 1 <= len(active_multi) <= 4:
         purity_pts += 5.0
     elif len(active_multi) == 5:
@@ -1291,7 +1399,7 @@ def _score_emblem_recommendation(
         purity_pts += 1.0
     purity_pts = min(15.0, purity_pts)
 
-    # 4. Real Tank / Carry balance evaluation (applies to BOTH synthesized & meta boards)
+    # 4. Real Tank / Carry balance & Set 19 Unlock Legality evaluation
     champs = [catalog.champions[cid] for cid in champ_ids if cid in catalog.champions]
     true_tanks = sum(1 for c in champs if _is_true_tank(c))
     bruisers = sum(1 for c in champs if _is_bruiser_frontline(c))
@@ -1313,6 +1421,22 @@ def _score_emblem_recommendation(
         balance_delta = 4.5 + (1.5 if has_active_tank_trait else 0.0)
     elif true_tanks >= 2 and true_carries >= 2:
         balance_delta = 2.0 + (1.5 if (has_active_tank_trait or bruisers >= 1) else 0.0)
+
+    emb_counts_check = Counter({p.trait_id: p.emblem_count for p in progress_list})
+    unlock_ok, _ = check_board_unlock_compatibility(
+        champ_ids,
+        emb_counts_check,
+        max(len(champs), 8),
+        catalog,
+    )
+    if not unlock_ok:
+        balance_delta -= 32.0
+
+    # Discourage forcing unrelated emblems onto a meta comp when only 1 of 3+ emblem traits truly fits
+    if meta_comp is not None and len(progress_list) >= 3:
+        deep_matches = sum(1 for p in progress_list if p.native_count >= 2 and p.active_breakpoint is not None)
+        if deep_matches <= 1:
+            balance_delta -= 7.0
 
     # 5. Meta strength or board unit quality (max 23 pts)
     if meta_comp is not None:
@@ -1351,8 +1475,10 @@ def _score_emblem_recommendation(
     else:
         eff_tier = "C"
 
-    # Hard tier caps: an all-DPS (0 tank) or all-tank (0 carry) board can NEVER earn S+/S/A
-    if true_tanks == 0 or true_carries == 0:
+    # Hard tier caps: unlock-illegal boards -> C; 0-tank/0-carry boards -> B/C
+    if not unlock_ok:
+        eff_tier = "C"
+    elif true_tanks == 0 or true_carries == 0:
         if eff_tier in {"S+", "S", "A"}:
             eff_tier = "B" if total >= 54.0 else "C"
     elif true_tanks == 1 and bruisers == 0 and len(champs) >= 7 and meta_comp is None:
@@ -1393,6 +1519,10 @@ def _build_synthesized_focused_comps(
         unique_ids = list(dict.fromkeys(cid for cid in champ_ids if cid in catalog.champions))
         if not unique_ids:
             return None
+        unlock_ok, _ = check_board_unlock_compatibility(unique_ids, emblem_trait_counts, board_level, catalog)
+        if not unlock_ok:
+            return None
+
         traits_after = _compute_traits_with_emblems(unique_ids, emblem_trait_counts, catalog)
         progress = _build_trait_progress(unique_ids, emblem_trait_counts, catalog, board_level)
         holders, placed = _assign_emblems_to_board(unique_ids, selected_emblems, catalog, meta_freq=meta_freq)
@@ -1426,6 +1556,10 @@ def _build_synthesized_focused_comps(
                 0,
                 f"Cân bằng công/thủ: {len(tank_names)} Tank tuyến trước ({', '.join(tank_names[:3])}) che chắn cho {len(carry_names)} chủ lực sát thương",
             )
+        hard_groups = get_hard_commit_groups(unique_ids)
+        if hard_groups:
+            grp_desc = ", ".join(COMMIT_GROUP_LABELS_VI.get(g, g) for g in hard_groups)
+            reasons.append(f"Lộ trình mở khóa đồng nhất: {grp_desc} (không xung đột điều kiện mở khóa đầu trận)")
         for prog in progress:
             if prog.is_prismatic:
                 reasons.append(f"Chạm mốc tối thượng {prog.active_breakpoint} {prog.trait_name} (chỉ mở khóa hoặc tối ưu nhờ Ấn)")
@@ -1441,7 +1575,6 @@ def _build_synthesized_focused_comps(
                 f"(tăng cấp hoặc dùng Vương Miện Chiến Thuật để gắn thêm Ấn dư)"
             )
 
-        # Deduplicate reasons preserving order
         dedup_reasons = list(dict.fromkeys(reasons))[:5]
 
         return EmblemCompRecommendation(
@@ -1485,17 +1618,21 @@ def _build_synthesized_focused_comps(
         # 1) Primary pure vertical board at target_level
         best_bp = _highest_reachable_bp(trait, pool_sz, e_cnt, target_level)
         native_needed = max(0, best_bp - e_cnt)
-        # Ensure room for up to min(e_cnt, target_level) non-native emblem holders on the board
         effective_e_cnt = min(e_cnt, target_level)
         native_cap = max(0, min(pool_sz, target_level - effective_e_cnt))
         native_take = min(native_needed, native_cap)
         if native_take == 0 and pool_sz > 0 and target_level > effective_e_cnt:
-            # Keep 1 strongest native carry/tank of the trait when player stacks many identical emblems
             native_take = min(1, target_level - effective_e_cnt)
 
-        native_ids = _pick_best_native_units(tid, native_take, catalog, meta_freq)
+        native_ids = _pick_best_native_units(
+            tid,
+            native_take,
+            catalog,
+            meta_freq,
+            emblem_trait_counts=emblem_trait_counts,
+            target_level=target_level,
+        )
 
-        # Pick strongest secondary partner trait naturally shared by chosen native units
         partner_counts: Counter[str] = Counter()
         for cid in native_ids:
             for stid in catalog.champions[cid].traits:
@@ -1565,7 +1702,7 @@ def _build_synthesized_focused_comps(
         if rec_1:
             results.append(rec_1)
 
-        # 2) Secondary focused variant (different focused partner trait, great for 3-4 cap traits like Quản Lý / Jazz / Illbeats / Hitmaker)
+        # 2) Secondary focused variant
         if len(top_partners) >= 2 and fill_slots >= 2:
             alt_partner = top_partners[1]
             alt_fill = _pick_focused_non_native_holders(
@@ -1617,7 +1754,14 @@ def _build_synthesized_focused_comps(
         max_lv10_bp = _highest_reachable_bp(trait, pool_sz, e_cnt, 10)
         if max_lv10_bp > best_bp and max_lv10_bp >= 10:
             chase_native_needed = max(0, max_lv10_bp - e_cnt)
-            chase_native = _pick_best_native_units(tid, min(pool_sz, chase_native_needed), catalog, meta_freq)
+            chase_native = _pick_best_native_units(
+                tid,
+                min(pool_sz, chase_native_needed),
+                catalog,
+                meta_freq,
+                emblem_trait_counts=emblem_trait_counts,
+                target_level=10,
+            )
             chase_fill = _pick_focused_non_native_holders(
                 chase_native,
                 max(0, 10 - len(chase_native)),
@@ -1652,17 +1796,14 @@ def _build_synthesized_focused_comps(
         return results
 
     # Case B: Multiple distinct emblem traits (any number of emblems across >=2 traits)
-    # Build focused, role-balanced multi-emblem cores (guaranteed Tank frontline + Carry backline!)
     distinct_set = set(ordered_traits)
     min_tanks_q, ideal_tanks_q, _, min_carries_q, _ = _role_quotas(target_level)
 
-    # Generate balanced orientations:
-    # - Orientation 0: primary = trait 0, reserving ideal_tanks (e.g. 3 true tanks at Lv.8)
-    # - Orientation 1: primary = trait 1, reserving min_tanks (e.g. 2 true tanks at Lv.8 for deeper dual breakpoints)
-    # - Orientation 2: primary = trait 0, reserving min_tanks (if ideal_tanks > min_tanks, explores deeper primary + 2 tanks)
     plan_specs: list[tuple[list[str], int]] = [(ordered_traits, ideal_tanks_q)]
     if len(ordered_traits) >= 2:
         plan_specs.append(([ordered_traits[1], ordered_traits[0]] + ordered_traits[2:], min_tanks_q))
+    if len(ordered_traits) >= 3:
+        plan_specs.append(([ordered_traits[2], ordered_traits[0], ordered_traits[1]] + ordered_traits[3:], ideal_tanks_q))
     if ideal_tanks_q > min_tanks_q:
         plan_specs.append((ordered_traits, min_tanks_q))
 
@@ -1678,6 +1819,9 @@ def _build_synthesized_focused_comps(
         def _can_add_balanced(cid: str, current: list[str]) -> bool:
             cand_board = current + [cid]
             rem_slots = target_level - len(cand_board)
+            # 0) Strictly obey Set 19 unlock compatibility & prevent hard-commit conflicts!
+            if not can_add_unit_unlock_safe(cid, current, emblem_trait_counts, target_level, catalog):
+                return False
             # 1) Never starve required non-native emblem holders
             for tid, e_cnt in emblem_trait_counts.items():
                 non_native_now = sum(1 for x in cand_board if tid not in catalog.champions[x].traits)
@@ -1694,7 +1838,7 @@ def _build_synthesized_focused_comps(
                 return False
             return True
 
-        # Step 1: Anchor bridge champions that natively share 2+ of the selected emblem traits
+        # Step 1: Anchor unlock-safe bridge champions sharing 2+ selected emblem traits
         bridges = [
             c
             for c in catalog.champions.values()
@@ -1717,7 +1861,6 @@ def _build_synthesized_focused_comps(
                 chosen_set.add(bchamp.id)
 
         # Step 2: Push primary emblem trait to highest clean breakpoint, then secondary emblem traits
-        # while always preserving reserved Tank & Carry slots!
         for tid_idx, tid in enumerate(trait_order):
             tr = catalog.traits.get(tid)
             if tr is None:
@@ -1741,7 +1884,6 @@ def _build_synthesized_focused_comps(
                     for ot in trait_order[1:]
                     if ot in catalog.traits
                 )
-                # Account for both secondary emblem traits AND reserved frontline tank slots
                 non_tank_budget = max(
                     0,
                     target_level - len(chosen) - tank_slots_still_needed - min(reserve_sec, max(0, target_level - len(chosen) - tank_slots_still_needed - 1)),
@@ -1770,6 +1912,9 @@ def _build_synthesized_focused_comps(
                 meta_freq,
                 exclude=chosen_set,
                 prefer_traits=distinct_set,
+                current_board=chosen,
+                emblem_trait_counts=emblem_trait_counts,
+                target_level=target_level,
             )
             added = 0
             for cid in candidates:
@@ -1780,7 +1925,7 @@ def _build_synthesized_focused_comps(
                     chosen_set.add(cid)
                     added += 1
 
-        # Step 3: Fill remaining slots up to target_level cleanly (prioritizing Tanks + trait synergies + holders)
+        # Step 3: Fill remaining slots up to target_level cleanly (unlock-legal Tanks + Carries)
         rem = max(0, target_level - len(chosen))
         if rem > 0:
             filler = _pick_focused_non_native_holders(
@@ -1793,7 +1938,7 @@ def _build_synthesized_focused_comps(
             )
             chosen.extend(filler)
 
-        # Step 4: Deterministic role-balance safeguard
+        # Step 4: Deterministic role-balance & unlock-legality safeguard
         chosen = _rebalance_board_roles(
             chosen,
             emblem_trait_counts,
@@ -1858,7 +2003,7 @@ def _adapt_meta_comps_for_emblems(
     bis_map: dict[str, list[str]],
     meta_freq: Counter[str],
 ) -> list[EmblemCompRecommendation]:
-    """Evaluate and upgrade live Patch 19.2 meta comps using the player's selected emblems."""
+    """Evaluate and upgrade live Patch 19.2 meta comps while strictly respecting Set 19 unlock rules."""
     results: list[EmblemCompRecommendation] = []
     emblem_tids = set(emblem_trait_counts.keys())
 
@@ -1888,6 +2033,7 @@ def _adapt_meta_comps_for_emblems(
         orig_carries = sum(1 for cid in comp_champs if _is_true_carry(catalog.champions[cid]))
         min_keep_tanks = min(2, orig_tanks)
         min_keep_carries = min(2, orig_carries)
+        comp_hard_groups = get_hard_commit_groups(comp_champs)
 
         # Compute base trait counts on this meta comp
         base_trait_counts: Counter[str] = Counter()
@@ -1895,25 +2041,26 @@ def _adapt_meta_comps_for_emblems(
             for tid in catalog.champions[cid].traits:
                 base_trait_counts[tid] += 1
 
-        # Quick relevance check: comp must share at least 1 emblem trait natively OR
-        # equipping the emblems directly activates a clean breakpoint (>=2 units total)
-        relevant = False
+        # Real relevance check: comp must genuinely match selected emblem traits
+        matched_emblem_traits = 0
+        strong_native_match = False
         for tid, e_cnt in emblem_trait_counts.items():
             tr = catalog.traits.get(tid)
             if tr is None:
                 continue
             native = base_trait_counts.get(tid, 0)
-            if native >= 2:
-                relevant = True
-                break
             min_bp = min(tr.breakpoints) if tr.breakpoints else 2
-            if native >= 1 and native + e_cnt >= min_bp:
-                relevant = True
-                break
-        if not relevant:
+            if native >= 2:
+                matched_emblem_traits += 1
+                strong_native_match = True
+            elif native >= 1 and native + e_cnt >= min_bp:
+                matched_emblem_traits += 1
+        if matched_emblem_traits == 0:
+            continue
+        # For 3+ distinct emblem traits, require genuine multi-trait overlap OR strong vertical core (>=2 native)
+        if len(emblem_trait_counts) >= 3 and matched_emblem_traits < 2 and not strong_native_match:
             continue
 
-        # Attempt clean board optimization (push next breakpoint OR cut weak trait-bot when capped)
         adapted_champs = list(comp_champs)
         cut_ids: list[str] = []
         add_ids: list[str] = []
@@ -1934,9 +2081,19 @@ def _adapt_meta_comps_for_emblems(
                 carries_after = carries_now - 1 + (1 if (inc and _is_true_carry(inc)) else 0)
                 if carries_after < min_keep_carries:
                     return False
+            # Never break existing unlock prerequisites (e.g. cutting Karthus breaks Mordekaiser's 3 Pentakill,
+            # cutting Xayah breaks Janna/LeeSin/Wukong, cutting Annie breaks Tibbers!)
+            cand_after = [x for x in adapted_champs if x != cid] + ([incoming_cid] if incoming_cid else [])
+            if not check_board_unlock_compatibility(
+                cand_after,
+                emblem_trait_counts,
+                max(target_level, len(cand_after)),
+                catalog,
+            )[0]:
+                return False
             return True
 
-        # 1) Check if an emblem trait is already at/above max breakpoint -> Cut weak 1-2 cost trait-bot & upgrade!
+        # 1) Clean breakpoint upgrades — strictly unlock-legal (NEVER add conflicting early-commit unlocks!)
         for tid, e_cnt in emblem_trait_counts.most_common():
             tr = catalog.traits.get(tid)
             if tr is None:
@@ -1948,21 +2105,27 @@ def _adapt_meta_comps_for_emblems(
             cur_bp = _active_breakpoint(bps, len(native_units))
             with_emb_bp = _active_breakpoint(bps, len(native_units) + e_cnt)
 
-            # Case 1a: Already at same breakpoint even with emblem -> surplus native trait-bots can be upgraded!
+            # Case 1a: Already at same breakpoint even with emblem -> upgrade weak trait-bot safely
             if cur_bp is not None and with_emb_bp == cur_bp and len(native_units) + e_cnt > cur_bp:
                 surplus = (len(native_units) + e_cnt) - cur_bp
                 removable = [
                     cid
                     for cid in native_units
-                    if cid not in core_set and catalog.champions[cid].cost <= 3
+                    if cid not in core_set
+                    and catalog.champions[cid].cost <= 3
+                    and cid not in {u for us in comp_hard_groups.values() for u in us}
                 ]
                 removable.sort(key=lambda cid: (catalog.champions[cid].cost, catalog.champions[cid].name))
-                to_cut = removable[: min(surplus, 2)]
+                to_cut: list[str] = []
+                for cid in removable[: min(surplus, 2)]:
+                    # Only cut if remaining board keeps unlock legality
+                    trial = [x for x in adapted_champs if x != cid and x not in to_cut]
+                    if check_board_unlock_compatibility(trial, emblem_trait_counts, max(target_level, len(adapted_champs)), catalog)[0]:
+                        to_cut.append(cid)
                 if to_cut:
                     for cid in to_cut:
                         adapted_champs.remove(cid)
                         cut_ids.append(cid)
-                    # Add high-value non-native upgrade units (4-5 cost) while maintaining tank/carry quotas
                     replacements = _pick_focused_non_native_holders(
                         adapted_champs,
                         len(to_cut),
@@ -1974,7 +2137,7 @@ def _adapt_meta_comps_for_emblems(
                         if rcid not in adapted_champs:
                             adapted_champs.append(rcid)
                             add_ids.append(rcid)
-                    if add_ids:
+                    if replacements:
                         cut_names = ", ".join(catalog.champions[c].name for c in to_cut)
                         add_names = ", ".join(catalog.champions[c].name for c in replacements)
                         swap_notes.append(
@@ -1983,8 +2146,11 @@ def _adapt_meta_comps_for_emblems(
                         strategy_type = "cap_swap"
                         strategy_label = "Cắt Tướng Yếu · Nâng Cap"
 
-            # Case 1b: 1 unit short of jumping to the next major breakpoint -> swap weakest non-core filler or add!
+            # Case 1b: 1 unit short of jumping to the next major breakpoint -> ONLY add 100% unlock-legal units!
             else:
+                # Never force-swap a meta comp unit just to create a fake 0-native splash of an unrelated trait!
+                if len(native_units) == 0 and len(adapted_champs) >= target_level:
+                    continue
                 next_bps = [bp for bp in bps if bp > (with_emb_bp or 0) and bp <= min(len(adapted_champs) + 1, target_level)]
                 if next_bps:
                     nxt = next_bps[0]
@@ -1992,19 +2158,29 @@ def _adapt_meta_comps_for_emblems(
                     if gap == 1:
                         missing_natives = _pick_best_native_units(
                             tid,
-                            2,
+                            3,
                             catalog,
                             meta_freq,
                             exclude=set(adapted_champs),
+                            current_board=adapted_champs,
+                            emblem_trait_counts=emblem_trait_counts,
+                            target_level=max(target_level, len(adapted_champs)),
+                            allow_hard_commit=(len(native_units) >= 2),
                         )
                         if missing_natives:
                             add_cid = missing_natives[0]
                             if len(adapted_champs) < target_level:
-                                adapted_champs.append(add_cid)
-                                add_ids.append(add_cid)
-                                swap_notes.append(
-                                    f"Thêm {catalog.champions[add_cid].name} (Cấp {target_level}) kết hợp Ấn để bứt lên mốc {nxt} {tr.name_vi or tr.name}"
-                                )
+                                if check_board_unlock_compatibility(
+                                    adapted_champs + [add_cid],
+                                    emblem_trait_counts,
+                                    target_level,
+                                    catalog,
+                                )[0]:
+                                    adapted_champs.append(add_cid)
+                                    add_ids.append(add_cid)
+                                    swap_notes.append(
+                                        f"Thêm {catalog.champions[add_cid].name} (Cấp {target_level}) kết hợp Ấn để bứt lên mốc {nxt} {tr.name_vi or tr.name}"
+                                    )
                             else:
                                 fillers = [
                                     cid
@@ -2049,7 +2225,7 @@ def _adapt_meta_comps_for_emblems(
                     adapted_champs.append(nh)
                     add_ids.append(nh)
 
-        # Trim if board exceeds target_level by dropping weakest non-core filler while preserving frontline tanks
+        # Trim if board exceeds target_level by dropping weakest non-core filler while preserving frontline tanks & unlocks
         while len(adapted_champs) > target_level:
             drop_cands = [
                 cid
@@ -2072,10 +2248,16 @@ def _adapt_meta_comps_for_emblems(
             )
             adapted_champs.remove(drop_cands[0])
 
-        # Protect tank/carry balance if swaps accidentally broke minimums
+        # Protect tank/carry balance AND unlock legality after swaps
         cur_tanks_meta = sum(1 for cid in adapted_champs if _is_true_tank(catalog.champions[cid]))
         cur_carries_meta = sum(1 for cid in adapted_champs if _is_true_carry(catalog.champions[cid]))
-        if cur_tanks_meta < min_keep_tanks or cur_carries_meta < min_keep_carries:
+        unlock_valid_meta, _ = check_board_unlock_compatibility(
+            adapted_champs,
+            emblem_trait_counts,
+            max(target_level, len(adapted_champs)),
+            catalog,
+        )
+        if cur_tanks_meta < min_keep_tanks or cur_carries_meta < min_keep_carries or not unlock_valid_meta:
             adapted_champs = _rebalance_board_roles(
                 adapted_champs,
                 emblem_trait_counts,
@@ -2085,6 +2267,15 @@ def _adapt_meta_comps_for_emblems(
                 protected_ids=core_set,
                 enforce_ideal_tanks=False,
             )
+
+        # Final hard unlock-legality gate: NEVER recommend an adapted meta board with impossible unlock conflicts!
+        if not check_board_unlock_compatibility(
+            adapted_champs,
+            emblem_trait_counts,
+            max(target_level, len(adapted_champs)),
+            catalog,
+        )[0]:
+            continue
 
         traits_after = _compute_traits_with_emblems(adapted_champs, emblem_trait_counts, catalog)
         progress = _build_trait_progress(adapted_champs, emblem_trait_counts, catalog, target_level)
@@ -2238,7 +2429,9 @@ def _deduplicate_recommendations(
             if not cand_set or not ex_set:
                 continue
             overlap = len(cand_set & ex_set) / max(len(cand_set), len(ex_set))
-            if overlap >= 0.85 and cand.target_level == existing.target_level:
+            if (overlap >= 0.85 and cand.target_level == existing.target_level) or (
+                cand.is_synthesized and existing.is_synthesized and cand.name == existing.name
+            ):
                 is_dup = True
                 break
         if not is_dup:
@@ -2336,7 +2529,1107 @@ def recommend_emblem_comps(
     )
 
 
+# Curated, verified, balanced Set 19 blueprints for special unlock targets (beyond Smeech & Collab->Sona).
+_CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
+    "baron": [
+        {
+            "id": "baron-5prodigy-ekko",
+            "name": "5 Phi Thường Solo Tank Ekko → Baron Nashor (2 Slot)",
+            "archetype": "5 Phi Thường · Malzahar 60k → Baron",
+            "tier": "S",
+            "target_level": 9,
+            "phase_badge": "Cấp 9 · Baron chiếm 2 slot",
+            "unlock_board": [
+                "DA_Ekko19",
+                "DA_Malzahar19",
+                "DA_Alune19",
+                "DA_Neeko19",
+                "DA_Swain19",
+                "DA_Amumu19",
+                "DA_Mel19",
+                "DA_KSante19",
+            ],
+            "final_board": [
+                "DA_Ekko19",
+                "DA_Malzahar19",
+                "DA_Alune19",
+                "DA_Neeko19",
+                "DA_Swain19",
+                "DA_Amumu19",
+                "DA_Rell19",
+                "DA_BaronNashor19",
+            ],
+            "swap_out": "DA_KSante19",
+            "core_items": {
+                "DA_BaronNashor19": ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"],
+                "DA_Malzahar19": ["DA_JeweledGauntlet", "DA_RabadonsDeathcap", "DA_StrikersFlail"],
+                "DA_Ekko19": ["DA_GargoyleStoneplate", "DA_Crownguard", "DA_AdaptiveHelm"],
+                "DA_Alune19": ["DA_BlueBuff", "DA_Morellonomicon", "DA_VoidStaff"],
+            },
+            "roadmap": [
+                "Stage 2–3: Đánh khung 3–5 Phi Thường (Ekko solo tank hàng 1, Neeko, Malzahar), ghép sẵn đồ AP mạnh cho Malzahar để tích sớm 60.000 sát thương.",
+                "Stage 3–4: Mua đủ 5 nhạc cụ/thành viên Baron trong cửa hàng (lưu ý không bỏ sót mảnh Baron khi roll) và kẹp Amumu + Swain giữ máu cực tốt.",
+                "Cấp 9: Khi mở khóa Baron Nashor (chiếm 2 ô!), bỏ tướng kẹp thừa (K'Sante/Mel) để đưa Baron vào sân với Vô Cực + Kiếm Tử Thần + Cung Xanh (cướp chí mạng đối thủ).",
+            ],
+        },
+        {
+            "id": "baron-arcanist-flex",
+            "name": "Pháp Sư Malzahar · Bọc Thép Rell/Dr. Mundo → Baron",
+            "archetype": "Pháp Sư · Vệ Sĩ · Baron Nashor",
+            "tier": "A",
+            "target_level": 9,
+            "phase_badge": "Cấp 9 · Dàn Tank 4–5 Vàng",
+            "unlock_board": [
+                "DA_Malzahar19",
+                "DA_19_Ahri",
+                "DA_Mel19",
+                "DA_Swain19",
+                "DA_Leona19",
+                "DA_Amumu19",
+                "DA_Garen19",
+                "DA_Rell19",
+            ],
+            "final_board": [
+                "DA_Malzahar19",
+                "DA_19_Ahri",
+                "DA_Swain19",
+                "DA_Leona19",
+                "DA_Amumu19",
+                "DA_Garen19",
+                "DA_Rell19",
+                "DA_BaronNashor19",
+            ],
+            "swap_out": "DA_Mel19",
+            "core_items": {
+                "DA_BaronNashor19": ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"],
+                "DA_Malzahar19": ["DA_JeweledGauntlet", "DA_RabadonsDeathcap", "DA_StrikersFlail"],
+                "DA_Rell19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–4: Dàn tank siêu cứng (Amumu, Swain, Leona, Garen) kéo dài giao tranh giúp Malzahar xả chiêu liên tục cán mốc 60.000 sát thương nhanh.",
+                "Stage 4–5: Nhặt đủ 5 nhạc cụ Baron trong shop, chuẩn bị sẵn đồ chí mạng (Vô Cực + Cung Xanh / Găng Bảo Thạch) cho Baron.",
+                "Cấp 9: Bỏ Mel lấy 2 slot thả Baron Nashor vào càn quét giao tranh cuối trận.",
+            ],
+        },
+    ],
+    "rakan": [
+        {
+            "id": "rakan-choreographer-boyband",
+            "name": "Biên Đạo Boy Band Rakan · Nhân Bản Bàn Đấu",
+            "archetype": "Biên Đạo · Pháp Sư · Boy Band",
+            "tier": "S",
+            "target_level": 9,
+            "phase_badge": "Cấp 8+ · Chuỗi 4 Thắng / 3 Thua",
+            "unlock_board": [
+                "DA_Garen19",
+                "DA_Leona19",
+                "DA_Swain19",
+                "DA_19_Ahri",
+                "DA_Nidalee19",
+                "DA_Mel19",
+                "DA_Yuumi19",
+                "DA_Galio19",
+            ],
+            "final_board": [
+                "DA_Garen19",
+                "DA_Leona19",
+                "DA_Swain19",
+                "DA_19_Ahri",
+                "DA_Nidalee19",
+                "DA_Mel19",
+                "DA_Yuumi19",
+                "DA_Rell19",
+                "DA_Rakan19",
+            ],
+            "swap_out": "DA_Galio19",
+            "core_items": {
+                "DA_Rakan19": ["DA_ProtectorsVow", "DA_AdaptiveHelm", "DA_Morellonomicon"],
+                "DA_19_Ahri": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Nidalee19": ["DA_JeweledGauntlet", "DA_RabadonsDeathcap", "DA_StrikersFlail"],
+                "DA_Garen19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–4: Giữ máu bằng khung Biên Đạo + Pháp Sư (Garen, Leona, Swain, Ahri) để lên Cấp 8 sớm ở 4.2.",
+                "Cấp 8: Chủ động giữ chuỗi 4 thắng (bài khỏe roll 2★) HOẶC nếu đang thua chuỗi thì giữ nguyên 3 thua ở Cấp 8 để mở khóa Rakan 7 vàng.",
+                "Khi có Rakan: Lắp Lời Thề Hộ Vệ + Mũ Thích Nghi + Quỷ Thư (hoặc Trượng Hư Vô) — bản sao Rakan tính là tướng độc lập hưởng mọi lõi giao tranh và sao chép trang bị thường (không sao chép Tạo Tác/Ánh Sáng).",
+            ],
+        },
+        {
+            "id": "rakan-fast9-exodia",
+            "name": "Exodia Fast 9 Zeri + Rakan Boy Band",
+            "archetype": "Fast 9 · Jazz · Rakan Flex",
+            "tier": "S",
+            "target_level": 9,
+            "phase_badge": "Cấp 9 · Flex 5–7 Vàng",
+            "unlock_board": [
+                "DA_Rell19",
+                "DA_DrMundo19",
+                "DA_KSante19",
+                "DA_Galio19",
+                "DA_Zeri19",
+                "DA_MissFortune19",
+                "DA_Lucian19",
+                "DA_Mel19",
+                "DA_Pyke19",
+            ],
+            "final_board": [
+                "DA_Rell19",
+                "DA_DrMundo19",
+                "DA_KSante19",
+                "DA_Galio19",
+                "DA_Zeri19",
+                "DA_MissFortune19",
+                "DA_Lucian19",
+                "DA_Pyke19",
+                "DA_Rakan19",
+            ],
+            "swap_out": "DA_Mel19",
+            "core_items": {
+                "DA_Rakan19": ["DA_ProtectorsVow", "DA_AdaptiveHelm", "DA_VoidStaff"],
+                "DA_Zeri19": ["DA_SpearOfShojin", "DA_InfinityEdge", "DA_StrikersFlail"],
+                "DA_Rell19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–4: Eco tối đa lên thẳng Cấp 8–9, giữ chuỗi thắng 4 vòng ở Cấp 8+ để mở Rakan tự nhiên.",
+                "Cấp 9: Đưa Rakan vào cạnh Rell + Dr. Mundo để tạo 2 Rakan tung khống chế & giảm kháng phép toàn đội hình địch cho Zeri + Pyke dứt điểm.",
+            ],
+        },
+    ],
+    "mordekaiser": [
+        {
+            "id": "mordekaiser-7pentakill-core",
+            "name": "7 Pentakill Mordekaiser · Khung Mở Khóa Chuẩn (9★ Pentakill)",
+            "archetype": "Pentakill · Đồ Tể · Hát Chính",
+            "tier": "S",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · 9 Cấp Sao Pentakill",
+            "unlock_board": [
+                "DA_Yorick19",
+                "DA_Olaf19",
+                "DA_Gnar19",
+                "DA_Karthus19",
+                "DA_Viego19",
+                "DA_Kayle19",
+                "DA_Garen19",
+                "DA_Swain19",
+            ],
+            "final_board": [
+                "DA_Mordekaiser19",
+                "DA_Yorick19",
+                "DA_Olaf19",
+                "DA_Gnar19",
+                "DA_Karthus19",
+                "DA_Viego19",
+                "DA_Kayle19",
+                "DA_Garen19",
+            ],
+            "swap_out": "DA_Swain19",
+            "core_items": {
+                "DA_Mordekaiser19": ["DA_EdgeOfNight", "DA_GuinsoosRageblade", "DA_RabadonsDeathcap"],
+                "DA_Karthus19": ["DA_JeweledGauntlet", "DA_RabadonsDeathcap", "DA_Morellonomicon"],
+                "DA_Yorick19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+                "DA_Viego19": ["DA_HandOfJustice", "DA_InfinityEdge", "DA_EdgeOfNight"],
+            },
+            "roadmap": [
+                "Stage 2–3: Bắt buộc bắt Pentakill từ đầu (Olaf, Gnar, Karthus, Viego) và nâng lên 2★ để cộng dồn đủ 9 cấp sao Pentakill khác nhau.",
+                "Stage 4 (Cấp 8): Thêm Yorick + Kayle (mở khi có 4 Pentakill/Tốc Kích) là đủ 9★ Pentakill (vd: Olaf 2★ + Gnar 2★ + Karthus 2★ + Viego 2★ + Yorick 1★ = 9★) để mở ngay Mordekaiser.",
+                "Lưu ý: Tuyệt đối KHÔNG cố ép thêm Hyperpop/Teemo hay Ionic Spark/Gwen vào bài này vì khác lộ trình mở khóa từ đầu trận.",
+            ],
+        },
+    ],
+    "teemo": [
+        {
+            "id": "teemo-hyperpop-full",
+            "name": "Hyperpop 900 Phấn Khích → Teemo · Biên Đạo Tank Cứng",
+            "archetype": "Hyperpop · Biên Đạo · Pháp Sư",
+            "tier": "S",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · 900 Phấn Khích Hyperpop",
+            "unlock_board": [
+                "DA_Ziggs19",
+                "DA_Kobuko19",
+                "DA_Lulu19",
+                "DA_Tristana19",
+                "DA_Garen19",
+                "DA_Swain19",
+                "DA_19_Ahri",
+                "DA_Nidalee19",
+            ],
+            "final_board": [
+                "DA_Teemo19",
+                "DA_Lulu19",
+                "DA_Kobuko19",
+                "DA_Tristana19",
+                "DA_Garen19",
+                "DA_Swain19",
+                "DA_19_Ahri",
+                "DA_Nidalee19",
+            ],
+            "swap_out": "DA_Ziggs19",
+            "core_items": {
+                "DA_Teemo19": ["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Lulu19": ["DA_BlueBuff", "DA_Morellonomicon", "DA_VoidStaff"],
+                "DA_Garen19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2: Lên Ziggs 2★ cầm 1 đồ sớm để mở Kobuko, sau đó kích 2 Hyperpop tung chiêu 10 lần mở Lulu & hạ gục 5 tướng mở Tristana.",
+                "Stage 3: Chấp nhận xả vàng lên sao sớm cho các tướng Hyperpop vì cấp sao cao tích điểm Phấn Khích cực nhanh và quà Hyperpop sẽ bù lại kinh tế.",
+                "Stage 4: Đạt 900 Phấn Khích mở Teemo — chuyển ngay đồ phép từ Ziggs sang Teemo 1★ (mạnh vượt trội Ziggs 3★) và giữ Lulu cầm Quỷ Thư + Trượng Hư Vô.",
+            ],
+        },
+    ],
+    "gwen": [
+        {
+            "id": "gwen-ionic-spark-7to5",
+            "name": "Ionic Spark 250 Cổ Vũ → Gwen (Hạ Mốc 7 → 5 Cáp 5 Vàng)",
+            "archetype": "Ionic Spark · Pháp Sư · Hitmaker",
+            "tier": "S",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · 250 Lần Cổ Vũ",
+            "unlock_board": [
+                "DA_Elise19",
+                "DA_Annie19",
+                "DA_Tibbers19",
+                "DA_Briar19",
+                "DA_Jinx19",
+                "DA_Aurora19",
+                "DA_Shyvana19",
+                "DA_Swain19",
+            ],
+            "final_board": [
+                "DA_Gwen19",
+                "DA_Aurora19",
+                "DA_Shyvana19",
+                "DA_Jinx19",
+                "DA_Tibbers19",
+                "DA_Annie19",
+                "DA_Swain19",
+                "DA_Rell19",
+            ],
+            "swap_out": "DA_Elise19",
+            "core_items": {
+                "DA_Gwen19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"],
+                "DA_Aurora19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Jinx19": ["DA_GuinsoosRageblade", "DA_InfinityEdge", "DA_LastWhisper"],
+                "DA_Shyvana19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–3: Kích sớm 3–5 Ionic Spark (Elise, Yunara, Annie 2★ mở Tibbers, Briar), ghép 3 đồ trên Yunara/Lux mở Jinx để đẩy nhanh tiến độ 250 lần cổ vũ.",
+                "Stage 4: Đạt 7 Ionic Spark vài vòng để farm vàng + mở Gwen, sau đó hạ xuống 5 Ionic Spark và thay các tướng 1–2 vàng bằng Rell / Dr. Mundo / tướng 5 vàng chất lượng.",
+            ],
+        },
+    ],
+    "taliyah": [
+        {
+            "id": "taliyah-beachpop-flex",
+            "name": "Beach Pop 1–5 Vàng Trên Ô Sóng → Taliyah + Zac",
+            "archetype": "Beach Pop · Dũng Sĩ · Pháp Sư",
+            "tier": "A",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · Đủ 1–2–3–4–5 Vàng Ô Sóng",
+            "unlock_board": [
+                "DA_Taric19",
+                "DA_Renekton19",
+                "DA_Zoe19",
+                "DA_Ashe19",
+                "DA_Syndra19",
+                "DA_Zac19",
+                "DA_Vladimir19",
+                "DA_Amumu19",
+            ],
+            "final_board": [
+                "DA_Taliyah19",
+                "DA_Zac19",
+                "DA_Taric19",
+                "DA_Renekton19",
+                "DA_Syndra19",
+                "DA_Ashe19",
+                "DA_Vladimir19",
+                "DA_Amumu19",
+            ],
+            "swap_out": "DA_Zoe19",
+            "core_items": {
+                "DA_Taliyah19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"],
+                "DA_Syndra19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Zac19": ["DA_Crownguard", "DA_GargoyleStoneplate", "DA_SpiritVisage"],
+            },
+            "roadmap": [
+                "Stage 2: Đặt 2 đồ lên Taric/Zoe để mở Ashe ngay vòng quái đầu, giữ khung 3–5 Beach Pop.",
+                "Stage 4: Khi cần tướng 5 vàng đặt vào ô Beach Pop để mở Taliyah, chủ động mở Vladimir (solo 1 tank hàng đầu 1 vòng) hoặc Pyke (85 vàng) — không cần chờ roll hên xui!",
+                "Mẹo xếp bài: Có thể đặt Taliyah ở hàng 2 hoặc hàng 3 trên ô Beach Pop vì lần tung chiêu thứ 3 Taliyah tự lướt sóng ra vị trí an toàn.",
+            ],
+        },
+    ],
+    "akali_kda": [
+        {
+            "id": "akali-kda-7vertical",
+            "name": "7 K/DA · 12 Cấp Sao K/DA → Akali K/DA + Ahri",
+            "archetype": "K/DA · Vệ Sĩ · Pháp Sư",
+            "tier": "S",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · 12★ K/DA (Cấm Akali TD)",
+            "unlock_board": [
+                "DA_Lillia19",
+                "DA_Neeko19",
+                "DA_Gragas19",
+                "DA_Evelynn19",
+                "DA_Kaisa19",
+                "DA_19_Ahri",
+                "DA_Leona19",
+                "DA_Garen19",
+            ],
+            "final_board": [
+                "DA_AkaliKDA19",
+                "DA_19_Ahri",
+                "DA_Leona19",
+                "DA_Evelynn19",
+                "DA_Kaisa19",
+                "DA_Gragas19",
+                "DA_Neeko19",
+                "DA_Garen19",
+            ],
+            "swap_out": "DA_Lillia19",
+            "core_items": {
+                "DA_AkaliKDA19": ["DA_EdgeOfNight", "DA_InfinityEdge", "DA_LastWhisper"],
+                "DA_19_Ahri": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Leona19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–3: Bắt sớm toàn bộ K/DA (Lillia, Neeko, Gragas, kẹp Samira mở nhanh Evelynn) và nâng 2★ đều để tích đủ 12 cấp sao K/DA khác nhau.",
+                "Quan trọng: KHÔNG được kích True Damage để mở Akali True Damage trước — mở Akali True Damage sẽ KHÓA VĨNH VIỄN Akali K/DA trong ván đó!",
+                "Stage 4: Lên 2★ Ahri + Leona + Kai'Sa chạm 12★ K/DA mở Akali K/DA, thay Lillia bằng Akali K/DA (lắp Áo Choàng Bóng Tối + Vô Cực + Cung Xanh/Bùa Đỏ).",
+            ],
+        },
+    ],
+    "akali_td": [
+        {
+            "id": "akali-td-320bling",
+            "name": "True Damage Mặt B · 320 Hào Nhoáng → Akali True Damage",
+            "archetype": "True Damage · Đồ Tể · Ngoại Đạo",
+            "tier": "S",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · 320 Bling (Cấm Akali K/DA)",
+            "unlock_board": [
+                "DA_Kennen19",
+                "DA_Qiyana19",
+                "DA_Ekko19",
+                "DA_Senna19",
+                "DA_Yasuo19",
+                "DA_KSante19",
+                "DA_Alistar19",
+                "DA_Graves19",
+            ],
+            "final_board": [
+                "DA_Akali_TrueDamage19",
+                "DA_Yasuo19",
+                "DA_Senna19",
+                "DA_Ekko19",
+                "DA_Qiyana19",
+                "DA_Kennen19",
+                "DA_KSante19",
+                "DA_Alistar19",
+            ],
+            "swap_out": "DA_Graves19",
+            "core_items": {
+                "DA_Akali_TrueDamage19": ["DA_HandOfJustice", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Yasuo19": ["DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage"],
+                "DA_Senna19": ["DA_SpearOfShojin", "DA_InfinityEdge", "DA_LastWhisper"],
+                "DA_Ekko19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–3: Kích sớm True Damage (Kennen, Qiyana cầm đồ sống sót/mana farm vàng, Ekko, Senna) để tích 320 điểm Hào Nhoáng (Bling). Lưu ý KHÔNG mở Akali K/DA trước!",
+                "Mẹo True Damage Mặt B: Khi có Ấn True Damage, chỉ cần 2 True Damage + 1 tướng cầm Ấn ở Mặt B để chủ động kiểm soát chuỗi thua/hũ Bling.",
+                "Stage 4: Mở Akali True Damage (tộc Freestyle vẫn hoạt động độc lập cực mạnh) kết hợp Yasuo + Ekko + Alistar tank.",
+            ],
+        },
+    ],
+    "gufeng": [
+        {
+            "id": "gufeng-xayah-trio",
+            "name": "Cổ Phong Hoàn Chỉnh · Xayah → Ngộ Không / Janna / Lee Sin",
+            "archetype": "Cổ Phong · Xạ Thuật Sư · Đấu Sĩ",
+            "tier": "S",
+            "target_level": 9,
+            "phase_badge": "Cấp 8–9 · Xayah Mở 3 Tướng",
+            "unlock_board": [
+                "DA_Xayah19",
+                "DA_Wukong19",
+                "DA_Braum19",
+                "DA_KSante19",
+                "DA_Vi19",
+                "DA_Samira19",
+                "DA_Draven19",
+                "DA_Alistar19",
+            ],
+            "final_board": [
+                "DA_Xayah19",
+                "DA_Wukong19",
+                "DA_Janna19",
+                "DA_LeeSin19",
+                "DA_Braum19",
+                "DA_KSante19",
+                "DA_Vi19",
+                "DA_Alistar19",
+                "DA_Draven19",
+            ],
+            "swap_out": "DA_Samira19",
+            "core_items": {
+                "DA_Xayah19": ["DA_BlueBuff", "DA_InfinityEdge", "DA_LastWhisper"],
+                "DA_LeeSin19": ["DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage"],
+                "DA_Janna19": ["DA_Morellonomicon", "DA_VoidStaff", "DA_SpearOfShojin"],
+                "DA_Wukong19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Bước 1 (Stage 3–4): Lên Cấp 7/8 roll kiếm Xayah sớm nhất có thể và lắp ngay Bùa Xanh + Vô Cực + Cung Xanh. Khi có Xayah trên sân, cả đội gây 25.000 sát thương sẽ mở Ngộ Không đầu tiên.",
+                "Bước 2 (Stage 4): Giữ mốc 50+ vàng lợi tức cùng Xayah trên sân để kiếm đủ 25 vàng lợi tức → mở khóa Janna (đặt ô C2 hoặc C6 hất tung cả 3 ô góc hàng sau địch!).",
+                "Bước 3 (Stage 4–5): Với dàn tank Ngộ Không + Braum + Alistar + Janna thắng chuỗi giao tranh gây đủ 40 sát thương lên Linh Thú địch → mở khóa Lee Sin hoàn thiện trọn bộ Cổ Phong.",
+            ],
+        },
+    ],
+    "thresh": [
+        {
+            "id": "thresh-classical-jhin-vlad",
+            "name": "Cổ Điển 275s Mê Hoặc → Thresh + Jhin + Vladimir",
+            "archetype": "Cổ Điển · Pháp Sư · Vệ Sĩ",
+            "tier": "A",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · 275 Giây Mê Hoặc",
+            "unlock_board": [
+                "DA_Nasus19",
+                "DA_Katarina19",
+                "DA_RenataGlasc19",
+                "DA_Samira19",
+                "DA_Jhin19",
+                "DA_Vladimir19",
+                "DA_KSante19",
+                "DA_Mel19",
+            ],
+            "final_board": [
+                "DA_Thresh19",
+                "DA_Jhin19",
+                "DA_Vladimir19",
+                "DA_Nasus19",
+                "DA_RenataGlasc19",
+                "DA_Samira19",
+                "DA_KSante19",
+                "DA_Mel19",
+            ],
+            "swap_out": "DA_Katarina19",
+            "core_items": {
+                "DA_Jhin19": ["DA_InfinityEdge", "DA_LastWhisper", "DA_Deathblade"],
+                "DA_Vladimir19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"],
+                "DA_Thresh19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–3: Kích sớm 4 Cổ Điển (Katarina, Nasus, Renata Glasc, Samira) để tích thời gian Mê Hoặc lên đủ 275 giây.",
+                "Stage 3–4: Xếp solo 1 tank hàng trên 1 vòng để mở thêm Vladimir; lên Cấp 8 chốt Thresh + Jhin + Vladimir.",
+                "Mẹo Meta: Có thể kích tạm 6 Cổ Điển vài vòng hack tài nguyên rồi hạ về 4 Cổ Điển kẹp thêm 5 vàng cuối trận.",
+            ],
+        },
+    ],
+    "aphelios": [
+        {
+            "id": "aphelios-heartsteel-yone",
+            "name": "Heartsteel Alune/Yone 2★ → Aphelios + K'Sante",
+            "archetype": "Heartsteel · Phi Thường · Tốc Kích",
+            "tier": "A",
+            "target_level": 8,
+            "phase_badge": "Cấp 8 · Alune 2★ hoặc Yone 2★",
+            "unlock_board": [
+                "DA_KSante19",
+                "DA_Sett19",
+                "DA_Kayn19",
+                "DA_Ezreal19",
+                "DA_Yone19",
+                "DA_Alune19",
+                "DA_Amumu19",
+                "DA_Rell19",
+            ],
+            "final_board": [
+                "DA_Aphelios19",
+                "DA_Yone19",
+                "DA_Alune19",
+                "DA_KSante19",
+                "DA_Sett19",
+                "DA_Ezreal19",
+                "DA_Amumu19",
+                "DA_Rell19",
+            ],
+            "swap_out": "DA_Kayn19",
+            "core_items": {
+                "DA_Aphelios19": ["DA_GuinsoosRageblade", "DA_Deathblade", "DA_KrakensFury"],
+                "DA_Yone19": ["DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage"],
+                "DA_KSante19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+            },
+            "roadmap": [
+                "Stage 2–3: Đánh khung Heartsteel (Sett, Kayn, Ezreal, K'Sante), tận dụng lõi Lấy Công Bù Thủ cực mạnh với Yone.",
+                "Stage 4: Roll mạnh ở Cấp 8 để lên Yone 2★ hoặc Alune 2★ — ngay lập tức mở khóa Aphelios 5 vàng!",
+                "Chuyển đồ tốc đánh/AD (Cuồng Đao + Kiếm Tử Thần + Thịnh Nộ Thủy Quái) cho Aphelios gánh tuyến sau cùng dàn tank K'Sante + Rell + Amumu.",
+            ],
+        },
+    ],
+    "seraphine": [
+        {
+            "id": "seraphine-indie-1cost-reroll",
+            "name": "Seraphine Indie Reroll · Hack 4 Tướng 1 Vàng 3★",
+            "archetype": "Indie · Vệ Sĩ · Reroll 1 Vàng",
+            "tier": "S",
+            "target_level": 7,
+            "phase_badge": "Stage 2 · Roll 4 Lần Trước Đi Chợ",
+            "unlock_board": [
+                "DA_Seraphine19_Indie",
+                "DA_Kennen19",
+                "DA_Lillia19",
+                "DA_Neeko19",
+                "DA_Nasus19",
+                "DA_Jax19",
+                "DA_Leona19",
+            ],
+            "final_board": [
+                "DA_Seraphine19_Indie",
+                "DA_Kennen19",
+                "DA_Lillia19",
+                "DA_Neeko19",
+                "DA_Nasus19",
+                "DA_Jax19",
+                "DA_Leona19",
+                "DA_Vi19",
+            ],
+            "swap_out": None,
+            "core_items": {
+                "DA_Seraphine19_Indie": ["DA_Morellonomicon", "DA_VoidStaff", "DA_BlueBuff"],
+                "DA_Neeko19": ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_StrikersFlail"],
+                "DA_Kennen19": ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"],
+                "DA_Lillia19": ["DA_WarmogsArmor", "DA_ProtectorsVow", "DA_IonicSpark"],
+            },
+            "roadmap": [
+                "Stage 2 (Bắt buộc): Đổi lại cửa hàng đúng 4 lần TRƯỚC vòng đi chợ Stage 2 để mở khóa Seraphine ngay lập tức (không áp dụng cho bài Fast 8/9!).",
+                "Stage 3 (Từ 3.2): Cơ chế ngân hàng Seraphine ưu tiên trả bản sao tướng bạn đã triển khai vòng trước — roll sẵn 5–6 bản sao các tướng 1 vàng (Kennen, Lillia, Neeko) rồi xả xuống 30–40 vàng khi có 7–8 bản sao để chốt mốc 1 và 4 tướng 3★ sớm.",
+                "Mốc 4 tướng 3★: Chiêu Seraphine đánh toàn bản đồ — lắp Quỷ Thư Morello + Trượng Hư Vô lên Seraphine để đốt máu + giảm kháng phép cả đội địch!",
+            ],
+        },
+    ],
+}
+
+_CONFLICT_WARNINGS_VI: dict[str, str] = {
+    "smeech": "Lưu ý: Chỉ các tộc/hệ KHÔNG PHẢI duy nhất (≥2 tướng, cộng R&B và Heartsteel kích ở 1) mới tính vào mốc 9 tộc/hệ của Smeech — tộc 1-tướng độc nhất (Indie, Boy Band, Superstar...) KHÔNG được tính!",
+    "sona_collab": "Lưu ý: Mỗi ván đấu hệ thống cố định 1 trong 40 nhóm tướng Collab. Hãy gõ tên 1–2 tướng có tộc Collab trong cửa hàng Stage 1 của bạn vào ô tìm kiếm bên dưới để lấy đúng đội hình!",
+    "baron": "Lưu ý: Baron Nashor chiếm 2 ô đội hình và cần Malzahar gây đủ 60.000 sát thương + mua đủ 5 nhạc cụ — không ghép chung với các bài mở khóa dọc khác (Pentakill/Hyperpop/Ionic).",
+    "rakan": "Lưu ý: Phân thân Rakan không sao chép Tạo Tác hoặc trang bị Ánh Sáng — hãy lắp đồ thường giá trị cao (Lời Thề Hộ Vệ, Mũ Thích Nghi, Quỷ Thư, Trượng Hư Vô).",
+    "mordekaiser": "Xung đột mở khóa: Phải chơi Pentakill từ đầu–giữa trận để đạt 9 cấp sao — KHÔNG thể ghép chung với Teemo/Hyperpop, Gwen/Ionic Spark hay Akali K/DA.",
+    "teemo": "Xung đột mở khóa: Phải chơi Hyperpop từ Stage 2 để tích 900 Phấn Khích — KHÔNG thể ghép chung với Mordekaiser/Pentakill, Gwen/Ionic Spark hay Thresh/Cổ Điển.",
+    "gwen": "Xung đột mở khóa: Cần kích Ionic Spark từ sớm đạt 250 lần cổ vũ — không ghép chung lộ trình dọc khác như Pentakill hay Hyperpop.",
+    "taliyah": "Mẹo tránh thiếu 5 vàng: Đừng chờ roll hên xui tướng 5 vàng ở Cấp 7/8 — hãy mở nhanh Vladimir (solo 1 tank hàng đầu) hoặc Pyke (85 vàng) để đặt lên ô Beach Pop.",
+    "akali_kda": "Loại trừ tuyệt đối: Nếu bạn mở khóa Akali True Damage trước, Akali K/DA sẽ bị KHÓA VĨNH VIỄN trong ván đấu đó!",
+    "akali_td": "Loại trừ tuyệt đối: Nếu bạn mở khóa Akali K/DA trước, Akali True Damage sẽ bị KHÓA VĨNH VIỄN trong ván đấu đó!",
+    "gufeng": "Điều kiện bắt buộc: Cả Ngộ Không, Janna và Lee Sin đều BẮT BUỘC phải có Xayah trên sân mới tính tiến độ mở khóa!",
+    "thresh": "Xung đột mở khóa: Cần chơi Cổ Điển từ sớm–giữa trận tích 275 giây Mê Hoặc — không nên ghép chung với Hyperpop/Teemo hay Pentakill/Mordekaiser.",
+    "aphelios": "Điều kiện bắt buộc: Cần Alune 2★ hoặc Yone 2★ trên bàn đấu (dễ nhất trong Heartsteel hoặc 5 Phi Thường).",
+    "seraphine": "Xung đột lộ trình: Bắt buộc xả 4 lần roll TRƯỚC đi chợ Stage 2 — chỉ chơi bài Reroll 1–2 vàng, không kẹp vào đội hình Fast 8/9.",
+}
+
+
+def _apply_emblems_to_unlock_board(
+    board: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    target_champ_id: str,
+    target_level: int,
+    collab_set: set[str] | None = None,
+) -> tuple[list[str], list[EmblemHolderAssignment], list[str]]:
+    """Compute emblem holders & helpful notes when the user adds emblems to an unlock plan."""
+    clean = list(dict.fromkeys(c for c in board if c in catalog.champions))
+    if not emblem_trait_counts:
+        return clean, [], []
+    all_embs = list_emblem_infos(catalog)
+    emb_by_trait: dict[str, EmblemInfo] = {e.trait_id: e for e in all_embs}
+    selected_embs: list[EmblemInfo] = []
+    for tid, cnt in emblem_trait_counts.items():
+        if tid in emb_by_trait:
+            selected_embs.extend([emb_by_trait[tid]] * cnt)
+    holders, _ = _assign_emblems_to_board(clean, selected_embs, catalog)
+    notes: list[str] = []
+    if holders:
+        h_parts = [f"{h.champion_name} cầm {', '.join(h.emblem_names)}" for h in holders[:3]]
+        notes.append("Phân bổ Ấn: " + " · ".join(h_parts))
+    return clean, holders, notes
+
+
+def _build_unlock_plan_card(
+    *,
+    plan_id: str,
+    name: str,
+    archetype: str,
+    tier: str,
+    target_level: int,
+    phase_badge: str,
+    unlock_board: list[str],
+    final_board: list[str],
+    swap_out: str | None,
+    collab_champions: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    bis_map: dict[str, list[str]],
+    core_items_override: dict[str, list[str]] | None = None,
+    producer_tip: str = "",
+    roadmap: list[str] | None = None,
+    notes: list[str] | None = None,
+    target_champ_id: str = "",
+) -> UnlockPlanCard:
+    """Assemble a fully populated UnlockPlanCard with traits, items, positioning & Team Planner codes."""
+    u_board = list(dict.fromkeys(c for c in unlock_board if c in catalog.champions))
+    f_board = list(dict.fromkeys(c for c in final_board if c in catalog.champions))
+    collab_set = {c for c in collab_champions if c in catalog.champions}
+
+    # For Smeech, non-unique trait count is measured on the UNLOCK board (the board that opens Smeech in shop!)
+    eval_nu_board = u_board if target_champ_id == "DA_Smeech19" else f_board
+    nu_traits = count_active_non_unique_traits(eval_nu_board, emblem_trait_counts, catalog, collab_set)
+
+    # Active traits on the final board (including Collab trait if collab_set present!)
+    traits_final = _compute_traits_with_emblems(f_board, emblem_trait_counts, catalog)
+    if collab_set and "DA_Collab19" in catalog.traits:
+        collab_on_board = sum(
+            1 for cid in f_board if cid in collab_set or cid == "DA_Sona19"
+        )
+        if collab_on_board > 0 and not any(t.id == "DA_Collab19" for t in traits_final):
+            tr_c = catalog.traits["DA_Collab19"]
+            bp_c = _active_breakpoint(tr_c.breakpoints or [3, 5], collab_on_board)
+            bp_styles_c = infer_trait_breakpoint_styles(tr_c)
+            traits_final.insert(
+                0,
+                CompTraitSummary(
+                    id="DA_Collab19",
+                    name=tr_c.name_vi or tr_c.name or "Collab",
+                    count=collab_on_board,
+                    active_breakpoint=bp_c,
+                    breakpoints=list(tr_c.breakpoints or [3, 5]),
+                    style=resolve_trait_style(tr_c, collab_on_board, bp_styles_c),
+                    breakpoint_styles=bp_styles_c,
+                    icon_url=tr_c.icon_url,
+                    online_icon_url=tr_c.online_icon_url or "",
+                ),
+            )
+
+    _, holders, holder_notes = _apply_emblems_to_unlock_board(
+        f_board, emblem_trait_counts, catalog, target_champ_id, target_level, collab_set
+    )
+
+    if core_items_override:
+        core_items = {
+            cid: [iid for iid in items if iid in catalog.items][:3]
+            for cid, items in core_items_override.items()
+            if cid in f_board or cid in u_board
+        }
+        # Merge emblem items onto their assigned holders
+        for h in holders:
+            cur = list(core_items.get(h.champion_id, []))
+            for eid in h.emblem_ids:
+                if eid not in cur:
+                    cur.insert(0, eid)
+            core_items[h.champion_id] = cur[:3]
+    else:
+        core_items = _build_core_items_for_board(f_board, holders, bis_map, catalog)
+
+    # Always ensure Sona & Baron & Smeech have accurate Set 19 BiS items
+    if "DA_Sona19" in f_board and "DA_Sona19" not in core_items:
+        core_items["DA_Sona19"] = [
+            i for i in ("DA_BlueBuff", "DA_AdaptiveHelm", "DA_JeweledGauntlet") if i in catalog.items
+        ]
+    if "DA_Smeech19" in f_board and "DA_Smeech19" not in core_items:
+        core_items["DA_Smeech19"] = [
+            i for i in ("DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage") if i in catalog.items
+        ]
+    if "DA_BaronNashor19" in f_board and "DA_BaronNashor19" not in core_items:
+        core_items["DA_BaronNashor19"] = [
+            i for i in ("DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper") if i in catalog.items
+        ]
+
+    positioning = _auto_position_board(f_board, catalog, set(core_items.keys()))
+    swap_out_name = catalog.champions[swap_out].name if swap_out and swap_out in catalog.champions else ""
+    tgt_name = catalog.champions[target_champ_id].name if target_champ_id in catalog.champions else ""
+    swap_summary = ""
+    if swap_out_name and tgt_name and target_champ_id in f_board and swap_out in u_board and swap_out not in f_board:
+        swap_summary = f"Sau khi mở khóa: Thay {swap_out_name} → {tgt_name}"
+
+    tanks = sum(1 for c in f_board if _is_true_tank(catalog.champions[c]))
+    carries = sum(1 for c in f_board if not _is_true_tank(catalog.champions[c]))
+
+    combined_notes = list(dict.fromkeys([*(notes or []), *holder_notes]))
+    return UnlockPlanCard(
+        id=plan_id,
+        name=name,
+        archetype=archetype,
+        tier=tier,
+        target_level=target_level,
+        phase_badge=phase_badge,
+        unlock_board=u_board,
+        final_board=f_board,
+        swap_out=swap_out,
+        swap_out_name=swap_out_name,
+        swap_summary=swap_summary,
+        collab_champions=list(collab_champions),
+        non_unique_traits=nu_traits,
+        non_unique_count=len(nu_traits),
+        traits=traits_final,
+        core_items=core_items,
+        emblem_holders=holders,
+        positioning=positioning,
+        team_planner_code=catalog.build_team_planner_code(f_board),
+        unlock_planner_code=catalog.build_team_planner_code(u_board),
+        producer_tip=producer_tip,
+        roadmap=list(roadmap or []),
+        notes=combined_notes,
+        tank_count=tanks,
+        carry_count=carries,
+    )
+
+
+def build_unlock_planner_response(
+    req: UnlockPlannerRequest,
+    comps: list[Comp],
+    catalog: CatalogProtocol,
+    patch: str = "",
+) -> UnlockPlannerResponse:
+    """Build actionable, balanced, 100% unlock-legal comps for Smeech, Collab->Sona, Baron, Rakan & all Set 19 unlocks."""
+    resolved_patch = patch or getattr(catalog, "patch", "") or (comps[0].patch if comps else "")
+    target_key = (req.target or "smeech").strip().lower()
+    target_meta = next((t for t in UNLOCK_PLANNER_TARGETS if t["id"] == target_key), UNLOCK_PLANNER_TARGETS[0])
+    target_key = target_meta["id"]
+    champ_id = target_meta["champion_id"]
+    champ = catalog.champions.get(champ_id)
+    rule = SET19_UNLOCK_RULES.get(champ_id, {})
+
+    all_emblems = list_emblem_infos(catalog)
+    selected_emblems: list[EmblemInfo] = []
+    for ref in req.emblems:
+        info = resolve_emblem_ref(ref, all_emblems)
+        if info is not None:
+            selected_emblems.append(info)
+    emblem_trait_counts: Counter[str] = Counter(e.trait_id for e in selected_emblems)
+    bis_map, _ = _build_champ_bis_map(comps, catalog)
+
+    plans: list[UnlockPlanCard] = []
+    collab_group_id: int | None = req.collab_group_id
+    collab_group_label = ""
+    collab_champions_out: list[str] = []
+
+    if target_key == "smeech":
+        lvl = max(9, min(10, req.target_level))
+        # 1. Dynamic Smeech 9+ trait solver when user selects emblems OR anchor champions (or Lv.10)
+        if emblem_trait_counts or req.anchor_champions or lvl == 10:
+            solved = solve_dynamic_smeech_board(
+                emblem_trait_counts=emblem_trait_counts,
+                catalog=catalog,
+                anchor_champions=req.anchor_champions,
+                target_level=lvl,
+            )
+            if solved is not None:
+                emb_names = [
+                    catalog.traits[tid].name_vi or catalog.traits[tid].name
+                    for tid in emblem_trait_counts
+                    if tid in catalog.traits
+                ]
+                emb_suffix = f" + Ấn {' & '.join(emb_names[:2])}" if emb_names else ""
+                plans.append(
+                    _build_unlock_plan_card(
+                        plan_id="smeech-dynamic-custom",
+                        name=f"Đội Hình Tùy Biến Mở Smeech ({solved['non_unique_count']}/9 Tộc/Hệ{emb_suffix})",
+                        archetype="Tối Ưu Tự Động · Jazz · R&B · Heartsteel",
+                        tier="S",
+                        target_level=lvl,
+                        phase_badge=f"Cấp {lvl} · {solved['non_unique_count']} Tộc/Hệ Không Duy Nhất",
+                        unlock_board=solved["unlock_board"],
+                        final_board=solved["final_board"],
+                        swap_out=solved["swap_out"],
+                        collab_champions=[],
+                        emblem_trait_counts=emblem_trait_counts,
+                        catalog=catalog,
+                        bis_map=bis_map,
+                        roadmap=[
+                            f"Đội hình được tính tự động với {len(selected_emblems)} Ấn đang chọn — đạt {solved['non_unique_count']}/9 tộc/hệ không duy nhất ngay ở Cấp {lvl} (≥3 Tank chuẩn tuyến trước).",
+                            f"Đánh 1 vòng ở Cấp {lvl} để Smeech xuất hiện trong cửa hàng, sau đó thay {catalog.champions[solved['swap_out']].name} → Smeech.",
+                            "Lắp Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak cho Smeech để gánh giao tranh cuối trận.",
+                        ],
+                        notes=[
+                            "Ấn tộc hệ không duy nhất bạn chọn giúp bứt mốc dễ dàng hơn và thừa 1–2 slot kẹp Tank 4–5 vàng."
+                        ]
+                        if selected_emblems
+                        else [],
+                        target_champ_id="DA_Smeech19",
+                    )
+                )
+
+        # 2. All 4 mathematically verified 0-emblem Smeech blueprints
+        for bp in SMEECH_PROVEN_BLUEPRINTS:
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id=bp["id"],
+                    name=bp["name"],
+                    archetype=bp["archetype"],
+                    tier="S",
+                    target_level=9,
+                    phase_badge="Cấp 9 · 0 Ấn Vẫn Đủ 9/9 Tộc/Hệ",
+                    unlock_board=bp["unlock_board"],
+                    final_board=bp["final_board"],
+                    swap_out=bp["swap_out"],
+                    collab_champions=[],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    core_items_override=bp.get("core_items"),
+                    roadmap=bp.get("roadmap"),
+                    target_champ_id="DA_Smeech19",
+                )
+            )
+
+    elif target_key == "sona_collab":
+        all_groups = list_collab_groups(catalog)
+        custom_collab = [c for c in req.collab_champions if c in catalog.champions and c != "DA_Sona19"]
+        selected_group = next((g for g in all_groups if g["id"] == req.collab_group_id), None)
+
+        if custom_collab and len(custom_collab) >= 3:
+            collab_group_id = None
+            collab_group_label = f"Nhóm Collab Tùy Chọn ({len(custom_collab)} tướng)"
+            collab_champions_out = custom_collab[:6]
+            solved = solve_collab_sona_boards(collab_champions_out, emblem_trait_counts, catalog, collab_group_label)
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id="collab-custom-lv8",
+                    name=f"Giai Đoạn 1 (Cấp 8) · {collab_group_label} Farm 20 Cảm Hứng",
+                    archetype="5 Collab · Farm Cảm Hứng",
+                    tier="S",
+                    target_level=8,
+                    phase_badge="Cấp 8 · Kích 3–5 Collab Farm Cảm Hứng",
+                    unlock_board=solved["midgame_board"],
+                    final_board=solved["midgame_board"],
+                    swap_out=None,
+                    collab_champions=solved["collab_champions"],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    producer_tip=solved["producer_tip"],
+                    roadmap=[
+                        "Stage 2–4: Kẹp sớm 3–5 tướng Collab của trận đấu cùng dàn Tank tuyến trước (≥3 Tank) để mỗi tướng Collab chịu đòn 8 lần kích hoạt Truyền Cảm Hứng.",
+                        "Giữ máu và tích tiền (hoặc lõi XP) đẩy thẳng lên Cấp 10 sau khi tích đủ 20 lần Truyền Cảm Hứng.",
+                    ],
+                    target_champ_id="DA_Sona19",
+                )
+            )
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id="collab-custom-lv10-sona",
+                    name=f"Giai Đoạn 2 (Cấp 10) · Max Cap Sona (7 Vàng) — {collab_group_label}",
+                    archetype="Collab · Nhà Sản Xuất · Sona Carry",
+                    tier="S",
+                    target_level=10,
+                    phase_badge="Cấp 10 · Mở Khóa Sona 7 Vàng",
+                    unlock_board=solved["midgame_board"],
+                    final_board=solved["sona_cap_board"],
+                    swap_out=None,
+                    collab_champions=solved["collab_champions"],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    producer_tip=solved["producer_tip"],
+                    roadmap=[
+                        "Cấp 10 + 20 Truyền Cảm Hứng: Mua ngay Sona 7 vàng. Sona không đánh thường mà chuyển toàn bộ AD & Tốc Đánh thành AP — lắp Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (TRÁNH Shojin và Nanh Nashor!).",
+                        solved["producer_tip"],
+                    ],
+                    target_champ_id="DA_Sona19",
+                )
+            )
+        elif selected_group is not None:
+            collab_group_id = selected_group["id"]
+            collab_group_label = selected_group["label"]
+            collab_champions_out = list(selected_group["champions"])
+            solved = solve_collab_sona_boards(collab_champions_out, emblem_trait_counts, catalog, collab_group_label)
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id=f"collab-g{collab_group_id}-lv8",
+                    name=f"Giai Đoạn 1 (Cấp 8) · {collab_group_label} — Farm 20 Cảm Hứng",
+                    archetype=" · ".join(selected_group["shared_traits"][:3]) or "5 Collab Flex",
+                    tier="S",
+                    target_level=8,
+                    phase_badge="Cấp 8 · 5 Collab Cân Bằng Tank/Dame",
+                    unlock_board=solved["midgame_board"],
+                    final_board=solved["midgame_board"],
+                    swap_out=None,
+                    collab_champions=solved["collab_champions"],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    producer_tip=solved["producer_tip"],
+                    roadmap=[
+                        f"Nhóm Collab #{collab_group_id} gồm: {', '.join(selected_group['champion_names'])}.",
+                        "Giai đoạn Cấp 6–8: Giữ tối thiểu 3 Tank tuyến trước che chắn để nhóm 5 Collab sống lâu & tích đủ 20 lần Truyền Cảm Hứng (mỗi lần tướng chịu 8 đòn/tích đủ mốc sẽ truyền cảm hứng).",
+                        "Tích tiền + chọn lõi kinh tế/XP để chạm Cấp 10 mở Sona.",
+                    ],
+                    target_champ_id="DA_Sona19",
+                )
+            )
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id=f"collab-g{collab_group_id}-lv10-sona",
+                    name=f"Giai Đoạn 2 (Cấp 10) · Max Cap Sona — {collab_group_label}",
+                    archetype="Sona 7 Vàng · Collab · Nhà Sản Xuất",
+                    tier="S",
+                    target_level=10,
+                    phase_badge="Cấp 10 · Max Cap Sona 7 Vàng",
+                    unlock_board=solved["midgame_board"],
+                    final_board=solved["sona_cap_board"],
+                    swap_out=None,
+                    collab_champions=solved["collab_champions"],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    producer_tip=solved["producer_tip"],
+                    roadmap=[
+                        "Đạt Cấp 10 + 20 Truyền Cảm Hứng → thả Sona vào kích trọn 5–6 Collab + kẹp thêm 5 vàng chất lượng.",
+                        "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (Sona không đánh thường nên TUYỆT ĐỐI KHÔNG ghép Shojin hoặc Nanh Nashor).",
+                        solved["producer_tip"],
+                    ],
+                    target_champ_id="DA_Sona19",
+                )
+            )
+        else:
+            # Show 4 strongest featured Collab groups out of the 40 official groups so user gets instant blueprints
+            featured_ids = [19, 1, 15, 31]
+            for gid in featured_ids:
+                grp = next((g for g in all_groups if g["id"] == gid), None)
+                if grp is None:
+                    continue
+                solved = solve_collab_sona_boards(grp["champions"], emblem_trait_counts, catalog, grp["label"])
+                plans.append(
+                    _build_unlock_plan_card(
+                        plan_id=f"collab-featured-g{gid}",
+                        name=f"{grp['label']} → Cấp 10 Sona",
+                        archetype=" · ".join(grp["shared_traits"][:3]) or "Collab → Sona",
+                        tier="S",
+                        target_level=10,
+                        phase_badge=f"Nhóm Collab #{gid} · Cấp 8 → Cấp 10 Sona",
+                        unlock_board=solved["midgame_board"],
+                        final_board=solved["sona_cap_board"],
+                        swap_out=None,
+                        collab_champions=solved["collab_champions"],
+                        emblem_trait_counts=emblem_trait_counts,
+                        catalog=catalog,
+                        bis_map=bis_map,
+                        producer_tip=solved["producer_tip"],
+                        roadmap=[
+                            f"Tướng Collab nhóm #{gid}: {', '.join(grp['champion_names'])}.",
+                            "Cấp 8: Giữ khung 5 Collab cân bằng ≥3 Tank để farm nhanh 20 lần Truyền Cảm Hứng.",
+                            f"Cấp 10: Bổ sung Sona (Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch/Vô Cực). {solved['producer_tip']}",
+                        ],
+                        target_champ_id="DA_Sona19",
+                    )
+                )
+
+    else:
+        # 1. Include curated verified blueprints first for this target
+        for bp in _CURATED_UNLOCK_BLUEPRINTS.get(target_key, []):
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id=bp["id"],
+                    name=bp["name"],
+                    archetype=bp["archetype"],
+                    tier=bp.get("tier", "S"),
+                    target_level=bp.get("target_level", 8),
+                    phase_badge=bp.get("phase_badge", "Khung Mở Khóa Chuẩn"),
+                    unlock_board=bp["unlock_board"],
+                    final_board=bp["final_board"],
+                    swap_out=bp.get("swap_out"),
+                    collab_champions=[],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    core_items_override=bp.get("core_items"),
+                    roadmap=bp.get("roadmap"),
+                    target_champ_id=champ_id,
+                )
+            )
+
+        # 2. Also surface matching unlock-legal live meta comps that feature this target champion
+        seen_sets = [set(p.final_board) for p in plans]
+        for comp in sorted(comps, key=lambda c: (c.avg_placement, -c.win_rate)):
+            comp_champs = list(comp.champions)
+            if target_key == "gufeng":
+                if "DA_Xayah19" not in comp_champs:
+                    continue
+            elif champ_id not in comp_champs:
+                continue
+
+            ok, _ = check_board_unlock_compatibility(
+                comp_champs,
+                emblem_trait_counts,
+                max(8, len(comp_champs)),
+                catalog,
+                allow_targets={champ_id},
+            )
+            if not ok:
+                continue
+            cset = set(comp_champs)
+            if any(len(cset & s) / max(len(cset), len(s), 1) >= 0.85 for s in seen_sets):
+                continue
+            seen_sets.append(cset)
+            plans.append(
+                _build_unlock_plan_card(
+                    plan_id=f"unlock-meta-{target_key}-{comp.id}",
+                    name=f"{comp.name} (Bài Meta {comp.tier})",
+                    archetype=comp.playstyle or "Bài Meta Chuẩn",
+                    tier=comp.tier or "A",
+                    target_level=max(7, len(comp_champs)),
+                    phase_badge=f"Meta Patch {resolved_patch or '19.2'} · Hạng TB {comp.avg_placement:.2f}",
+                    unlock_board=comp_champs,
+                    final_board=comp_champs,
+                    swap_out=None,
+                    collab_champions=[],
+                    emblem_trait_counts=emblem_trait_counts,
+                    catalog=catalog,
+                    bis_map=bis_map,
+                    core_items_override=comp.core_items,
+                    roadmap=[
+                        comp.early_game or f"Xây khung sớm hướng tới {comp.name} để mở khóa {champ.name if champ else target_key} tự nhiên.",
+                        f"Đánh giá Meta hiện tại: Hạng TB {comp.avg_placement:.2f} · Top 4 {comp.top4_rate or 50:.1f}% · Tỉ lệ thắng {comp.win_rate:.1f}%.",
+                    ],
+                    target_champ_id=champ_id,
+                )
+            )
+            if len(plans) >= 4:
+                break
+
+    return UnlockPlannerResponse(
+        patch=resolved_patch,
+        target=target_key,
+        target_name=target_meta["name"],
+        champion_id=champ_id,
+        champion_name=champ.name if champ else champ_id,
+        champion_cost=champ.cost if champ else 5,
+        champion_icon_url=champ.icon_url if champ else "",
+        champion_online_icon_url=champ.online_icon_url if champ else "",
+        condition_vi=str(rule.get("condition_vi") or target_meta.get("condition_vi") or ""),
+        tip_vi=str(rule.get("tip_vi") or ""),
+        conflict_warning=_CONFLICT_WARNINGS_VI.get(target_key, ""),
+        selected_emblems=selected_emblems,
+        collab_group_id=collab_group_id,
+        collab_group_label=collab_group_label,
+        collab_champions=collab_champions_out,
+        plans=plans,
+    )
+
+
+def export_full_unlock_bundle(catalog: CatalogProtocol) -> dict[str, Any]:
+    """Export complete Unlock & Collab data bundle for GET /api/unlocks and web/data/unlocks.json."""
+    from .unlock_rules import export_unlock_catalog
+
+    base = export_unlock_catalog(catalog)
+    base["curated_blueprints"] = _CURATED_UNLOCK_BLUEPRINTS
+    base["conflict_warnings"] = _CONFLICT_WARNINGS_VI
+    return base
+
+
 __all__ = [
+    "build_unlock_planner_response",
+    "export_full_unlock_bundle",
     "list_emblem_infos",
     "recommend_emblem_comps",
     "resolve_emblem_ref",

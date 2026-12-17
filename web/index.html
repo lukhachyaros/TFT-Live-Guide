@@ -109,6 +109,15 @@
         <span class="view-tab-badge" id="emblemsTabBadge" hidden>0</span>
       </a>
       <a
+        href="./unlocks"
+        class="view-tab-btn"
+        id="navLinkUnlocks"
+        data-route="/unlocks"
+        aria-label="Mở công cụ tạo đội hình mở khóa Smeech, Collab Sona, Baron, Rakan và các tướng đặc biệt Set 19"
+      >
+        <span>Mở Khóa</span>
+      </a>
+      <a
         href="./builder"
         class="view-tab-btn"
         id="navLinkBuilder"
@@ -206,6 +215,7 @@
   <nav class="mobile-route-nav" aria-label="Chuyển trang nhanh trên di động">
     <a href="./tier-list" class="mobile-route-link" data-route="/tier-list" aria-current="page">Tier List</a>
     <a href="./emblems" class="mobile-route-link" data-route="/emblems">Ấn Hệ</a>
+    <a href="./unlocks" class="mobile-route-link" data-route="/unlocks">Mở Khóa</a>
     <a href="./builder" class="mobile-route-link" data-route="/builder">Bàn cờ</a>
     <a href="./patch-notes" class="mobile-route-link" data-route="/patch-notes">Patch</a>
     <a href="./pbe" class="mobile-route-link" data-route="/pbe">PBE</a>
@@ -404,6 +414,14 @@
           <span class="panel-meta" id="emblemSelectedCountPill">0 Ấn đã chọn</span>
           <button
             type="button"
+            id="emblemToUnlocksBtn"
+            class="btn btn-sm btn-primary"
+            aria-label="Chuyển sang công cụ tạo đội hình mở khóa Smeech, Collab Sona, Baron và Rakan mang theo các Ấn hiện tại"
+          >
+            Mở Khóa Smeech / Collab → Sona
+          </button>
+          <button
+            type="button"
             id="copyEmblemLinkBtn"
             class="btn btn-sm"
             aria-label="Sao chép đường dẫn tổ hợp Ấn hiện tại"
@@ -499,6 +517,159 @@
         class="emblem-results-list"
         role="region"
         aria-label="Danh sách đội hình tối ưu nhất cho các Ấn đã chọn"
+      ></div>
+    </section>
+
+    <!-- Route /unlocks: Set 19 Special Champion Unlock & Collab Comp Planner -->
+    <section
+      id="panelUnlocks"
+      class="panel panel-unlocks"
+      aria-label="Công cụ tạo đội hình mở khóa Smeech, Collab Sona, Baron, Rakan và các tướng mở khóa Set 19"
+      hidden
+    >
+      <div class="tier-list-hero">
+        <div class="tier-list-hero-text">
+          <h2 class="tier-list-title">Mở Khóa Tướng Đặc Biệt &amp; Đội Hình Collab</h2>
+          <p class="tier-list-subtitle">Xây dựng đội hình chuẩn điều kiện mở khóa Set 19: <strong>Smeech</strong> (9 tộc/hệ không duy nhất ở Cấp 9), <strong>40 Nhóm Collab → Sona</strong> (Cấp 10), <strong>Baron Nashor</strong>, <strong>Rakan</strong> và toàn bộ tướng 5 vàng / 4 vàng mở khóa — cân bằng Tank &amp; Dame, không xung đột lộ trình.</p>
+        </div>
+        <div class="tier-list-hero-actions">
+          <a href="./emblems" data-route="/emblems" class="btn btn-sm" aria-label="Quay lại trang Tư vấn Ấn tộc hệ">
+            ← Tư Vấn Ấn
+          </a>
+          <button
+            type="button"
+            id="copyUnlockLinkBtn"
+            class="btn btn-sm"
+            aria-label="Sao chép đường dẫn bài mở khóa hiện tại"
+          >
+            Sao chép link
+          </button>
+        </div>
+      </div>
+
+      <div class="unlock-targets-shell">
+        <div class="unlock-group-block">
+          <span class="unlock-group-heading">Tướng 7 Vàng &amp; Nhiệm Vụ Đặc Biệt</span>
+          <div
+            id="unlockTargetsSpecialGrid"
+            class="unlock-targets-grid is-special"
+            role="group"
+            aria-label="Chọn tướng 7 vàng hoặc đội hình Collab mục tiêu"
+          ></div>
+        </div>
+        <div class="unlock-group-block">
+          <span class="unlock-group-heading">Tướng Mở Khóa 5 Vàng · 4 Vàng · Reroll Theo Tộc Hệ</span>
+          <div
+            id="unlockTargetsClassicGrid"
+            class="unlock-targets-grid"
+            role="group"
+            aria-label="Chọn tướng mở khóa theo tộc hệ Set 19"
+          ></div>
+        </div>
+      </div>
+
+      <div id="unlockTargetBanner" class="unlock-target-banner" role="region" aria-live="polite"></div>
+
+      <div class="unlock-controls-card" id="unlockControlsCard">
+        <!-- Collab 40-Group Search & Custom Picker (shown when target === 'sona_collab') -->
+        <div id="unlockCollabBox" class="unlock-collab-box" hidden>
+          <div class="unlock-collab-head">
+            <div>
+              <h3 class="unlock-sub-title">Chọn Nhóm Collab Của Trận Đấu (40 Nhóm Chính Thức)</h3>
+              <p class="unlock-sub-desc">Gõ tên 1–2 tướng có tộc Collab trong cửa hàng Stage 1 của bạn (vd: <strong>Zeri</strong>, <strong>Jinx</strong>, <strong>Dr. Mundo</strong>, <strong>Malzahar</strong>) để tìm đúng nhóm Collab của ván đấu!</p>
+            </div>
+            <div class="unlock-collab-head-actions">
+              <button
+                type="button"
+                id="toggleCustomCollabBtn"
+                class="chip-btn"
+                aria-pressed="false"
+                aria-label="Chuyển sang tự chọn 3 đến 6 tướng Collab thủ công"
+              >
+                Tự chọn tướng Collab
+              </button>
+              <button
+                type="button"
+                id="clearCollabSelectionBtn"
+                class="btn btn-sm"
+                hidden
+                aria-label="Xem lại 4 nhóm Collab tiêu biểu"
+              >
+                Xem nhóm tiêu biểu
+              </button>
+            </div>
+          </div>
+
+          <div id="collabPresetPanel">
+            <div class="search-box unlock-collab-search-box">
+              <label for="collabGroupSearch" class="sr-only">Tìm nhóm Collab theo tên tướng</label>
+              <input
+                type="search"
+                id="collabGroupSearch"
+                class="search-input"
+                placeholder="Gõ 1–2 tướng Collab trong shop (vd: Jinx Zeri, hoặc Mundo Senna, hoặc Ahri)…"
+                autocomplete="off"
+                aria-label="Tìm kiếm trong 40 nhóm Collab Set 19 theo tên tướng"
+              >
+            </div>
+            <div
+              id="collabGroupsGrid"
+              class="collab-groups-grid"
+              role="region"
+              aria-label="Danh sách 40 nhóm tướng Collab Set 19"
+            ></div>
+          </div>
+
+          <div id="customCollabBox" class="custom-collab-box" hidden>
+            <div class="custom-collab-bar">
+              <span id="customCollabCountLabel" class="panel-meta">Đã chọn 0/6 tướng Collab (cần ít nhất 3)</span>
+              <input
+                type="search"
+                id="customCollabSearch"
+                class="mini-search"
+                placeholder="Lọc tướng để tick Collab…"
+                autocomplete="off"
+                aria-label="Tìm tướng để chọn vào nhóm Collab thủ công"
+              >
+            </div>
+            <div id="customCollabSelectedChips" class="custom-collab-selected"></div>
+            <div id="customCollabChampGrid" class="custom-collab-grid" role="group" aria-label="Chọn 3 đến 6 tướng Collab"></div>
+          </div>
+        </div>
+
+        <!-- Optional Emblems Strip (applies to Smeech 9-trait solver, Collab, and all targets) -->
+        <div class="unlock-emblem-bar" id="unlockEmblemBar">
+          <div class="unlock-emblem-head">
+            <span class="unlock-sub-title">Kết hợp thêm Ấn đang có (tuỳ chọn)</span>
+            <div class="unlock-emblem-head-right">
+              <div class="emblem-opt-group" id="unlockLevelWrap">
+                <label for="unlockLevelSelect" class="emblem-opt-label">Cấp độ</label>
+                <select id="unlockLevelSelect" class="tier-sort-select" aria-label="Chọn cấp độ mục tiêu cho bài mở khóa">
+                  <option value="8">Cấp 8</option>
+                  <option value="9" selected>Cấp 9</option>
+                  <option value="10">Cấp 10</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                id="clearUnlockEmblemsBtn"
+                class="btn btn-sm"
+                hidden
+                aria-label="Xoá các Ấn đang kết hợp trong mục Mở Khóa"
+              >
+                Bỏ Ấn
+              </button>
+            </div>
+          </div>
+          <div id="unlockEmblemChips" class="unlock-emblem-chips" role="group" aria-label="Chọn nhanh Ấn tộc hệ để tối ưu bài mở khóa"></div>
+        </div>
+      </div>
+
+      <div
+        id="unlockResultsList"
+        class="unlock-results-list"
+        role="region"
+        aria-label="Danh sách đội hình mở khóa chuẩn cho mục tiêu đã chọn"
       ></div>
     </section>
 

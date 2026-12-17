@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.config import Settings, get_settings  # noqa: E402
+from app.emblem_advisor import export_full_unlock_bundle  # noqa: E402
 from app.knowledge_base import build_kb_export_payload  # noqa: E402
 from app.merger import enrich_comps  # noqa: E402
 from app.pbe import (  # noqa: E402
@@ -306,6 +307,7 @@ def main() -> int:
     _write_json(out_dir / "comps.json", comps_payload)
     _write_json(out_dir / "health.json", health_payload)
     _write_json(out_dir / "knowledge_base.json", build_kb_export_payload(catalog))
+    _write_json(out_dir / "unlocks.json", export_full_unlock_bundle(catalog))
 
     if pbe_catalog is not None:
         _write_json(out_dir / "pbe_catalog.json", _build_pbe_catalog_payload(pbe_catalog))
@@ -337,7 +339,7 @@ def _rewrite_relative_assets(html_text: str, depth: int) -> str:
     prefix = "../" * depth
     out = html_text.replace('href="./styles.css"', f'href="{prefix}styles.css"')
     out = out.replace('src="./app.js"', f'src="{prefix}app.js"')
-    for slug in ("tier-list", "emblems", "builder", "patch-notes", "pbe", "player"):
+    for slug in ("tier-list", "emblems", "unlocks", "builder", "patch-notes", "pbe", "player"):
         out = out.replace(f'href="./{slug}"', f'href="{prefix}{slug}"')
     return out
 
@@ -360,6 +362,7 @@ def _generate_static_route_pages(web_dir: Path, comps_list: list[dict[str, Any]]
     top_routes: list[tuple[str, str]] = [
         ("tier-list", f"Tier List Đội Hình TFT Set 19 (Patch {patch}) — TFT Live Guide"),
         ("emblems", f"Tư Vấn Đội Hình Theo Ấn Set 19 (Patch {patch}) — TFT Live Guide"),
+        ("unlocks", f"Mở Khóa Smeech, Collab → Sona & Tướng Đặc Biệt Set 19 (Patch {patch}) — TFT Live Guide"),
         ("builder", f"Bàn Cờ 4x7 & Gợi Ý Đội Hình Set 19 (Patch {patch}) — TFT Live Guide"),
         ("patch-notes", f"Bản Cập Nhật TFT {patch} — TFT Live Guide"),
         ("pbe", "Cập Nhật PBE TFT Set 19 — TFT Live Guide"),

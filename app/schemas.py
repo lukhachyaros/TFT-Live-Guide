@@ -688,6 +688,68 @@ class EmblemAdvisorResponse(BaseModel):
     results: list[EmblemCompRecommendation] = Field(default_factory=list)
 
 
+class UnlockPlannerRequest(BaseModel):
+    """Input payload for POST /api/unlock-planner (Smeech, Collab -> Sona, Baron, Rakan, etc.)."""
+
+    target: str = Field(default="smeech", max_length=40)
+    emblems: list[str] = Field(default_factory=list)
+    collab_group_id: int | None = Field(default=None, ge=1, le=40)
+    collab_champions: list[str] = Field(default_factory=list, max_length=8)
+    anchor_champions: list[str] = Field(default_factory=list, max_length=6)
+    target_level: int = Field(default=9, ge=6, le=10)
+
+
+class UnlockPlanCard(BaseModel):
+    """Single actionable composition blueprint for unlocking and playing a Set 19 special champion."""
+
+    id: str
+    name: str
+    archetype: str = ""
+    tier: str = "S"
+    target_level: int = 9
+    phase_badge: str = ""
+    unlock_board: list[str] = Field(default_factory=list)
+    final_board: list[str] = Field(default_factory=list)
+    swap_out: str | None = None
+    swap_out_name: str = ""
+    swap_summary: str = ""
+    collab_champions: list[str] = Field(default_factory=list)
+    non_unique_traits: list[CompTraitSummary] = Field(default_factory=list)
+    non_unique_count: int = 0
+    traits: list[CompTraitSummary] = Field(default_factory=list)
+    core_items: dict[str, list[str]] = Field(default_factory=dict)
+    emblem_holders: list[EmblemHolderAssignment] = Field(default_factory=list)
+    positioning: dict[str, int] = Field(default_factory=dict)
+    team_planner_code: str = ""
+    unlock_planner_code: str = ""
+    producer_tip: str = ""
+    roadmap: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    tank_count: int = 0
+    carry_count: int = 0
+
+
+class UnlockPlannerResponse(BaseModel):
+    """Output payload returned by POST /api/unlock-planner."""
+
+    patch: str = ""
+    target: str
+    target_name: str
+    champion_id: str
+    champion_name: str
+    champion_cost: int = 5
+    champion_icon_url: str = ""
+    champion_online_icon_url: str = ""
+    condition_vi: str = ""
+    tip_vi: str = ""
+    conflict_warning: str = ""
+    selected_emblems: list[EmblemInfo] = Field(default_factory=list)
+    collab_group_id: int | None = None
+    collab_group_label: str = ""
+    collab_champions: list[str] = Field(default_factory=list)
+    plans: list[UnlockPlanCard] = Field(default_factory=list)
+
+
 __all__ = [
     "Augment",
     "Champion",
@@ -729,4 +791,7 @@ __all__ = [
     "SuggestResponse",
     "SuggestedComp",
     "Trait",
+    "UnlockPlanCard",
+    "UnlockPlannerRequest",
+    "UnlockPlannerResponse",
 ]

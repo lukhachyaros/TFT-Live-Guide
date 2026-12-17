@@ -19,7 +19,12 @@ from fastapi.staticfiles import StaticFiles
 from scripts.verify_assets import verify_assets_integrity
 
 from .config import Settings, get_settings
-from .emblem_advisor import list_emblem_infos, recommend_emblem_comps
+from .emblem_advisor import (
+    build_unlock_planner_response,
+    export_full_unlock_bundle,
+    list_emblem_infos,
+    recommend_emblem_comps,
+)
 from .knowledge_base import build_kb_export_payload
 from .logging_config import configure_logging
 from .merger import enrich_comps
@@ -49,6 +54,8 @@ from .schemas import (
     SuggestRequest,
     SuggestResponse,
     Trait,
+    UnlockPlannerRequest,
+    UnlockPlannerResponse,
 )
 from .sources import AllSourcesUnavailableError, CompsBundle, CompsPipeline, create_pipeline
 from .static_data import StaticCatalog, norm_text
@@ -408,6 +415,30 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @application.get("/api/unlocks")
+    async def get_unlocks_catalog(
+        env: Literal["live", "pbe"] = Query(default="live"),
+    ) -> dict[str, Any]:
+        active = _active_pipeline()
+        try:
+            catalog = await active.get_catalog(env=env)
+        except Exception as exc:
+            raise HTTPException(503, f"Unlock catalog unavailable ({env}): {exc}") from exc
+        return export_full_unlock_bundle(catalog)
+
+    @application.post("/api/unlock-planner", response_model=UnlockPlannerResponse)
+    async def unlock_planner(req: UnlockPlannerRequest) -> UnlockPlannerResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Unlock planner data unavailable: {exc}") from exc
+        try:
+            enriched_comps = enrich_comps(bundle.comps, catalog)
+            return build_unlock_planner_response(req, enriched_comps, catalog, patch=bundle.patch or catalog.patch)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @application.get("/api/player/search", response_model=list[PlayerSearchCandidate])
     async def search_players(
         q: str = Query(..., min_length=1, max_length=40, description="Player name query (no #Tag required)"),
@@ -566,6 +597,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     @application.get("/tier-list/", include_in_schema=False)
     @application.get("/emblems", include_in_schema=False)
     @application.get("/emblems/", include_in_schema=False)
+    @application.get("/unlocks", include_in_schema=False)
+    @application.get("/unlocks/", include_in_schema=False)
     @application.get("/builder", include_in_schema=False)
     @application.get("/builder/", include_in_schema=False)
     @application.get("/patch-notes", include_in_schema=False)

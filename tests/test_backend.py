@@ -3236,5 +3236,143 @@ class Wave2EnrichmentAndSortingTests(unittest.TestCase):
             )
 
 
+class UnlockCompatibilityAndPlannerTests(unittest.TestCase):
+    """Regression suite for Set 19 unlock legality in Emblem Advisor and Unlock & Collab Planner."""
+
+    def test_screenshot_combo_never_combines_mordekaiser_and_teemo(self) -> None:
+        from collections import Counter
+
+        from app.emblem_advisor import _is_true_tank, list_emblem_infos, recommend_emblem_comps
+        from app.schemas import Comp, EmblemAdvisorRequest
+        from app.static_data import load_static_snapshot
+        from app.unlock_rules import check_board_unlock_compatibility
+
+        catalog = load_static_snapshot(ROOT / "data" / "snapshots" / "static_set19.json", env="live")
+        raw_comps = json.loads((ROOT / "web" / "data" / "comps.json").read_text(encoding="utf-8"))
+        comps = [Comp.model_validate(c) for c in (raw_comps["comps"] if isinstance(raw_comps, dict) else raw_comps)]
+        emb_by_id = {e.id: e.trait_id for e in list_emblem_infos(catalog)}
+
+        # Exact bug reported in user screenshot: Biên Đạo + Hyperpop + Illbeats
+        screenshot_embs = ["DA_Choreographer19_Emblem", "DA_GlitterBomb19_Emblem", "DA_IllBeats19_Emblem"]
+        ec = Counter(emb_by_id[e] for e in screenshot_embs if e in emb_by_id)
+        for lvl in (8, 9):
+            res = recommend_emblem_comps(
+                EmblemAdvisorRequest(emblems=screenshot_embs, target_level=lvl, focus_mode="optimal", max_results=12),
+                comps,
+                catalog,
+            )
+            self.assertTrue(res.results)
+            for rec in res.results:
+                self.assertFalse(
+                    "DA_Mordekaiser19" in rec.champions and "DA_Teemo19" in rec.champions,
+                    f"Illegal Mordekaiser+Teemo combo on {rec.name} at Lv.{lvl}",
+                )
+                ok, issues = check_board_unlock_compatibility(rec.champions, ec, lvl, catalog)
+                self.assertTrue(ok, f"Unlock violation on {rec.name} (Lv.{lvl}): {issues}")
+                tanks = sum(1 for cid in rec.champions if _is_true_tank(catalog.champions[cid]))
+                self.assertGreaterEqual(tanks, 2, f"Too few tanks on {rec.name}")
+
+    def test_conflicting_emblem_pairs_stay_unlock_legal_and_balanced(self) -> None:
+        from collections import Counter
+
+        from app.emblem_advisor import _is_true_tank, list_emblem_infos, recommend_emblem_comps
+        from app.schemas import Comp, EmblemAdvisorRequest
+        from app.static_data import load_static_snapshot
+        from app.unlock_rules import check_board_unlock_compatibility
+
+        catalog = load_static_snapshot(ROOT / "data" / "snapshots" / "static_set19.json", env="live")
+        raw_comps = json.loads((ROOT / "web" / "data" / "comps.json").read_text(encoding="utf-8"))
+        comps = [Comp.model_validate(c) for c in (raw_comps["comps"] if isinstance(raw_comps, dict) else raw_comps)]
+        emb_by_id = {e.id: e.trait_id for e in list_emblem_infos(catalog)}
+
+        conflicting_pairs = [
+            ["DA_Pentakill19_Emblem", "DA_GlitterBomb19_Emblem"],
+            ["DA_KDA19_Emblem", "DA_TrueDamage19_Emblem"],
+            ["DA_IonicSpark19_Emblem", "DA_GlitterBomb19_Emblem"],
+            ["DA_Virtuosos19_Emblem", "DA_Oceansong19_Emblem"],
+        ]
+        for pair in conflicting_pairs:
+            ec = Counter(emb_by_id[e] for e in pair if e in emb_by_id)
+            res = recommend_emblem_comps(
+                EmblemAdvisorRequest(emblems=pair, target_level=8, focus_mode="optimal", max_results=10),
+                comps,
+                catalog,
+            )
+            self.assertTrue(res.results, f"No recommendations for {pair}")
+            for rec in res.results:
+                ok, issues = check_board_unlock_compatibility(rec.champions, ec, 8, catalog)
+                self.assertTrue(ok, f"Unlock violation for {pair} on {rec.name}: {issues}")
+                tanks = sum(1 for cid in rec.champions if _is_true_tank(catalog.champions[cid]))
+                dmg = len(rec.champions) - tanks
+                self.assertGreaterEqual(tanks, 2, f"Low tanks ({tanks}) for {pair} on {rec.name}")
+                self.assertGreaterEqual(dmg, 2, f"Low damage ({dmg}) for {pair} on {rec.name}")
+
+    def test_unlocks_catalog_and_planner_endpoints(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            # GET /api/unlocks
+            cat_resp = client.get("/api/unlocks")
+            self.assertEqual(cat_resp.status_code, 200)
+            cat = cat_resp.json()
+            self.assertEqual(len(cat["unlock_rules"]), 32)
+            self.assertEqual(len(cat["collab_groups"]), 40)
+            self.assertEqual(len(cat["targets"]), 14)
+            self.assertEqual(len(cat["smeech_blueprints"]), 4)
+
+            # SPA /unlocks route + static web/data/unlocks.json + web/unlocks/index.html
+            spa_resp = client.get("/unlocks")
+            self.assertEqual(spa_resp.status_code, 200)
+            self.assertIn("panelUnlocks", spa_resp.text)
+            self.assertTrue((ROOT / "web" / "data" / "unlocks.json").is_file())
+            self.assertTrue((ROOT / "web" / "unlocks" / "index.html").is_file())
+
+            # POST /api/unlock-planner: Smeech (0 emblems & with emblems)
+            sm0 = client.post("/api/unlock-planner", json={"target": "smeech", "target_level": 9})
+            self.assertEqual(sm0.status_code, 200)
+            sm0_body = sm0.json()
+            self.assertEqual(len(sm0_body["plans"]), 4)
+            for p in sm0_body["plans"]:
+                self.assertGreaterEqual(p["non_unique_count"], 9, f"{p['id']} below 9 non-unique traits")
+                self.assertGreaterEqual(p["tank_count"], 3)
+                self.assertTrue(p["team_planner_code"].startswith("02"))
+
+            sm_emb = client.post(
+                "/api/unlock-planner",
+                json={"target": "smeech", "emblems": ["DA_Jazz19_Emblem", "DA_Arcanist19_Emblem"], "target_level": 9},
+            )
+            self.assertEqual(sm_emb.status_code, 200)
+            sm_emb_body = sm_emb.json()
+            self.assertEqual(sm_emb_body["plans"][0]["id"], "smeech-dynamic-custom")
+            self.assertGreaterEqual(sm_emb_body["plans"][0]["non_unique_count"], 9)
+
+            # POST /api/unlock-planner: Collab -> Sona (Preset #19 + Custom 5 Collab)
+            g19 = client.post("/api/unlock-planner", json={"target": "sona_collab", "collab_group_id": 19})
+            self.assertEqual(g19.status_code, 200)
+            g19_body = g19.json()
+            self.assertEqual(len(g19_body["plans"]), 2)
+            self.assertIn("DA_Sona19", g19_body["plans"][1]["final_board"])
+            self.assertTrue(g19_body["plans"][1]["producer_tip"])
+            self.assertGreaterEqual(g19_body["plans"][0]["tank_count"], 3)
+
+            cust = client.post(
+                "/api/unlock-planner",
+                json={
+                    "target": "sona_collab",
+                    "collab_champions": ["DA_Garen19", "DA_19_Ahri", "DA_Braum19", "DA_Zeri19", "DA_Lucian19"],
+                },
+            )
+            self.assertEqual(cust.status_code, 200)
+            self.assertIn("DA_Sona19", cust.json()["plans"][1]["final_board"])
+
+            # POST /api/unlock-planner: Baron, Rakan, Mordekaiser, Teemo, Gu Feng
+            for tgt_id in ("baron", "rakan", "mordekaiser", "teemo", "gufeng"):
+                resp = client.post("/api/unlock-planner", json={"target": tgt_id})
+                self.assertEqual(resp.status_code, 200, f"Target {tgt_id} failed")
+                body = resp.json()
+                self.assertTrue(body["plans"], f"Empty plans for {tgt_id}")
+                self.assertGreaterEqual(body["plans"][0]["tank_count"], 2)
+                self.assertTrue(body["plans"][0]["team_planner_code"].startswith("02"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

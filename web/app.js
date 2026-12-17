@@ -438,6 +438,19 @@
     emblemAdvice: null,
     emblemAdviceLoading: false,
     expandedEmblemHexIds: new Set(),
+    unlockCatalog: null,
+    unlockTarget: "smeech",
+    unlockLevel: 9,
+    unlockEmblems: [],
+    unlockCollabGroupId: null,
+    unlockCustomCollabMode: false,
+    unlockCustomCollabChamps: [],
+    unlockCollabSearch: "",
+    unlockCustomCollabSearch: "",
+    unlockPlanData: null,
+    unlockPlanLoading: false,
+    unlockPlanBoardView: new Map(),
+    expandedUnlockHexIds: new Set(),
     activeMobileTab: "panelCatalog",
     catalogEnv: "live",
     catalogs: {
@@ -487,6 +500,8 @@
   let suggestTimer = null;
   let suggestAbortController = null;
   let emblemAbortController = null;
+  let unlockAbortController = null;
+  let pendingUnlockRoute = null;
   let playerSuggestTimer = null;
   let playerSuggestReqSeq = 0;
   let dragSession = null;
@@ -542,6 +557,7 @@
     panels: {
       panelTierList: document.getElementById("panelTierList"),
       panelEmblems: document.getElementById("panelEmblems"),
+      panelUnlocks: document.getElementById("panelUnlocks"),
       panelCompDetail: document.getElementById("panelCompDetail"),
       panelCatalog: document.getElementById("panelCatalog"),
       panelBoard: document.getElementById("panelBoard"),
@@ -562,6 +578,7 @@
     tierSortSelect: document.getElementById("tierSortSelect"),
     tierListContainer: document.getElementById("tierListContainer"),
     emblemSelectedCountPill: document.getElementById("emblemSelectedCountPill"),
+    emblemToUnlocksBtn: document.getElementById("emblemToUnlocksBtn"),
     copyEmblemLinkBtn: document.getElementById("copyEmblemLinkBtn"),
     clearEmblemsBtn: document.getElementById("clearEmblemsBtn"),
     emblemLevelSelect: document.getElementById("emblemLevelSelect"),
@@ -573,6 +590,26 @@
     emblemPickerGrid: document.getElementById("emblemPickerGrid"),
     emblemSummaryBanner: document.getElementById("emblemSummaryBanner"),
     emblemResultsList: document.getElementById("emblemResultsList"),
+    copyUnlockLinkBtn: document.getElementById("copyUnlockLinkBtn"),
+    unlockTargetsSpecialGrid: document.getElementById("unlockTargetsSpecialGrid"),
+    unlockTargetsClassicGrid: document.getElementById("unlockTargetsClassicGrid"),
+    unlockTargetBanner: document.getElementById("unlockTargetBanner"),
+    unlockCollabBox: document.getElementById("unlockCollabBox"),
+    toggleCustomCollabBtn: document.getElementById("toggleCustomCollabBtn"),
+    clearCollabSelectionBtn: document.getElementById("clearCollabSelectionBtn"),
+    collabPresetPanel: document.getElementById("collabPresetPanel"),
+    collabGroupSearch: document.getElementById("collabGroupSearch"),
+    collabGroupsGrid: document.getElementById("collabGroupsGrid"),
+    customCollabBox: document.getElementById("customCollabBox"),
+    customCollabCountLabel: document.getElementById("customCollabCountLabel"),
+    customCollabSearch: document.getElementById("customCollabSearch"),
+    customCollabSelectedChips: document.getElementById("customCollabSelectedChips"),
+    customCollabChampGrid: document.getElementById("customCollabChampGrid"),
+    unlockLevelSelect: document.getElementById("unlockLevelSelect"),
+    unlockLevelWrap: document.getElementById("unlockLevelWrap"),
+    clearUnlockEmblemsBtn: document.getElementById("clearUnlockEmblemsBtn"),
+    unlockEmblemChips: document.getElementById("unlockEmblemChips"),
+    unlockResultsList: document.getElementById("unlockResultsList"),
     compBreadcrumbName: document.getElementById("compBreadcrumbName"),
     compCopyTeamCodeBtn: document.getElementById("compCopyTeamCodeBtn"),
     compCopyLinkBtn: document.getElementById("compCopyLinkBtn"),
@@ -2362,6 +2399,11 @@
       const cnt = state.selectedEmblems.length;
       const prefix = cnt ? `${cnt} Ấn Tộc/Hệ · ` : "";
       document.title = `${prefix}Đội Hình Tối Ưu Theo Ấn — TFT Set ${setNum} (Patch ${patch})`;
+      return;
+    }
+    if (state.activeRoute === "unlocks") {
+      const tgt = state.unlockPlanData?.target_name || "Mở Khóa Smeech & Collab → Sona";
+      document.title = `${tgt} — TFT Set ${setNum} (Patch ${patch})`;
       return;
     }
     if (state.activeRoute === "builder") {
@@ -7339,7 +7381,7 @@
 
   async function loadStaticDataBundle(cacheBust = false) {
     const suffix = cacheBust ? `?v=${Date.now()}` : "";
-    const [champions, traits, items, compsRaw, augments, healthRaw, pbeChangesRaw, knowledgeBaseRaw] = await Promise.all([
+    const [champions, traits, items, compsRaw, augments, healthRaw, pbeChangesRaw, knowledgeBaseRaw, unlockCatalogRaw] = await Promise.all([
       fetchJson(dataUrl(`data/champions.json${suffix}`)),
       fetchJson(dataUrl(`data/traits.json${suffix}`)),
       fetchJson(dataUrl(`data/items.json${suffix}`)),
@@ -7348,6 +7390,7 @@
       fetchJson(dataUrl(`data/health.json${suffix}`)).catch(() => null),
       fetchJson(dataUrl(`data/pbe_changes.json${suffix}`)).catch(() => null),
       fetchJson(dataUrl(`data/knowledge_base.json${suffix}`)).catch(() => null),
+      fetchJson(dataUrl(`data/unlocks.json${suffix}`)).catch(() => null),
     ]);
 
     const compsList = Array.isArray(compsRaw) ? compsRaw : Array.isArray(compsRaw?.comps) ? compsRaw.comps : [];
@@ -7394,7 +7437,17 @@
             sources,
           };
 
-    return { health, champions, traits, items, comps: compsList, augments, pbeChanges: pbeChangesRaw, knowledgeBase: knowledgeBaseRaw };
+    return {
+      health,
+      champions,
+      traits,
+      items,
+      comps: compsList,
+      augments,
+      pbeChanges: pbeChangesRaw,
+      knowledgeBase: knowledgeBaseRaw,
+      unlockCatalog: unlockCatalogRaw,
+    };
   }
 
   // Browser Direct Online 1:1 Sync & Diff Engine (GitHub Pages / Static Mode)
@@ -8837,7 +8890,7 @@
     const health = forceRefreshPost
       ? await fetchJson("/api/refresh", { method: "POST" })
       : await fetchJson("/api/health");
-    const [champions, traits, items, comps, augments, pbeChanges, knowledgeBase] = await Promise.all([
+    const [champions, traits, items, comps, augments, pbeChanges, knowledgeBase, unlockCatalog] = await Promise.all([
       fetchJson("/api/champions"),
       fetchJson("/api/traits"),
       fetchJson("/api/items"),
@@ -8845,12 +8898,13 @@
       fetchJson("/api/augments").catch(() => []),
       fetchJson("/api/pbe-changes").catch(() => null),
       fetchJson("/api/knowledge").catch(() => fetchJson(dataUrl("data/knowledge_base.json")).catch(() => null)),
+      fetchJson("/api/unlocks").catch(() => fetchJson(dataUrl("data/unlocks.json")).catch(() => null)),
     ]);
     let pbeCatalog = null;
     if (state.catalogEnv === "pbe" || state.catalogs.pbe) {
       pbeCatalog = await fetchJson("/api/pbe/catalog").catch(() => null);
     }
-    return { health, champions, traits, items, comps, augments, pbeChanges, knowledgeBase, pbeCatalog };
+    return { health, champions, traits, items, comps, augments, pbeChanges, knowledgeBase, unlockCatalog, pbeCatalog };
   }
 
   async function loadInitialData() {
@@ -8881,6 +8935,7 @@
       state.baseComps = Array.isArray(bundle.comps) ? bundle.comps : [];
       state.pbeChanges = bundle.pbeChanges || null;
       state.knowledgeBase = bundle.knowledgeBase || null;
+      state.unlockCatalog = bundle.unlockCatalog || null;
       state.catalogs.live = {
         env: "live",
         patch: bundle.health?.patch || bundle.pbeChanges?.live_patch || "",
@@ -9634,7 +9689,7 @@
     "DA_Vi19",
     "DA_Mordekaiser19",
     "DA_LeeSin19",
-    "DA_NunuWillump19",
+    "DA_Nunu19",
     "DA_Yone19",
     "DA_Yasuo19",
     "DA_Jax19",
@@ -9646,6 +9701,231 @@
   const SET19_AD_FALLBACK_ITEMS = ["DA_InfinityEdge", "DA_LastWhisper", "DA_SpearOfShojin"];
   const SET19_AP_FALLBACK_ITEMS = ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_SpearOfShojin"];
   const TIER_BASE_RANK = { "S+": 1.0, S: 0.92, A: 0.78, B: 0.62, C: 0.45 };
+
+  // Fallback core Set 19 unlock rules (overridden/enriched by /api/unlocks or data/unlocks.json)
+  const FALLBACK_UNLOCK_RULES_CLIENT = {
+    DA_Smeech19: { commit_group: "smeech_9traits", is_hard_commit: false, level_required: 9, requires_non_unique_traits: 9, condition_vi: "Cấp 9 + Kích hoạt từ 9 tộc/hệ không duy nhất." },
+    DA_Sona19: { commit_group: "sona_collab", is_hard_commit: true, level_required: 10, requires_collab: true, condition_vi: "Cấp 10 + Collab truyền cảm hứng 20 lần." },
+    DA_BaronNashor19: { commit_group: "baron_malz", is_hard_commit: true, requires_any_units: ["DA_Malzahar19"], condition_vi: "5 nhạc cụ Baron + Malzahar gây 60k sát thương." },
+    DA_Rakan19: { commit_group: "rakan_streak", is_hard_commit: false, level_required: 8, special_quest: true, condition_vi: "Thắng 4 hoặc Thua 3 liên tiếp ở Cấp 8+." },
+    DA_Mordekaiser19: { commit_group: "pentakill", is_hard_commit: true, requires_traits_any: [["DA_Pentakill19", 3]], condition_vi: "9 cấp sao tướng Pentakill khác nhau." },
+    DA_Teemo19: { commit_group: "hyperpop", is_hard_commit: true, requires_traits_any: [["DA_GlitterBomb19", 2]], condition_vi: "Thu thập 900 Phấn Khích Hyperpop." },
+    DA_Kobuko19: { commit_group: "hyperpop", is_hard_commit: true, requires_traits_any: [["DA_GlitterBomb19", 2]], condition_vi: "Ziggs 2 sao mang 1 trang bị." },
+    DA_Lulu19: { commit_group: "hyperpop", is_hard_commit: true, requires_traits_any: [["DA_GlitterBomb19", 2]], condition_vi: "Hyperpop tung chiêu 10 lần khi kích hệ." },
+    DA_Tristana19: { commit_group: "hyperpop", is_hard_commit: true, requires_traits_any: [["DA_GlitterBomb19", 2]], condition_vi: "5 hạ gục khi kích Hyperpop." },
+    DA_AkaliKDA19: { commit_group: "kda_akali", is_hard_commit: true, exclusive_with: ["DA_Akali_TrueDamage19"], requires_traits_any: [["DA_KDA19", 3]], condition_vi: "12 cấp sao K/DA khi chưa mở Akali True Damage." },
+    DA_Akali_TrueDamage19: { commit_group: "td_akali", is_hard_commit: true, exclusive_with: ["DA_AkaliKDA19"], requires_traits_any: [["DA_TrueDamage19", 3]], condition_vi: "320 Hào Nhoáng True Damage khi chưa mở Akali K/DA." },
+    DA_Gwen19: { commit_group: "ionic_gwen", is_hard_commit: true, requires_traits_any: [["DA_IonicSpark19", 3]], condition_vi: "Ionic Spark cổ vũ 250 lần." },
+    DA_Taliyah19: { commit_group: "beachpop_taliyah", is_hard_commit: true, requires_traits_any: [["DA_OceanSong19", 3]], condition_vi: "1 tướng mỗi bậc 1–5 vàng trong ô Beach Pop." },
+    DA_Thresh19: { commit_group: "classical_thresh", is_hard_commit: true, requires_traits_any: [["DA_Virtuosos19", 2]], condition_vi: "275s Mê Hoặc bởi tướng Cổ Điển." },
+    DA_Seraphine19_Indie: { commit_group: "seraphine_reroll", is_hard_commit: true, condition_vi: "Roll 4 lần trước đi chợ Stage 2." },
+    DA_Janna19: { commit_group: "gufeng_xayah", is_hard_commit: false, requires_any_units: ["DA_Xayah19"], condition_vi: "25 lợi tức khi triển khai Xayah." },
+    DA_LeeSin19: { commit_group: "gufeng_xayah", is_hard_commit: false, requires_any_units: ["DA_Xayah19"], condition_vi: "40 sát thương Linh Thú khi triển khai Xayah." },
+    DA_Wukong19: { commit_group: "gufeng_xayah", is_hard_commit: false, requires_any_units: ["DA_Xayah19"], condition_vi: "25k sát thương khi triển khai Xayah." },
+    DA_Aphelios19: { commit_group: "trait_gated", is_hard_commit: false, requires_any_units: ["DA_Alune19", "DA_Yone19"], condition_vi: "Alune 2★ hoặc Yone 2★." },
+    DA_Tibbers19: { commit_group: "trait_gated", is_hard_commit: false, requires_any_units: ["DA_Annie19"], condition_vi: "Annie 2★ mang 1 đồ." },
+    DA_Alune19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_Heartsteel19", 2], ["DA_Prodigy19", 2]], condition_vi: "4 tướng Heartsteel/Phi Thường." },
+    DA_Jinx19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_IonicSpark19", 2], ["DA_Hitmaker19", 2]], condition_vi: "3 đồ trên tướng Ionic/Hitmaker." },
+    DA_Kayle19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_Pentakill19", 2], ["DA_Swiftstriker19", 2]], condition_vi: "4 tướng Pentakill/Tốc Kích." },
+    DA_Vayne19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_DemonVision19", 2], ["DA_Trickshot19", 2]], condition_vi: "5★ Rock/Xạ Thuật Sư." },
+    DA_Yasuo19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_TrueDamage19", 2], ["DA_Mosher19", 2]], condition_vi: "6★ True Damage/Đồ Tể." },
+    DA_Zac19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_OceanSong19", 2], ["DA_Juggernaut19", 2]], condition_vi: "5 tướng Beach Pop/Dũng Sĩ." },
+    DA_Evelynn19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_KDA19", 2], ["DA_Renegade19", 2]], condition_vi: "3 tướng K/DA/Ngoại Đạo." },
+    DA_Ashe19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_OceanSong19", 2]], condition_vi: "1 tướng Beach Pop mang 2 đồ." },
+    DA_Samira19: { commit_group: "trait_gated", is_hard_commit: false, requires_traits_any: [["DA_Virtuosos19", 1], ["DA_Renegade19", 1], ["DA_Trickshot19", 1]], condition_vi: "2 đồ trên Cổ Điển/Ngoại Đạo/Xạ Thuật Sư." },
+    DA_Pyke19: { commit_group: "flex_universal", is_hard_commit: false, condition_vi: "85 vàng cuối giao tranh." },
+    DA_Vladimir19: { commit_group: "flex_universal", is_hard_commit: false, condition_vi: "1 tướng ở 2 hàng đầu." },
+    DA_Alistar19: { commit_group: "flex_universal", is_hard_commit: false, condition_vi: "Giáp Lưới trên Thuật Sư/Xạ Thủ." },
+  };
+
+  function getUnlockRuleClient(cid) {
+    const map = state.unlockCatalog?.unlock_rules || FALLBACK_UNLOCK_RULES_CLIENT;
+    return map[cid] || FALLBACK_UNLOCK_RULES_CLIENT[cid] || null;
+  }
+
+  function isNonUniqueTraitClient(tr) {
+    if (!tr) return false;
+    const tidLow = String(tr.id || "").toLowerCase();
+    if (["uniquetrait", "indietrait", "risingstar", "superstar", "mysticinstrument"].some((tok) => tidLow.includes(tok))) {
+      return false;
+    }
+    const bps = tr.breakpoints || [];
+    if (!bps.length) return false;
+    return !(bps.length === 1 && bps[0] === 1);
+  }
+
+  function countActiveNonUniqueTraitsClient(champIds, emblemTraitCounts, extraCollabSet = null) {
+    const uniqueIds = Array.from(new Set((champIds || []).filter((cid) => state.champById.has(cid))));
+    const counts = new Map();
+    for (const cid of uniqueIds) {
+      const trs = (state.champById.get(cid)?.traits || []).slice();
+      if (extraCollabSet && extraCollabSet.has(cid) && !trs.includes("DA_Collab19")) {
+        trs.push("DA_Collab19");
+      }
+      for (const tid of trs) {
+        counts.set(tid, (counts.get(tid) || 0) + 1);
+      }
+    }
+    if (emblemTraitCounts) {
+      for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+        if (eCnt <= 0) continue;
+        const nonNative = uniqueIds.filter((cid) => !(state.champById.get(cid)?.traits || []).includes(tid)).length;
+        const eff = Math.min(eCnt, nonNative);
+        if (eff > 0) counts.set(tid, (counts.get(tid) || 0) + eff);
+      }
+    }
+    const active = [];
+    for (const [tid, cnt] of counts.entries()) {
+      const tr = state.traitById.get(tid);
+      if (!tr || !isNonUniqueTraitClient(tr)) continue;
+      const bp = activeBpClient(tr.breakpoints || [], cnt);
+      if (bp != null) {
+        active.push({
+          id: tid,
+          name: traitDisplayName(tr),
+          count: cnt,
+          active_breakpoint: bp,
+          breakpoints: (tr.breakpoints || []).slice(),
+          icon_url: tr.icon_url || "",
+          online_icon_url: tr.online_icon_url || "",
+        });
+      }
+    }
+    active.sort((a, b) => (b.active_breakpoint || 0) - (a.active_breakpoint || 0) || b.count - a.count || a.name.localeCompare(b.name, "vi"));
+    return active;
+  }
+
+  function getHardCommitGroupsClient(champIds) {
+    const groups = new Map();
+    for (const cid of champIds || []) {
+      const rule = getUnlockRuleClient(cid);
+      if (rule && rule.is_hard_commit) {
+        const g = String(rule.commit_group || "");
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(cid);
+      }
+    }
+    return groups;
+  }
+
+  function canAddUnitUnlockSafeClient(
+    candId,
+    currentBoard,
+    emblemTraitCounts,
+    targetLevel,
+    { allowTargets = null, allowCollabIds = null, strictFinal = false } = {}
+  ) {
+    const rule = getUnlockRuleClient(candId);
+    if (!rule) return true;
+    const boardAfter = Array.from(new Set((currentBoard || []).concat(candId)));
+    const boardSet = new Set(boardAfter);
+
+    for (const excl of rule.exclusive_with || []) {
+      if (boardSet.has(excl)) return false;
+    }
+
+    const candGrp = String(rule.commit_group || "");
+    if (rule.is_hard_commit) {
+      const existing = getHardCommitGroupsClient((currentBoard || []).filter((x) => x !== candId));
+      for (const exGrp of existing.keys()) {
+        if (exGrp !== candGrp) return false;
+      }
+    }
+
+    if (["DA_Smeech19", "DA_Sona19", "DA_BaronNashor19", "DA_Rakan19", "DA_Seraphine19_Indie"].includes(candId)) {
+      if (!allowTargets || !allowTargets.has(candId)) {
+        if (candId === "DA_Smeech19") {
+          if (targetLevel < 9 || !strictFinal) return false;
+          if (countActiveNonUniqueTraitsClient(boardAfter, emblemTraitCounts, allowCollabIds).length < 9) return false;
+        } else if (candId === "DA_Sona19") {
+          if (!allowCollabIds || !allowCollabIds.size || targetLevel < 10) return false;
+        } else if (candId === "DA_BaronNashor19") {
+          if (!boardSet.has("DA_Malzahar19")) return false;
+        } else if (candId === "DA_Rakan19") {
+          if (targetLevel < 8 || !strictFinal) return false;
+        } else if (candId === "DA_Seraphine19_Indie") {
+          if (!strictFinal) return false;
+        }
+      }
+    }
+
+    if (candGrp === "flex_universal") return true;
+
+    const traitTotals = new Map();
+    for (const cid of boardAfter) {
+      for (const tid of state.champById.get(cid)?.traits || []) {
+        traitTotals.set(tid, (traitTotals.get(tid) || 0) + 1);
+      }
+    }
+    if (emblemTraitCounts) {
+      for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+        const nonNative = boardAfter.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+        traitTotals.set(tid, (traitTotals.get(tid) || 0) + Math.min(eCnt, nonNative));
+      }
+    }
+
+    const reqUnits = rule.requires_any_units || [];
+    const reqTraits = rule.requires_traits_any || [];
+    const orMode = Boolean(rule.requires_or_mode);
+
+    const unitOk = !reqUnits.length || reqUnits.some((u) => boardSet.has(u));
+    let traitOk = true;
+    if (reqTraits.length) {
+      if (strictFinal) {
+        traitOk = reqTraits.some(([tid, minCnt]) => (traitTotals.get(tid) || 0) >= minCnt);
+      } else {
+        traitOk = reqTraits.some(
+          ([tid, minCnt]) =>
+            (emblemTraitCounts && emblemTraitCounts.has(tid)) ||
+            (traitTotals.get(tid) || 0) >= Math.min(minCnt, 2)
+        );
+      }
+    }
+
+    if (reqUnits.length && reqTraits.length && orMode) {
+      if (!(unitOk || traitOk)) return false;
+    } else {
+      if (reqUnits.length && !unitOk) return false;
+      if (reqTraits.length && !traitOk) return false;
+    }
+    return true;
+  }
+
+  function checkBoardUnlockCompatibilityClient(
+    champIds,
+    emblemTraitCounts,
+    targetLevel,
+    { allowTargets = null, allowCollabIds = null } = {}
+  ) {
+    const uniqueIds = Array.from(new Set((champIds || []).filter((cid) => state.champById.has(cid))));
+    const boardSet = new Set(uniqueIds);
+    const violations = [];
+    if (boardSet.has("DA_AkaliKDA19") && boardSet.has("DA_Akali_TrueDamage19")) {
+      violations.push("Không thể mở khóa đồng thời Akali K/DA và Akali True Damage.");
+    }
+    const hardGroups = getHardCommitGroupsClient(uniqueIds);
+    if (hardGroups.size >= 2) {
+      const labels = state.unlockCatalog?.commit_group_labels || {};
+      const names = Array.from(hardGroups.keys()).map((g) => labels[g] || g);
+      violations.push(`Xung đột lộ trình mở khóa giữa ${names.slice(0, 3).join(" và ")}.`);
+    }
+    for (const cid of uniqueIds) {
+      const rule = getUnlockRuleClient(cid);
+      if (!rule) continue;
+      const ok = canAddUnitUnlockSafeClient(
+        cid,
+        uniqueIds.filter((x) => x !== cid),
+        emblemTraitCounts,
+        targetLevel,
+        { allowTargets, allowCollabIds, strictFinal: true }
+      );
+      if (!ok) {
+        const cname = champDisplayName(state.champById.get(cid));
+        violations.push(`Không đủ điều kiện mở khóa ${cname}: ${rule.condition_vi || ""}`);
+      }
+    }
+    return { valid: violations.length === 0, violations: Array.from(new Set(violations)) };
+  }
 
   function isEmblemItemClient(item) {
     if (!item) return false;
@@ -10117,7 +10397,8 @@
     champIds,
     focusMode,
     metaComp = null,
-    swapsCount = 0
+    swapsCount = 0,
+    emblemTraitCounts = null
   ) {
     let bpPts = 0;
     if (progress.length) {
@@ -10180,6 +10461,19 @@
     else if (trueTanks >= 3 && trueCarries >= 2) balanceDelta = 4.5 + (hasActiveTankTrait ? 1.5 : 0);
     else if (trueTanks >= 2 && trueCarries >= 2) balanceDelta = 2.0 + (hasActiveTankTrait || bruisers >= 1 ? 1.5 : 0);
 
+    // Penalize Set 19 unlock violations & unrelated multi-emblem meta splashes
+    const unlockChk = checkBoardUnlockCompatibilityClient(
+      champIds,
+      emblemTraitCounts || new Map(),
+      Math.max(8, champIds.length)
+    );
+    let unlockDelta = unlockChk.valid ? 0 : -32;
+    if (metaComp && progress.length >= 2) {
+      const deadSplashes = progress.filter((p) => p.native_count === 0).length;
+      if (deadSplashes >= 1) unlockDelta -= 4.5 * deadSplashes;
+      if (progress.filter((p) => p.active_breakpoint != null).length < progress.length) unlockDelta -= 3.5;
+    }
+
     let metaPts = 0;
     if (metaComp) {
       const tierNorm = TIER_BASE_RANK[String(metaComp.tier || "C").toUpperCase()] ?? 0.55;
@@ -10202,7 +10496,9 @@
       metaPts *= metaComp ? 1.25 : 0.88;
     }
 
-    const total = Math.round(Math.min(99.5, Math.max(1, bpPts + utilPts + purityPts + metaPts + balanceDelta)) * 10) / 10;
+    const total = Math.round(
+      Math.min(99.5, Math.max(1, bpPts + utilPts + purityPts + metaPts + balanceDelta + unlockDelta)) * 10
+    ) / 10;
     let tier = "C";
     if (progress.some((p) => p.is_prismatic) && total >= 82) tier = "S+";
     else if (total >= 82 || (metaComp && ["S+", "S"].includes(String(metaComp.tier || "").toUpperCase()) && total >= 74)) {
@@ -10210,7 +10506,9 @@
     } else if (total >= 68) tier = "A";
     else if (total >= 54) tier = "B";
 
-    if (trueTanks === 0 || trueCarries === 0) {
+    if (!unlockChk.valid) {
+      tier = "C";
+    } else if (trueTanks === 0 || trueCarries === 0) {
       if (tier === "S+" || tier === "S" || tier === "A") tier = total >= 54 ? "B" : "C";
     } else if (trueTanks === 1 && bruisers === 0 && champs.length >= 7 && !metaComp) {
       if (tier === "S+" || tier === "S") tier = "A";
@@ -10218,9 +10516,22 @@
     return { fit_score: total, tier };
   }
 
-  function pickBestNativeUnitsClient(traitId, countNeeded, metaFreq, excludeSet = new Set(), preferTraits = new Set()) {
+  function pickBestNativeUnitsClient(
+    traitId,
+    countNeeded,
+    metaFreq,
+    excludeSet = new Set(),
+    preferTraits = new Set(),
+    existingBoard = [],
+    emblemTraitCounts = null,
+    targetLevel = 8
+  ) {
     if (countNeeded <= 0) return [];
-    const pool = state.champions.filter((c) => (c.traits || []).includes(traitId) && !excludeSet.has(c.id));
+    const pool = state.champions.filter((c) => {
+      if (!(c.traits || []).includes(traitId) || excludeSet.has(c.id)) return false;
+      if (c.cost >= 7) return false;
+      return canAddUnitUnlockSafeClient(c.id, existingBoard, emblemTraitCounts, targetLevel);
+    });
     pool.sort((a, b) => {
       const sa =
         champPowerClient(a, metaFreq) +
@@ -10232,13 +10543,23 @@
         (isTrueTankClient(b) && TOP_FLEX_TANKS_CLIENT.has(b.id) ? 8 : 0);
       return sb - sa || b.cost - a.cost || a.name.localeCompare(b.name);
     });
-    const chosen = pool.slice(0, countNeeded);
+    const chosen = [];
+    const curIds = existingBoard.slice();
+    for (const c of pool) {
+      if (chosen.length >= countNeeded) break;
+      if (canAddUnitUnlockSafeClient(c.id, curIds, emblemTraitCounts, targetLevel)) {
+        chosen.push(c);
+        curIds.push(c.id);
+      }
+    }
     const chosenIds = new Set(chosen.map((c) => c.id));
 
     const poolTanks = pool.filter((c) => isTrueTankClient(c));
     const targetNativeTanks = Math.min(poolTanks.length, countNeeded >= 4 ? 2 : 1);
     while (chosen.filter((c) => isTrueTankClient(c)).length < targetNativeTanks) {
-      const nextTank = poolTanks.find((t) => !chosenIds.has(t.id));
+      const nextTank = poolTanks.find(
+        (t) => !chosenIds.has(t.id) && canAddUnitUnlockSafeClient(t.id, existingBoard.concat(chosen.map((x) => x.id)), emblemTraitCounts, targetLevel)
+      );
       if (!nextTank) break;
       let repIdx = -1;
       for (let idx = chosen.length - 1; idx >= 0; idx -= 1) {
@@ -10255,7 +10576,9 @@
 
     const poolCarries = pool.filter((c) => isTrueCarryClient(c));
     if (chosen.length && poolCarries.length && !chosen.some((c) => isTrueCarryClient(c))) {
-      const nextCarry = poolCarries.find((c) => !chosenIds.has(c.id));
+      const nextCarry = poolCarries.find(
+        (c) => !chosenIds.has(c.id) && canAddUnitUnlockSafeClient(c.id, existingBoard.concat(chosen.slice(0, -1).map((x) => x.id)), emblemTraitCounts, targetLevel)
+      );
       if (nextCarry) chosen[chosen.length - 1] = nextCarry;
     }
     return chosen.map((c) => c.id);
@@ -10309,7 +10632,8 @@
       let bestCid = null;
       let bestScore = -1e9;
       for (const ch of state.champions) {
-        if (chosenSet.has(ch.id) || ch.cost >= 7) continue;
+        if (chosenSet.has(ch.id) || ch.cost >= 7 || ch.id === "DA_Seraphine19_Indie") continue;
+        if (!canAddUnitUnlockSafeClient(ch.id, chosen, reqTraitCounts, totalLevel, { strictFinal: true })) continue;
         if (urgent.length && urgent.some((tid) => (ch.traits || []).includes(tid))) continue;
 
         const isTank = isTrueTankClient(ch);
@@ -10427,7 +10751,8 @@
     const board = Array.from(new Set(champIds.filter((cid) => state.champById.has(cid))));
     if (board.length < 4) return board;
 
-    const { minTanks, idealTanks, minCarries } = roleQuotasClient(Math.max(targetLevel, board.length));
+    const effLvl = Math.max(targetLevel, board.length);
+    const { minTanks, idealTanks, minCarries } = roleQuotasClient(effLvl);
     const desiredTanks = enforceIdealTanks ? idealTanks : minTanks;
     const prot = protectedIds || new Set();
     const emblemTids = new Set(emblemTraitCounts.keys());
@@ -10491,6 +10816,42 @@
       return score;
     };
 
+    // 0) First repair any unlock-illegal units
+    for (let iter = 0; iter < board.length; iter += 1) {
+      const illegalCids = board.filter(
+        (cid) => !canAddUnitUnlockSafeClient(cid, board.filter((x) => x !== cid), emblemTraitCounts, effLvl, { strictFinal: true })
+      );
+      if (!illegalCids.length) break;
+      const dropCid = illegalCids.find((c) => !prot.has(c)) || illegalCids[0];
+      const dropIsTank = isTrueTankClient(state.champById.get(dropCid));
+      const rest = board.filter((x) => x !== dropCid);
+      const boardSet = new Set(board);
+      let bestRep = null;
+      let bestKeyR = null;
+      for (const cand of state.champions) {
+        if (boardSet.has(cand.id) || cand.cost >= 7 || cand.id === "DA_Seraphine19_Indie") continue;
+        if (!canAddUnitUnlockSafeClient(cand.id, rest, emblemTraitCounts, effLvl, { strictFinal: true })) continue;
+        const candBoard = rest.concat(cand.id);
+        if (!holdersValid(candBoard)) continue;
+        const newBp = emblemBpValue(candBoard);
+        const roleMatch = isTrueTankClient(cand) === dropIsTank ? 1 : 0;
+        const syn = unitSynergyOnBoard(cand, rest);
+        const key = [newBp[0], newBp[1], roleMatch, syn];
+        if (
+          !bestKeyR ||
+          key[0] > bestKeyR[0] ||
+          (key[0] === bestKeyR[0] &&
+            (key[1] > bestKeyR[1] ||
+              (key[1] === bestKeyR[1] && (key[2] > bestKeyR[2] || (key[2] === bestKeyR[2] && key[3] > bestKeyR[3])))))
+        ) {
+          bestKeyR = key;
+          bestRep = cand.id;
+        }
+      }
+      if (!bestRep) break;
+      board[board.indexOf(dropCid)] = bestRep;
+    }
+
     // 1) Guarantee minimum / ideal true tanks
     while (board.filter((cid) => isTrueTankClient(state.champById.get(cid))).length < desiredTanks) {
       const curTanks = board.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
@@ -10511,8 +10872,10 @@
         const rest = board.filter((x) => x !== dropCid);
         const dropPower = champPowerClient(state.champById.get(dropCid), metaFreq);
         for (const tank of tankPool) {
+          if (!canAddUnitUnlockSafeClient(tank.id, rest, emblemTraitCounts, effLvl, { strictFinal: true })) continue;
           const candBoard = rest.concat(tank.id);
           if (!holdersValid(candBoard)) continue;
+          if (!checkBoardUnlockCompatibilityClient(candBoard, emblemTraitCounts, effLvl).valid) continue;
           const newBp = emblemBpValue(candBoard);
           if (strictNoBpLoss && cmpBp(newBp, curBpVal) < 0) continue;
           const syn = unitSynergyOnBoard(tank, rest) - dropPower * 0.45;
@@ -10550,8 +10913,10 @@
         const rest = board.filter((x) => x !== dropCid);
         const dropPower = champPowerClient(state.champById.get(dropCid), metaFreq);
         for (const carry of carryPool) {
+          if (!canAddUnitUnlockSafeClient(carry.id, rest, emblemTraitCounts, effLvl, { strictFinal: true })) continue;
           const candBoard = rest.concat(carry.id);
           if (!holdersValid(candBoard)) continue;
+          if (!checkBoardUnlockCompatibilityClient(candBoard, emblemTraitCounts, effLvl).valid) continue;
           const newBp = emblemBpValue(candBoard);
           if (newBp[0] === 0 && curBpVal[0] > 0) continue;
           let affBest = 0;
@@ -10645,6 +11010,7 @@
     const finalizeSynth = (id, name, strategyType, strategyLabel, champIds, boardLevel, extraReasons, playstyle) => {
       const uniqueIds = Array.from(new Set(champIds.filter((cid) => state.champById.has(cid))));
       if (!uniqueIds.length) return null;
+      if (!checkBoardUnlockCompatibilityClient(uniqueIds, emblemTraitCounts, boardLevel).valid) return null;
       const traitsAfter = computeTraitsWithEmblemsClient(uniqueIds, emblemTraitCounts);
       const progress = buildTraitProgressClient(uniqueIds, emblemTraitCounts, boardLevel, poolCounts);
       const { holders, placed } = assignEmblemsToBoardClient(uniqueIds, selectedInfos, null, metaFreq);
@@ -10659,7 +11025,8 @@
         uniqueIds,
         focusMode,
         null,
-        0
+        0,
+        emblemTraitCounts
       );
       const reasons = extraReasons.slice();
       const tankNames = uniqueIds
@@ -10733,7 +11100,16 @@
         let nativeTake = Math.min(nativeNeeded, nativeCap);
         if (nativeTake === 0 && poolSz > 0 && targetLevel > effectiveECnt) nativeTake = Math.min(1, targetLevel - effectiveECnt);
 
-        const nativeIds = pickBestNativeUnitsClient(tid, nativeTake, metaFreq);
+        const nativeIds = pickBestNativeUnitsClient(
+          tid,
+          nativeTake,
+          metaFreq,
+          new Set(),
+          new Set(),
+          [],
+          emblemTraitCounts,
+          targetLevel
+        );
         const partnerCounts = new Map();
         for (const cid of nativeIds) {
           for (const stid of state.champById.get(cid)?.traits || []) {
@@ -10824,7 +11200,16 @@
 
         const maxLv10 = highestReachableBpClient(tr, poolSz, eCnt, 10);
         if (maxLv10 > bestBp && maxLv10 >= 10) {
-          const chaseNative = pickBestNativeUnitsClient(tid, Math.min(poolSz, Math.max(0, maxLv10 - eCnt)), metaFreq);
+          const chaseNative = pickBestNativeUnitsClient(
+            tid,
+            Math.min(poolSz, Math.max(0, maxLv10 - eCnt)),
+            metaFreq,
+            new Set(),
+            new Set(),
+            [],
+            emblemTraitCounts,
+            10
+          );
           const chaseBoard = rebalanceBoardRolesClient(
             chaseNative.concat(
               pickFocusedHoldersClient(chaseNative, Math.max(0, 10 - chaseNative.length), emblemTraitCounts, metaFreq, primaryPartner)
@@ -10849,12 +11234,15 @@
         }
       }
     } else {
-      // Multi-trait emblem combo — balanced Tank frontline + Carry backline
+      // Multi-trait emblem combo — balanced Tank frontline + Carry backline + strict Set 19 unlock compatibility
       const distinctSet = new Set(orderedTraits);
       const { minTanks: minTanksQ, idealTanks: idealTanksQ, minCarries: minCarriesQ } = roleQuotasClient(targetLevel);
       const planSpecs = [[orderedTraits, idealTanksQ]];
       if (orderedTraits.length >= 2) {
         planSpecs.push([[orderedTraits[1], orderedTraits[0], ...orderedTraits.slice(2)], minTanksQ]);
+      }
+      if (orderedTraits.length >= 3) {
+        planSpecs.push([[orderedTraits[2], orderedTraits[0], orderedTraits[1], ...orderedTraits.slice(3)], minTanksQ]);
       }
       if (idealTanksQ > minTanksQ) {
         planSpecs.push([orderedTraits, minTanksQ]);
@@ -10868,6 +11256,7 @@
         const chosenSet = new Set();
 
         const canAddBalanced = (cid, current) => {
+          if (!canAddUnitUnlockSafeClient(cid, current, emblemTraitCounts, targetLevel)) return false;
           const cand = current.concat(cid);
           const remSlots = targetLevel - cand.length;
           for (const [tid, eCnt] of emblemTraitCounts.entries()) {
@@ -10950,7 +11339,16 @@
           }
           const need = Math.max(0, targetBp - curTotal);
           if (need <= 0) return;
-          const cands = pickBestNativeUnitsClient(tid, Math.min(need + 4, poolSz), metaFreq, chosenSet, distinctSet);
+          const cands = pickBestNativeUnitsClient(
+            tid,
+            Math.min(need + 5, poolSz),
+            metaFreq,
+            chosenSet,
+            distinctSet,
+            chosen,
+            emblemTraitCounts,
+            targetLevel
+          );
           let added = 0;
           for (const cid of cands) {
             if (added >= need || chosen.length >= targetLevel) break;
@@ -11074,6 +11472,10 @@
           const carriesNow = adapted.filter((x) => isTrueCarryClient(state.champById.get(x))).length;
           if (carriesNow - 1 + (inc && isTrueCarryClient(inc) ? 1 : 0) < minKeepCarries) return false;
         }
+        const candBoard = adapted.filter((x) => x !== cid).concat(incomingCid ? [incomingCid] : []);
+        if (!checkBoardUnlockCompatibilityClient(candBoard, emblemTraitCounts, Math.max(targetLevel, candBoard.length)).valid) {
+          return false;
+        }
         return true;
       };
 
@@ -11088,10 +11490,17 @@
         if (curBp != null && withBp === curBp && natives.length + eCnt > curBp) {
           const surplus = natives.length + eCnt - curBp;
           const removable = natives
-            .filter((cid) => !coreSet.has(cid) && (state.champById.get(cid)?.cost || 1) <= 3)
+            .filter(
+              (cid) =>
+                !coreSet.has(cid) &&
+                (state.champById.get(cid)?.cost || 1) <= 3 &&
+                !(getUnlockRuleClient(cid)?.is_hard_commit) &&
+                safeToCutRole(cid)
+            )
             .sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1));
           const toCut = removable.slice(0, Math.min(surplus, 2));
           if (toCut.length) {
+            const beforeCut = adapted.slice();
             for (const cid of toCut) {
               const i = adapted.indexOf(cid);
               if (i !== -1) adapted.splice(i, 1);
@@ -11104,7 +11513,9 @@
                 addIds.push(rc);
               }
             }
-            if (repls.length) {
+            if (!checkBoardUnlockCompatibilityClient(adapted, emblemTraitCounts, Math.max(targetLevel, adapted.length)).valid) {
+              adapted = beforeCut;
+            } else if (repls.length) {
               swapNotes.push(
                 `Cắt ${toCut.map((c) => champDisplayName(state.champById.get(c))).join(", ")} (giá thấp), thay bằng ${repls.map((c) => champDisplayName(state.champById.get(c))).join(", ")} cầm Ấn vẫn giữ đủ mốc ${curBp} ${traitDisplayName(tr)}`
               );
@@ -11114,8 +11525,22 @@
           }
         } else {
           const nxt = bps.find((bp) => bp > (withBp || 0) && bp <= Math.min(adapted.length + 1, targetLevel));
-          if (nxt && nxt - (natives.length + eCnt) === 1) {
-            const missingNatives = pickBestNativeUnitsClient(tid, 2, metaFreq, new Set(adapted));
+          // Do NOT force-splash an unrelated 0-native emblem onto a full meta board (e.g. Teemo onto Mordekaiser!)
+          if (nxt && nxt - (natives.length + eCnt) === 1 && !(natives.length === 0 && adapted.length >= targetLevel)) {
+            const missingNatives = pickBestNativeUnitsClient(
+              tid,
+              4,
+              metaFreq,
+              new Set(adapted),
+              new Set(),
+              adapted,
+              emblemTraitCounts,
+              Math.max(targetLevel, adapted.length + 1)
+            ).filter((cid) =>
+              canAddUnitUnlockSafeClient(cid, adapted, emblemTraitCounts, Math.max(targetLevel, adapted.length + 1), {
+                strictFinal: true,
+              })
+            );
             if (missingNatives.length) {
               const addCid = missingNatives[0];
               if (adapted.length < targetLevel) {
@@ -11129,6 +11554,7 @@
                   .filter(
                     (cid) =>
                       !coreSet.has(cid) &&
+                      !(getUnlockRuleClient(cid)?.is_hard_commit) &&
                       !(state.champById.get(cid)?.traits || []).some((t) => embTidSet.has(t)) &&
                       safeToCutRole(cid, addCid)
                   )
@@ -11155,7 +11581,12 @@
         if (nonNativeNow < eCnt) {
           const shortfall = eCnt - nonNativeNow;
           const natives = adapted
-            .filter((cid) => (state.champById.get(cid)?.traits || []).includes(tid) && !coreSet.has(cid))
+            .filter(
+              (cid) =>
+                (state.champById.get(cid)?.traits || []).includes(tid) &&
+                !coreSet.has(cid) &&
+                safeToCutRole(cid)
+            )
             .sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1));
           for (const cutCid of natives.slice(0, shortfall)) {
             adapted.splice(adapted.indexOf(cutCid), 1);
@@ -11190,7 +11621,11 @@
 
       const curTanksMeta = adapted.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
       const curCarriesMeta = adapted.filter((cid) => isTrueCarryClient(state.champById.get(cid))).length;
-      if (curTanksMeta < minKeepTanks || curCarriesMeta < minKeepCarries) {
+      if (
+        curTanksMeta < minKeepTanks ||
+        curCarriesMeta < minKeepCarries ||
+        !checkBoardUnlockCompatibilityClient(adapted, emblemTraitCounts, Math.max(targetLevel, adapted.length)).valid
+      ) {
         adapted = rebalanceBoardRolesClient(
           adapted,
           emblemTraitCounts,
@@ -11199,6 +11634,11 @@
           coreSet,
           false
         );
+      }
+
+      // Final hard Set 19 unlock legality check — NEVER emit impossible unlock combinations!
+      if (!checkBoardUnlockCompatibilityClient(adapted, emblemTraitCounts, Math.max(targetLevel, adapted.length)).valid) {
+        continue;
       }
 
       const traitsAfter = computeTraitsWithEmblemsClient(adapted, emblemTraitCounts);
@@ -11268,7 +11708,8 @@
         adapted,
         focusMode,
         comp,
-        cutIds.length + addIds.length
+        cutIds.length + addIds.length,
+        emblemTraitCounts
       );
 
       const reasons = [];
@@ -11345,7 +11786,10 @@
       const isDup = results.some((ex) => {
         const eSet = new Set(ex.champions);
         const inter = cand.champions.filter((x) => eSet.has(x)).length;
-        return inter / Math.max(cSet.size, eSet.size, 1) >= 0.85 && cand.target_level === ex.target_level;
+        return (
+          (inter / Math.max(cSet.size, eSet.size, 1) >= 0.85 && cand.target_level === ex.target_level) ||
+          (cand.is_synthesized && ex.is_synthesized && cand.name === ex.name)
+        );
       });
       if (!isDup) results.push(cand);
       if (results.length >= maxResults) break;
@@ -11942,7 +12386,1109 @@
   }
 
   // ==========================================================================
-  // Multi-Route Navigation (/tier-list, /emblems, /comp/<id>, /builder, /patch-notes, /pbe, /player)
+  // Set 19 Special Champion Unlock & Collab Comp Planner (/unlocks)
+  // ==========================================================================
+  function solveDynamicSmeechBoardClient(emblemTraitCounts, targetLevel = 9) {
+    const lvl = Math.max(9, Math.min(10, Number(targetLevel) || 9));
+    const chosen = [];
+    const chosenSet = new Set();
+    for (const seed of ["DA_Galio19", "DA_KSante19", "DA_Lucian19", "DA_Mel19"]) {
+      if (state.champById.has(seed) && !chosenSet.has(seed) && chosen.length < lvl) {
+        chosen.push(seed);
+        chosenSet.add(seed);
+      }
+    }
+    while (chosen.length < lvl) {
+      const rem = lvl - chosen.length;
+      const curNu = countActiveNonUniqueTraitsClient(chosen, emblemTraitCounts);
+      const curNuIds = new Set(curNu.map((t) => t.id));
+      const curTanks = chosen.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const needTanks = Math.max(0, 3 - curTanks);
+
+      const partial = new Map();
+      for (const cid of chosen) {
+        for (const tid of state.champById.get(cid)?.traits || []) {
+          partial.set(tid, (partial.get(tid) || 0) + 1);
+        }
+      }
+      for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+        const nonN = chosen.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+        partial.set(tid, (partial.get(tid) || 0) + Math.min(eCnt, nonN));
+      }
+
+      let bestCid = null;
+      let bestScore = -1e9;
+      for (const ch of state.champions) {
+        if (chosenSet.has(ch.id) || ch.cost >= 7) continue;
+        const ul = getUnlockRuleClient(ch.id);
+        if (ul && ul.is_hard_commit) continue;
+        if (!canAddUnitUnlockSafeClient(ch.id, chosen, emblemTraitCounts, lvl)) continue;
+
+        const candBoard = chosen.concat(ch.id);
+        const newNu = countActiveNonUniqueTraitsClient(candBoard, emblemTraitCounts);
+        const gained = newNu.length - curNu.length;
+
+        let progressPts = 0;
+        for (const tid of ch.traits || []) {
+          const tr = state.traitById.get(tid);
+          if (!tr || !isNonUniqueTraitClient(tr) || curNuIds.has(tid)) continue;
+          const minBp = Math.min(...(tr.breakpoints && tr.breakpoints.length ? tr.breakpoints : [2]));
+          const pCur = partial.get(tid) || 0;
+          if (pCur + 1 === minBp - 1) progressPts += 7;
+          else if (pCur === 0 && minBp === 2) progressPts += 3;
+        }
+        const isTank = isTrueTankClient(ch);
+        let tankBonus = 0;
+        if (rem <= needTanks) tankBonus = isTank ? 90 : -80;
+        else if (needTanks > 0 && isTank) tankBonus = 24;
+        const ulPen = ul && ul.commit_group !== "flex_universal" ? -6 : 0;
+        const costPts = { 1: 2, 2: 5, 3: 9, 4: 13, 5: 16 }[ch.cost] || 6;
+        const score = gained * 42 + progressPts + tankBonus + costPts + ulPen;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCid = ch.id;
+        }
+      }
+      if (!bestCid) break;
+      chosen.push(bestCid);
+      chosenSet.add(bestCid);
+    }
+    const activeNu = countActiveNonUniqueTraitsClient(chosen, emblemTraitCounts);
+    if (activeNu.length < 9) return null;
+    let swapCands = chosen.filter(
+      (cid) => !(state.champById.get(cid)?.traits || []).includes("DA_Jazz19") && !isTrueTankClient(state.champById.get(cid))
+    );
+    if (!swapCands.length) {
+      swapCands = chosen.filter((cid) => !(state.champById.get(cid)?.traits || []).includes("DA_Jazz19"));
+    }
+    swapCands.sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1) || a.localeCompare(b));
+    const swapOut = swapCands[0] || chosen[chosen.length - 1];
+    const finalBoard = chosen.filter((cid) => cid !== swapOut).concat("DA_Smeech19");
+    return {
+      unlock_board: chosen,
+      final_board: finalBoard,
+      swap_out: swapOut,
+      active_non_unique_traits: activeNu,
+      non_unique_count: activeNu.length,
+    };
+  }
+
+  function solveCollabSonaBoardsClient(collabChampIds, emblemTraitCounts, groupLabel = "") {
+    const collabSet = new Set((collabChampIds || []).filter((cid) => state.champById.has(cid) && cid !== "DA_Sona19"));
+    const orderedCollab = Array.from(collabSet).sort(
+      (a, b) => (state.champById.get(b)?.cost || 1) - (state.champById.get(a)?.cost || 1) || a.localeCompare(b)
+    );
+    const useCollab = orderedCollab.slice(0, 5);
+    const chosenLv8 = useCollab.slice();
+    const chosenSet = new Set(chosenLv8);
+
+    while (chosenLv8.length < 8) {
+      const rem = 8 - chosenLv8.length;
+      const curTanks = chosenLv8.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const needTanks = Math.max(0, 3 - curTanks);
+      const tCounts = new Map();
+      for (const cid of chosenLv8) {
+        for (const tid of state.champById.get(cid)?.traits || []) tCounts.set(tid, (tCounts.get(tid) || 0) + 1);
+      }
+      let bestCid = null;
+      let bestScore = -1e9;
+      for (const ch of state.champions) {
+        if (chosenSet.has(ch.id) || ch.cost >= 7) continue;
+        const ul = getUnlockRuleClient(ch.id);
+        if (ul && ul.is_hard_commit) continue;
+        if (!canAddUnitUnlockSafeClient(ch.id, chosenLv8, emblemTraitCounts, 8, { allowCollabIds: collabSet })) continue;
+
+        const isTank = isTrueTankClient(ch);
+        let syn = 0;
+        for (const tid of ch.traits || []) {
+          const tr = state.traitById.get(tid);
+          if (!tr || !isNonUniqueTraitClient(tr)) continue;
+          const cur = tCounts.get(tid) || 0;
+          if (cur === 0) continue;
+          const oldBp = activeBpClient(tr.breakpoints || [], cur);
+          const newBp = activeBpClient(tr.breakpoints || [], cur + 1);
+          if (newBp != null && (oldBp == null || newBp > oldBp)) syn += 26 + newBp * 2;
+          else syn += 7;
+          if (emblemTraitCounts.has(tid)) syn += 14;
+        }
+        let roleBonus = 0;
+        if (rem <= needTanks) roleBonus = isTank ? 140 : -120;
+        else if (needTanks > 0 && isTank) roleBonus = 60;
+        else if (curTanks >= 4 && isTank) roleBonus = -30;
+        const costPts = { 1: 8, 2: 14, 3: 22, 4: 34, 5: 42 }[ch.cost] || 18;
+        const score = syn + roleBonus + costPts;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCid = ch.id;
+        }
+      }
+      if (!bestCid) break;
+      chosenLv8.push(bestCid);
+      chosenSet.add(bestCid);
+    }
+
+    const capBoard = chosenLv8.slice();
+    const capSet = new Set(capBoard);
+    if (state.champById.has("DA_Sona19") && !capSet.has("DA_Sona19")) {
+      capBoard.push("DA_Sona19");
+      capSet.add("DA_Sona19");
+    }
+    const allowTargetsSona = new Set(["DA_Sona19"]);
+    while (capBoard.length < 10) {
+      const curTanks = capBoard.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const tCounts = new Map();
+      for (const cid of capBoard) {
+        for (const tid of state.champById.get(cid)?.traits || []) tCounts.set(tid, (tCounts.get(tid) || 0) + 1);
+      }
+      let bestCid = null;
+      let bestScore = -1e9;
+      for (const ch of state.champions) {
+        if (capSet.has(ch.id) || ch.cost >= 7 || ch.cost < 4) continue;
+        const ul = getUnlockRuleClient(ch.id);
+        if (ul && ul.is_hard_commit) continue;
+        if (
+          !canAddUnitUnlockSafeClient(ch.id, capBoard, emblemTraitCounts, 10, {
+            allowTargets: allowTargetsSona,
+            allowCollabIds: collabSet,
+          })
+        ) {
+          continue;
+        }
+        const isTank = isTrueTankClient(ch);
+        let syn = 0;
+        for (const tid of ch.traits || []) {
+          const tr = state.traitById.get(tid);
+          if (tr && isNonUniqueTraitClient(tr) && (tCounts.get(tid) || 0) > 0) {
+            const oldBp = activeBpClient(tr.breakpoints || [], tCounts.get(tid));
+            const newBp = activeBpClient(tr.breakpoints || [], tCounts.get(tid) + 1);
+            syn += newBp != null && (oldBp == null || newBp > oldBp) ? 28 : 8;
+          }
+        }
+        const score = syn + (curTanks < 4 && isTank ? 35 : 0) + ch.cost * 8;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCid = ch.id;
+        }
+      }
+      if (!bestCid) break;
+      capBoard.push(bestCid);
+      capSet.add(bestCid);
+    }
+
+    const bandTraits = [
+      "DA_KDA19",
+      "DA_Pentakill19",
+      "DA_TrueDamage19",
+      "DA_OceanSong19",
+      "DA_IonicSpark19",
+      "DA_Heartsteel19",
+      "DA_Illbeats19",
+      "DA_Virtuosos19",
+    ];
+    const bandCounts = new Map();
+    for (const cid of capBoard) {
+      for (const tid of state.champById.get(cid)?.traits || []) {
+        if (bandTraits.includes(tid)) bandCounts.set(tid, (bandCounts.get(tid) || 0) + 1);
+      }
+    }
+    let producerTip = "Chọn Nhà Sản Xuất: K/DA (giảm năng lượng tung chiêu cho Sona) hoặc ban nhạc kích mốc gần nhất trên bàn.";
+    for (const [tid, cnt] of Array.from(bandCounts.entries()).sort((a, b) => b[1] - a[1])) {
+      const tr = state.traitById.get(tid);
+      if (!tr) continue;
+      const oldBp = activeBpClient(tr.breakpoints || [], cnt);
+      const newBp = activeBpClient(tr.breakpoints || [], cnt + 1);
+      if (newBp != null && (oldBp == null || newBp > oldBp)) {
+        const tn = traitDisplayName(tr);
+        producerTip = `Chọn Nhà Sản Xuất: ${tn} để Sona kích thẳng mốc ${newBp} ${tn} (nếu đủ mốc ưu tiên K/DA để giảm năng lượng chiêu).`;
+        break;
+      }
+    }
+
+    return {
+      group_label: groupLabel || `Collab (${useCollab.length} tướng)`,
+      collab_champions: useCollab,
+      midgame_board: chosenLv8,
+      sona_cap_board: capBoard,
+      producer_tip: producerTip,
+    };
+  }
+
+  function computeUnlockPlansStatic({
+    target = "smeech",
+    emblems = [],
+    collab_group_id = null,
+    collab_champions = [],
+    target_level = 9,
+  } = {}) {
+    const cat = state.unlockCatalog;
+    if (!cat || !Array.isArray(cat.targets)) return null;
+    const targetMeta = cat.targets.find((t) => t.id === target) || cat.targets[0];
+    const targetKey = targetMeta.id;
+    const champId = targetMeta.champion_id;
+    const champObj = state.champById.get(champId);
+    const rule = getUnlockRuleClient(champId) || {};
+
+    const allEmbs = listEmblemInfosClient();
+    const selectedEmbs = [];
+    for (const ref of emblems || []) {
+      const info = resolveEmblemRefClient(ref, allEmbs);
+      if (info) selectedEmbs.push(info);
+    }
+    const embTraitCounts = new Map();
+    for (const e of selectedEmbs) embTraitCounts.set(e.trait_id, (embTraitCounts.get(e.trait_id) || 0) + 1);
+    const { bisMap, metaFreq } = buildChampBisMapClient();
+
+    const makeCard = ({
+      id,
+      name,
+      archetype = "",
+      tier = "S",
+      targetLevel = 9,
+      phaseBadge = "",
+      unlockBoard = [],
+      finalBoard = [],
+      swapOut = null,
+      collabChamps = [],
+      coreItemsOverride = null,
+      producerTip = "",
+      roadmap = [],
+      notes = [],
+    }) => {
+      const uBoard = Array.from(new Set(unlockBoard.filter((c) => state.champById.has(c))));
+      const fBoard = Array.from(new Set(finalBoard.filter((c) => state.champById.has(c))));
+      const collabSet = new Set(collabChamps.filter((c) => state.champById.has(c)));
+      const evalNu = champId === "DA_Smeech19" ? uBoard : fBoard;
+      const nuTraits = countActiveNonUniqueTraitsClient(evalNu, embTraitCounts, collabSet);
+      const traitsFinal = computeTraitsWithEmblemsClient(fBoard, embTraitCounts);
+      if (collabSet.size && state.traitById.has("DA_Collab19")) {
+        const cCnt = fBoard.filter((cid) => collabSet.has(cid) || cid === "DA_Sona19").length;
+        if (cCnt > 0 && !traitsFinal.some((t) => t.id === "DA_Collab19")) {
+          const trC = state.traitById.get("DA_Collab19");
+          traitsFinal.unshift({
+            id: "DA_Collab19",
+            name: traitDisplayName(trC),
+            count: cCnt,
+            active_breakpoint: activeBpClient(trC.breakpoints || [3, 5], cCnt),
+            breakpoints: (trC.breakpoints || [3, 5]).slice(),
+            style: cCnt >= 5 ? 3 : cCnt >= 3 ? 2 : 0,
+            icon_url: trC.icon_url || "",
+            online_icon_url: trC.online_icon_url || "",
+          });
+        }
+      }
+      const { holders } = selectedEmbs.length
+        ? assignEmblemsToBoardClient(fBoard, selectedEmbs, null, metaFreq)
+        : { holders: [] };
+
+      const coreItems = {};
+      if (coreItemsOverride) {
+        for (const [cid, list] of Object.entries(coreItemsOverride)) {
+          if (fBoard.includes(cid) || uBoard.includes(cid)) {
+            coreItems[cid] = (list || []).filter((iid) => state.itemById.has(iid)).slice(0, 3);
+          }
+        }
+      } else {
+        const champs = fBoard.map((cid) => state.champById.get(cid)).filter(Boolean);
+        const carries = champs.filter((c) => isTrueCarryClient(c)).sort((a, b) => b.cost - a.cost);
+        const tanks = champs.filter((c) => isTrueTankClient(c)).sort((a, b) => b.cost - a.cost);
+        for (const c of [...carries.slice(0, 2), ...tanks.slice(0, 1)]) {
+          const its = (bisMap.get(c.id) || []).slice(0, 3);
+          if (its.length) coreItems[c.id] = its;
+        }
+      }
+      for (const h of holders) {
+        const cur = (coreItems[h.champion_id] || []).slice();
+        for (const eid of h.emblem_ids) {
+          if (!cur.includes(eid)) cur.unshift(eid);
+        }
+        coreItems[h.champion_id] = cur.slice(0, 3);
+      }
+      if (fBoard.includes("DA_Sona19") && !coreItems.DA_Sona19) {
+        coreItems.DA_Sona19 = ["DA_BlueBuff", "DA_AdaptiveHelm", "DA_JeweledGauntlet"].filter((i) => state.itemById.has(i));
+      }
+      if (fBoard.includes("DA_Smeech19") && !coreItems.DA_Smeech19) {
+        coreItems.DA_Smeech19 = ["DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage"].filter((i) => state.itemById.has(i));
+      }
+      if (fBoard.includes("DA_BaronNashor19") && !coreItems.DA_BaronNashor19) {
+        coreItems.DA_BaronNashor19 = ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"].filter((i) => state.itemById.has(i));
+      }
+
+      const positioning = autoPositionClient(fBoard, new Set(Object.keys(coreItems)));
+      const swapOutName = swapOut && state.champById.has(swapOut) ? champDisplayName(state.champById.get(swapOut)) : "";
+      const tgtName = champObj ? champDisplayName(champObj) : "";
+      const swapSummary =
+        swapOutName && tgtName && fBoard.includes(champId) && uBoard.includes(swapOut) && !fBoard.includes(swapOut)
+          ? `Sau khi mở khóa: Thay ${swapOutName} → ${tgtName}`
+          : "";
+      const tankCount = fBoard.filter((c) => isTrueTankClient(state.champById.get(c))).length;
+      const carryCount = fBoard.length - tankCount;
+      const holderNotes = holders.length
+        ? ["Phân bổ Ấn: " + holders.slice(0, 3).map((h) => `${h.champion_name} cầm ${h.emblem_names.join(", ")}`).join(" · ")]
+        : [];
+      return {
+        id,
+        name,
+        archetype,
+        tier,
+        target_level: targetLevel,
+        phase_badge: phaseBadge,
+        unlock_board: uBoard,
+        final_board: fBoard,
+        swap_out: swapOut,
+        swap_out_name: swapOutName,
+        swap_summary: swapSummary,
+        collab_champions: collabChamps.slice(),
+        non_unique_traits: nuTraits,
+        non_unique_count: nuTraits.length,
+        traits: traitsFinal,
+        core_items: coreItems,
+        emblem_holders: holders,
+        positioning,
+        team_planner_code: buildTeamPlannerCode(fBoard),
+        unlock_planner_code: buildTeamPlannerCode(uBoard),
+        producer_tip: producerTip,
+        roadmap: roadmap.slice(),
+        notes: Array.from(new Set([...notes, ...holderNotes])),
+        tank_count: tankCount,
+        carry_count: carryCount,
+      };
+    };
+
+    const plans = [];
+    let resolvedCollabGroupId = collab_group_id;
+    let resolvedCollabLabel = "";
+    let resolvedCollabChamps = [];
+
+    if (targetKey === "smeech") {
+      const lvl = Math.max(9, Math.min(10, Number(target_level) || 9));
+      if (embTraitCounts.size || lvl === 10) {
+        const solved = solveDynamicSmeechBoardClient(embTraitCounts, lvl);
+        if (solved) {
+          const embNames = Array.from(embTraitCounts.keys())
+            .filter((tid) => state.traitById.has(tid))
+            .map((tid) => traitDisplayName(state.traitById.get(tid)));
+          const suffix = embNames.length ? ` + Ấn ${embNames.slice(0, 2).join(" & ")}` : "";
+          plans.push(
+            makeCard({
+              id: "smeech-dynamic-custom",
+              name: `Đội Hình Tùy Biến Mở Smeech (${solved.non_unique_count}/9 Tộc/Hệ${suffix})`,
+              archetype: "Tối Ưu Tự Động · Jazz · R&B · Heartsteel",
+              tier: "S",
+              targetLevel: lvl,
+              phaseBadge: `Cấp ${lvl} · ${solved.non_unique_count} Tộc/Hệ Không Duy Nhất`,
+              unlockBoard: solved.unlock_board,
+              finalBoard: solved.final_board,
+              swapOut: solved.swap_out,
+              roadmap: [
+                `Đội hình tự động với ${selectedEmbs.length} Ấn — đạt ${solved.non_unique_count}/9 tộc/hệ không duy nhất ở Cấp ${lvl} (≥3 Tank tuyến trước).`,
+                `Đánh 1 vòng ở Cấp ${lvl} để Smeech mở trong shop, sau đó thay ${champDisplayName(state.champById.get(solved.swap_out))} → Smeech.`,
+                "Lắp Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak cho Smeech.",
+              ],
+            })
+          );
+        }
+      }
+      for (const bp of cat.smeech_blueprints || []) {
+        plans.push(
+          makeCard({
+            id: bp.id,
+            name: bp.name,
+            archetype: bp.archetype,
+            tier: "S",
+            targetLevel: 9,
+            phaseBadge: "Cấp 9 · 0 Ấn Vẫn Đủ 9/9 Tộc/Hệ",
+            unlockBoard: bp.unlock_board,
+            finalBoard: bp.final_board,
+            swapOut: bp.swap_out,
+            coreItemsOverride: bp.core_items,
+            roadmap: bp.roadmap || [],
+          })
+        );
+      }
+    } else if (targetKey === "sona_collab") {
+      const groups = cat.collab_groups || [];
+      const customClean = (collab_champions || []).filter((c) => state.champById.has(c) && c !== "DA_Sona19");
+      const selGroup = groups.find((g) => g.id === Number(collab_group_id)) || null;
+      if (customClean.length >= 3) {
+        resolvedCollabGroupId = null;
+        resolvedCollabLabel = `Nhóm Collab Tùy Chọn (${customClean.length} tướng)`;
+        resolvedCollabChamps = customClean.slice(0, 6);
+        const solved = solveCollabSonaBoardsClient(resolvedCollabChamps, embTraitCounts, resolvedCollabLabel);
+        plans.push(
+          makeCard({
+            id: "collab-custom-lv8",
+            name: `Giai Đoạn 1 (Cấp 8) · ${resolvedCollabLabel} Farm 20 Cảm Hứng`,
+            archetype: "5 Collab · Farm Cảm Hứng",
+            tier: "S",
+            targetLevel: 8,
+            phaseBadge: "Cấp 8 · 3–5 Collab Farm Cảm Hứng",
+            unlockBoard: solved.midgame_board,
+            finalBoard: solved.midgame_board,
+            collabChamps: solved.collab_champions,
+            producerTip: solved.producer_tip,
+            roadmap: [
+              "Stage 2–4: Kẹp sớm 3–5 tướng Collab cùng dàn Tank tuyến trước (≥3 Tank) để farm đủ 20 lần Truyền Cảm Hứng.",
+              "Giữ máu + tích kinh tế/XP đẩy thẳng lên Cấp 10 mở Sona.",
+            ],
+          }),
+          makeCard({
+            id: "collab-custom-lv10-sona",
+            name: `Giai Đoạn 2 (Cấp 10) · Max Cap Sona (7 Vàng) — ${resolvedCollabLabel}`,
+            archetype: "Collab · Nhà Sản Xuất · Sona Carry",
+            tier: "S",
+            targetLevel: 10,
+            phaseBadge: "Cấp 10 · Mở Khóa Sona 7 Vàng",
+            unlockBoard: solved.midgame_board,
+            finalBoard: solved.sona_cap_board,
+            collabChamps: solved.collab_champions,
+            producerTip: solved.producer_tip,
+            roadmap: [
+              "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (Sona chuyển AD & Tốc Đánh thành AP, TRÁNH Shojin và Nanh Nashor!).",
+              solved.producer_tip,
+            ],
+          })
+        );
+      } else if (selGroup) {
+        resolvedCollabGroupId = selGroup.id;
+        resolvedCollabLabel = selGroup.label;
+        resolvedCollabChamps = selGroup.champions.slice();
+        const solved = solveCollabSonaBoardsClient(resolvedCollabChamps, embTraitCounts, resolvedCollabLabel);
+        plans.push(
+          makeCard({
+            id: `collab-g${selGroup.id}-lv8`,
+            name: `Giai Đoạn 1 (Cấp 8) · ${selGroup.label} — Farm 20 Cảm Hứng`,
+            archetype: (selGroup.shared_traits || []).slice(0, 3).join(" · ") || "5 Collab Flex",
+            tier: "S",
+            targetLevel: 8,
+            phaseBadge: "Cấp 8 · 5 Collab Cân Bằng Tank/Dame",
+            unlockBoard: solved.midgame_board,
+            finalBoard: solved.midgame_board,
+            collabChamps: solved.collab_champions,
+            producerTip: solved.producer_tip,
+            roadmap: [
+              `Nhóm Collab #${selGroup.id}: ${(selGroup.champion_names || []).join(", ")}.`,
+              "Cấp 6–8: Giữ tối thiểu 3 Tank tuyến trước để nhóm 5 Collab chịu đòn & tích nhanh 20 lần Truyền Cảm Hứng.",
+              "Đẩy cấp 10 mở khóa Sona 7 vàng.",
+            ],
+          }),
+          makeCard({
+            id: `collab-g${selGroup.id}-lv10-sona`,
+            name: `Giai Đoạn 2 (Cấp 10) · Max Cap Sona — ${selGroup.label}`,
+            archetype: "Sona 7 Vàng · Collab · Nhà Sản Xuất",
+            tier: "S",
+            targetLevel: 10,
+            phaseBadge: "Cấp 10 · Max Cap Sona 7 Vàng",
+            unlockBoard: solved.midgame_board,
+            finalBoard: solved.sona_cap_board,
+            collabChamps: solved.collab_champions,
+            producerTip: solved.producer_tip,
+            roadmap: [
+              "Cấp 10 + 20 Truyền Cảm Hứng → thả Sona vào sân kích trọn 5–6 Collab.",
+              "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (KHÔNG ghép Shojin hay Nanh Nashor).",
+              solved.producer_tip,
+            ],
+          })
+        );
+      } else {
+        for (const gid of [19, 1, 15, 31]) {
+          const grp = groups.find((g) => g.id === gid);
+          if (!grp) continue;
+          const solved = solveCollabSonaBoardsClient(grp.champions, embTraitCounts, grp.label);
+          plans.push(
+            makeCard({
+              id: `collab-featured-g${gid}`,
+              name: `${grp.label} → Cấp 10 Sona`,
+              archetype: (grp.shared_traits || []).slice(0, 3).join(" · ") || "Collab → Sona",
+              tier: "S",
+              targetLevel: 10,
+              phaseBadge: `Nhóm Collab #${gid} · Cấp 8 → Cấp 10 Sona`,
+              unlockBoard: solved.midgame_board,
+              finalBoard: solved.sona_cap_board,
+              collabChamps: solved.collab_champions,
+              producerTip: solved.producer_tip,
+              roadmap: [
+                `Tướng Collab nhóm #${gid}: ${(grp.champion_names || []).join(", ")}.`,
+                "Cấp 8: Giữ khung 5 Collab cân bằng ≥3 Tank farm 20 Cảm Hứng.",
+                `Cấp 10: Bổ sung Sona (Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch/Vô Cực). ${solved.producer_tip}`,
+              ],
+            })
+          );
+        }
+      }
+    } else {
+      const curated = (cat.curated_blueprints && cat.curated_blueprints[targetKey]) || [];
+      for (const bp of curated) {
+        plans.push(
+          makeCard({
+            id: bp.id,
+            name: bp.name,
+            archetype: bp.archetype || "",
+            tier: bp.tier || "S",
+            targetLevel: bp.target_level || 8,
+            phaseBadge: bp.phase_badge || "Khung Mở Khóa Chuẩn",
+            unlockBoard: bp.unlock_board || [],
+            finalBoard: bp.final_board || [],
+            swapOut: bp.swap_out || null,
+            coreItemsOverride: bp.core_items || null,
+            roadmap: bp.roadmap || [],
+          })
+        );
+      }
+      const seenSets = plans.map((p) => new Set(p.final_board));
+      const allowSet = new Set([champId]);
+      for (const comp of state.baseComps.slice().sort((a, b) => (a.avg_placement || 5) - (b.avg_placement || 5))) {
+        const cIds = (comp.champions || []).map((c) => resolveChamp(c)?.id || c).filter((c) => state.champById.has(c));
+        if (targetKey === "gufeng" ? !cIds.includes("DA_Xayah19") : !cIds.includes(champId)) continue;
+        if (!checkBoardUnlockCompatibilityClient(cIds, embTraitCounts, Math.max(8, cIds.length), { allowTargets: allowSet }).valid) {
+          continue;
+        }
+        const cSet = new Set(cIds);
+        if (seenSets.some((s) => cIds.filter((x) => s.has(x)).length / Math.max(cSet.size, s.size, 1) >= 0.85)) continue;
+        seenSets.push(cSet);
+        plans.push(
+          makeCard({
+            id: `unlock-meta-${targetKey}-${comp.id}`,
+            name: `${comp.name} (Bài Meta ${comp.tier})`,
+            archetype: comp.playstyle || "Bài Meta Chuẩn",
+            tier: comp.tier || "A",
+            targetLevel: Math.max(7, cIds.length),
+            phaseBadge: `Meta Patch ${getCurrentPatchLabel()} · Hạng TB ${formatNumber(comp.avg_placement, 2)}`,
+            unlockBoard: cIds,
+            finalBoard: cIds,
+            coreItemsOverride: comp.core_items || null,
+            roadmap: [
+              comp.early_game || `Xây khung sớm hướng tới ${comp.name}.`,
+              `Đánh giá Meta: Hạng TB ${formatNumber(comp.avg_placement, 2)} · Top 4 ${formatPercent(comp.top4_rate, 1)} · Win ${formatPercent(comp.win_rate, 1)}.`,
+            ],
+          })
+        );
+        if (plans.length >= 4) break;
+      }
+    }
+
+    return {
+      patch: getCurrentPatchLabel(),
+      target: targetKey,
+      target_name: targetMeta.name,
+      champion_id: champId,
+      champion_name: champObj ? champDisplayName(champObj) : champId,
+      champion_cost: champObj?.cost || 5,
+      champion_icon_url: champObj?.icon_url || "",
+      champion_online_icon_url: champObj?.online_icon_url || "",
+      condition_vi: rule.condition_vi || targetMeta.condition_vi || "",
+      tip_vi: rule.tip_vi || "",
+      conflict_warning: (cat.conflict_warnings && cat.conflict_warnings[targetKey]) || "",
+      selected_emblems: selectedEmbs,
+      collab_group_id: resolvedCollabGroupId,
+      collab_group_label: resolvedCollabLabel,
+      collab_champions: resolvedCollabChamps,
+      plans,
+    };
+  }
+
+  function buildUnlockRouteCanonical() {
+    const qs = new URLSearchParams();
+    if (state.unlockTarget && state.unlockTarget !== "smeech") qs.set("target", state.unlockTarget);
+    if (state.unlockTarget === "sona_collab" && state.unlockCollabGroupId) {
+      qs.set("group", String(state.unlockCollabGroupId));
+    }
+    if (state.unlockEmblems.length) qs.set("e", state.unlockEmblems.join(","));
+    if (state.unlockTarget === "smeech" && state.unlockLevel !== 9) qs.set("lvl", String(state.unlockLevel));
+    return qs.toString() ? `/unlocks?${qs.toString()}` : "/unlocks";
+  }
+
+  function syncUnlockRouteUrl() {
+    if (state.activeRoute !== "unlocks") return;
+    const canonical = buildUnlockRouteCanonical();
+    const targetHref = routeHref(canonical);
+    if (IS_FILE_PROTOCOL) {
+      window.location.replace(targetHref);
+      return;
+    }
+    try {
+      window.history.replaceState({ route: canonical }, "", targetHref);
+    } catch {
+      // Ignore replaceState restrictions
+    }
+  }
+
+  async function refreshUnlockPlans() {
+    const payload = {
+      target: state.unlockTarget || "smeech",
+      emblems: state.unlockEmblems.slice(),
+      collab_group_id: state.unlockTarget === "sona_collab" && !state.unlockCustomCollabMode ? state.unlockCollabGroupId : null,
+      collab_champions: state.unlockTarget === "sona_collab" && state.unlockCustomCollabMode ? state.unlockCustomCollabChamps.slice() : [],
+      target_level: state.unlockLevel || 9,
+    };
+
+    if (state.staticMode) {
+      state.unlockPlanData = computeUnlockPlansStatic(payload);
+      state.unlockPlanLoading = false;
+      renderUnlockPlanner();
+      updateDocumentTitle();
+      return;
+    }
+
+    if (unlockAbortController) unlockAbortController.abort();
+    unlockAbortController = new AbortController();
+    state.unlockPlanLoading = true;
+    renderUnlockPlanner();
+
+    try {
+      const data = await fetchJson("/api/unlock-planner", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: unlockAbortController.signal,
+      });
+      state.unlockPlanData = data;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      state.unlockPlanData = computeUnlockPlansStatic(payload);
+    } finally {
+      state.unlockPlanLoading = false;
+      renderUnlockPlanner();
+      updateDocumentTitle();
+    }
+  }
+
+  function loadUnlockPlanOntoBoard(planId) {
+    const plan = (state.unlockPlanData?.plans || []).find((p) => p.id === planId);
+    if (!plan) return;
+    const activePhase = state.unlockPlanBoardView.get(planId) || "final";
+    const champs = activePhase === "unlock" && plan.unlock_board?.length ? plan.unlock_board : plan.final_board || [];
+    state.board.fill(null);
+    state.selectedHex = null;
+    state.previewCompId = null;
+
+    const usedSlots = new Set();
+    const pos = activePhase === "final" ? plan.positioning || {} : autoPositionClient(champs, new Set(Object.keys(plan.core_items || {})));
+    for (const cid of champs) {
+      const slot = Number(pos[cid]);
+      if (Number.isInteger(slot) && slot >= 0 && slot < BOARD_SIZE && !usedSlots.has(slot)) {
+        state.board[slot] = cid;
+        usedSlots.add(slot);
+      } else {
+        const fb = findOptimalEmptySlot(cid);
+        if (fb !== -1) {
+          state.board[fb] = cid;
+          usedSlots.add(fb);
+        }
+      }
+    }
+    state.level = Math.min(10, Math.max(6, Number(plan.target_level) || champs.length || 9));
+    if (dom.levelSelect) dom.levelSelect.value = String(state.level);
+    onBoardChanged();
+    navigateTo("/builder");
+    showSyncToast(`Đã lắp "${plan.name}" lên bàn cờ 4×7!`);
+    if (window.innerWidth < 768) switchMobileTab("panelBoard");
+  }
+
+  function renderUnlockPlanner() {
+    if (!dom.unlockTargetsSpecialGrid || !dom.unlockResultsList) return;
+    const cat = state.unlockCatalog;
+    const targets = cat?.targets || [];
+
+    // 1. Target Selector Grids
+    const renderTargetBtn = (tgt) => {
+      const ch = state.champById.get(tgt.champion_id);
+      const icons = getEntityIcons(
+        { id: tgt.champion_id, icon_url: tgt.icon_url || ch?.icon_url, online_icon_url: tgt.online_icon_url || ch?.online_icon_url },
+        "champions",
+        tgt.champion_id
+      );
+      const isActive = state.unlockTarget === tgt.id;
+      return `
+        <button
+          type="button"
+          class="unlock-target-btn ${tgt.category === "7cost" ? "is-7cost" : ""}"
+          data-unlock-target="${escapeHtml(tgt.id)}"
+          aria-pressed="${isActive ? "true" : "false"}"
+          aria-label="Chọn hướng dẫn mở khóa ${escapeHtml(tgt.name)}"
+        >
+          <img
+            class="unlock-target-avatar ${costClass(tgt.cost || ch?.cost || 5)}"
+            src="${escapeHtml(icons.src)}"
+            alt="${escapeHtml(tgt.short_label)}"
+            width="38"
+            height="38"
+            loading="lazy"
+            draggable="false"
+            ${onlineAttrs(icons)}
+          >
+          <span class="unlock-target-meta">
+            <span class="unlock-target-label">${escapeHtml(tgt.short_label)}</span>
+            <span class="unlock-target-badge">${escapeHtml(tgt.badge || "")}</span>
+          </span>
+        </button>
+      `;
+    };
+    dom.unlockTargetsSpecialGrid.innerHTML = targets.filter((t) => t.category === "7cost").map(renderTargetBtn).join("");
+    if (dom.unlockTargetsClassicGrid) {
+      dom.unlockTargetsClassicGrid.innerHTML = targets.filter((t) => t.category !== "7cost").map(renderTargetBtn).join("");
+    }
+
+    // 2. Active Target Banner (Condition + Tip + Conflict Warning)
+    const planData = state.unlockPlanData;
+    const activeTargetMeta = targets.find((t) => t.id === state.unlockTarget) || targets[0];
+    if (dom.unlockTargetBanner && activeTargetMeta) {
+      const ch = state.champById.get(activeTargetMeta.champion_id);
+      const icons = getEntityIcons(
+        {
+          id: activeTargetMeta.champion_id,
+          icon_url: planData?.champion_icon_url || activeTargetMeta.icon_url || ch?.icon_url,
+          online_icon_url: planData?.champion_online_icon_url || activeTargetMeta.online_icon_url || ch?.online_icon_url,
+        },
+        "champions",
+        activeTargetMeta.champion_id
+      );
+      const cond = planData?.condition_vi || activeTargetMeta.condition_vi || "";
+      const tip = planData?.tip_vi || getUnlockRuleClient(activeTargetMeta.champion_id)?.tip_vi || "";
+      const warn = planData?.conflict_warning || (cat?.conflict_warnings && cat.conflict_warnings[activeTargetMeta.id]) || "";
+      dom.unlockTargetBanner.innerHTML = `
+        <div class="unlock-banner-top">
+          <img
+            class="unlock-banner-avatar"
+            src="${escapeHtml(icons.src)}"
+            alt="${escapeHtml(activeTargetMeta.name)}"
+            width="52"
+            height="52"
+            loading="lazy"
+            draggable="false"
+            ${onlineAttrs(icons)}
+          >
+          <div class="unlock-banner-title-wrap">
+            <h3 class="unlock-banner-title">${escapeHtml(activeTargetMeta.name)}</h3>
+            <p class="unlock-banner-condition"><strong>Điều kiện mở khóa (Patch ${escapeHtml(getCurrentPatchLabel())}):</strong> ${escapeHtml(cond)}</p>
+            ${tip ? `<p class="unlock-banner-tip">${escapeHtml(tip)}</p>` : ""}
+          </div>
+        </div>
+        ${warn ? `<div class="unlock-conflict-alert" role="note">${escapeHtml(warn)}</div>` : ""}
+      `;
+    }
+
+    // 3. Collab 40-Group Search & Custom Picker (shown only for sona_collab)
+    const isCollab = state.unlockTarget === "sona_collab";
+    if (dom.unlockCollabBox) dom.unlockCollabBox.hidden = !isCollab;
+    if (isCollab) {
+      if (dom.toggleCustomCollabBtn) {
+        dom.toggleCustomCollabBtn.setAttribute("aria-pressed", state.unlockCustomCollabMode ? "true" : "false");
+        dom.toggleCustomCollabBtn.textContent = state.unlockCustomCollabMode ? "← Chọn từ 40 nhóm chính thức" : "Tự chọn tướng Collab";
+      }
+      if (dom.clearCollabSelectionBtn) {
+        dom.clearCollabSelectionBtn.hidden = !state.unlockCollabGroupId && !state.unlockCustomCollabChamps.length;
+      }
+      if (dom.collabPresetPanel) dom.collabPresetPanel.hidden = state.unlockCustomCollabMode;
+      if (dom.customCollabBox) dom.customCollabBox.hidden = !state.unlockCustomCollabMode;
+
+      if (!state.unlockCustomCollabMode && dom.collabGroupsGrid) {
+        const rawQ = normalizeText(state.unlockCollabSearch);
+        const tokens = rawQ ? rawQ.split(/[\s,+/]+/).filter(Boolean) : [];
+        const groups = cat?.collab_groups || [];
+        const filteredGroups = groups.filter((g) => {
+          if (!tokens.length) return true;
+          const hay = normalizeText(`#${g.id} ${g.label} ${(g.champion_names || []).join(" ")} ${(g.shared_traits || []).join(" ")}`);
+          return tokens.every((tok) => hay.includes(tok));
+        });
+        dom.collabGroupsGrid.innerHTML = filteredGroups.length
+          ? filteredGroups
+              .map((g) => {
+                const isSel = Number(state.unlockCollabGroupId) === g.id;
+                const unitPills = (g.champions || [])
+                  .map((cid) => {
+                    const c = state.champById.get(cid);
+                    const cIcons = getEntityIcons(c, "champions", cid);
+                    const cName = c ? champDisplayName(c) : cid;
+                    return `<span class="collab-mini-unit"><img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}><span>${escapeHtml(cName)}</span></span>`;
+                  })
+                  .join("");
+                return `
+                  <button
+                    type="button"
+                    class="collab-group-card"
+                    data-collab-group="${g.id}"
+                    aria-pressed="${isSel ? "true" : "false"}"
+                    aria-label="Chọn ${escapeHtml(g.label)} gồm ${escapeHtml((g.champion_names || []).join(", "))}"
+                  >
+                    <div class="collab-group-top">
+                      <span class="collab-group-label">${escapeHtml(g.label)}</span>
+                      <span class="collab-group-size">${g.size} tướng</span>
+                    </div>
+                    <div class="collab-group-icons">${unitPills}</div>
+                    ${g.shared_traits?.length ? `<span class="collab-group-traits">Hệ trùng: ${escapeHtml(g.shared_traits.join(" · "))}</span>` : ""}
+                  </button>
+                `;
+              })
+              .join("")
+          : `<div class="empty-state"><span>Không tìm thấy nhóm Collab nào khớp "${escapeHtml(state.unlockCollabSearch)}". Thử gõ tên 1 tướng hoặc dùng "Tự chọn tướng Collab".</span></div>`;
+      }
+
+      if (state.unlockCustomCollabMode && dom.customCollabChampGrid) {
+        if (dom.customCollabCountLabel) {
+          dom.customCollabCountLabel.textContent = `Đã chọn ${state.unlockCustomCollabChamps.length}/6 tướng Collab (chọn ít nhất 3 để tạo bài Sona)`;
+        }
+        if (dom.customCollabSelectedChips) {
+          dom.customCollabSelectedChips.innerHTML = state.unlockCustomCollabChamps
+            .map((cid) => {
+              const c = state.champById.get(cid);
+              const nm = c ? champDisplayName(c) : cid;
+              return `<button type="button" class="chip-btn" data-custom-collab-toggle="${escapeHtml(cid)}" aria-pressed="true">${escapeHtml(nm)} ✕</button>`;
+            })
+            .join("");
+        }
+        const cq = normalizeText(state.unlockCustomCollabSearch);
+        const selSet = new Set(state.unlockCustomCollabChamps);
+        const champsList = state.champions
+          .filter((c) => c.cost < 7 && (!cq || normalizeText(`${champDisplayName(c)} ${c.name_en}`).includes(cq)))
+          .sort((a, b) => a.cost - b.cost || champDisplayName(a).localeCompare(champDisplayName(b), "vi"));
+        dom.customCollabChampGrid.innerHTML = champsList
+          .map((c) => {
+            const icons = getEntityIcons(c, "champions", c.id);
+            const nm = champDisplayName(c);
+            const on = selSet.has(c.id);
+            return `
+              <button type="button" class="custom-collab-btn" data-custom-collab-toggle="${escapeHtml(c.id)}" aria-pressed="${on ? "true" : "false"}">
+                <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(nm)}" width="24" height="24" loading="lazy" draggable="false" ${onlineAttrs(icons)}>
+                <span>${escapeHtml(nm)}</span>
+              </button>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    // 4. Optional Emblems Bar
+    if (dom.unlockLevelWrap) dom.unlockLevelWrap.hidden = state.unlockTarget !== "smeech";
+    if (dom.unlockLevelSelect) dom.unlockLevelSelect.value = String(state.unlockLevel || 9);
+    if (dom.clearUnlockEmblemsBtn) dom.clearUnlockEmblemsBtn.hidden = state.unlockEmblems.length === 0;
+    if (dom.unlockEmblemChips) {
+      const allInfos = listEmblemInfosClient();
+      const embCounts = new Map();
+      for (const eid of state.unlockEmblems) embCounts.set(eid, (embCounts.get(eid) || 0) + 1);
+      dom.unlockEmblemChips.innerHTML = allInfos
+        .map((info) => {
+          const icons = getEntityIcons(info, "items", info.id);
+          const qty = embCounts.get(info.id) || 0;
+          return `
+            <button
+              type="button"
+              class="unlock-emb-chip ${qty > 0 ? "is-active" : ""}"
+              data-unlock-emblem-toggle="${escapeHtml(info.id)}"
+              aria-pressed="${qty > 0 ? "true" : "false"}"
+              aria-label="${qty > 0 ? "Bỏ" : "Thêm"} ${escapeHtml(info.name)}"
+            >
+              <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(info.name)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(icons)}>
+              <span>${escapeHtml(info.trait_name)}${qty > 1 ? ` ×${qty}` : ""}</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+
+    // 5. Render Plan Cards
+    if (state.unlockPlanLoading && !planData) {
+      dom.unlockResultsList.innerHTML = `<div class="skeleton-card"></div><div class="skeleton-card"></div>`;
+      return;
+    }
+    if (!planData || !planData.plans || !planData.plans.length) {
+      dom.unlockResultsList.innerHTML = `<div class="empty-state"><span>Đang chuẩn bị đội hình mở khóa cho mục tiêu này…</span></div>`;
+      return;
+    }
+
+    const allEmbInfoMap = new Map(listEmblemInfosClient().map((e) => [e.id, e]));
+    dom.unlockResultsList.innerHTML = planData.plans
+      .map((plan) => {
+        const hasTwoBoards =
+          plan.unlock_board?.length &&
+          plan.final_board?.length &&
+          plan.unlock_board.join(",") !== plan.final_board.join(",");
+        const activePhase = hasTwoBoards ? state.unlockPlanBoardView.get(plan.id) || "final" : "final";
+        const shownChamps = activePhase === "unlock" ? plan.unlock_board : plan.final_board;
+        const activeCode =
+          activePhase === "unlock"
+            ? buildTeamPlannerCode(plan.unlock_board, plan.unlock_planner_code)
+            : buildTeamPlannerCode(plan.final_board, plan.team_planner_code);
+
+        const collabSet = new Set(plan.collab_champions || []);
+        const holderByChamp = new Map((plan.emblem_holders || []).map((h) => [h.champion_id, h]));
+
+        const unitTilesHtml = shownChamps
+          .map((cid) => {
+            const ch = resolveChamp(cid);
+            const resolvedId = ch?.id || cid;
+            const nm = ch ? champDisplayName(ch) : cid;
+            const cIcons = getEntityIcons(ch, "champions", cid);
+            const holder = holderByChamp.get(cid);
+            const items = (plan.core_items?.[cid] || []).filter((iid) => !(holder?.emblem_ids || []).includes(iid));
+            const isCollabUnit = collabSet.has(cid) || cid === "DA_Sona19";
+            const holderBadgeHtml = holder
+              ? `<span class="emblem-holder-badge" title="Cầm ${escapeHtml(holder.emblem_names.join(" + "))}">${holder.emblem_ids
+                  .map((eid) => {
+                    const eObj = allEmbInfoMap.get(eid) || resolveItem(eid);
+                    const eIcons = getEntityIcons(eObj, "items", eid);
+                    const eName = eObj ? eObj.name || itemDisplayName(eObj) : eid;
+                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(eIcons)}>`;
+                  })
+                  .join("")}</span>`
+              : "";
+            const collabTagHtml = isCollabUnit ? `<span class="unlock-unit-collab-tag" title="Tướng Collab">Collab</span>` : "";
+            const itemsHtml = items.length
+              ? `<div class="ta-unit-items">${items
+                  .slice(0, 3)
+                  .map((iid) => {
+                    const it = resolveItem(iid);
+                    const iIcons = getEntityIcons(it, "items", iid);
+                    const iName = it ? itemDisplayName(it) : iid;
+                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(iIcons)}>`;
+                  })
+                  .join("")}</div>`
+              : "";
+            return `
+              <div
+                class="emblem-unit-tile ${holder ? "is-holder" : ""}"
+                data-tooltip-champ="${escapeHtml(resolvedId)}"
+                data-champ-id="${escapeHtml(resolvedId)}"
+                tabindex="0"
+                role="button"
+                aria-label="${escapeHtml(nm)} (${ch?.cost || 1} vàng) — nhấn xem chi tiết"
+              >
+                ${holderBadgeHtml}
+                ${collabTagHtml}
+                <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}">
+                  <img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(nm)}" width="44" height="44" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}>
+                </div>
+                ${itemsHtml}
+                <span class="ta-unit-name">${escapeHtml(nm)}</span>
+              </div>
+            `;
+          })
+          .join("");
+
+        const showSmeechNu = planData.target === "smeech" && plan.non_unique_traits?.length;
+        const nuBoxHtml = showSmeechNu
+          ? `
+            <div class="unlock-nu-box">
+              <div class="unlock-nu-header">✓ Đạt ${plan.non_unique_count}/9 Tộc/Hệ Không Duy Nhất (Mở khóa Smeech ngay ở Cấp ${plan.target_level}):</div>
+              <div class="unlock-nu-traits">
+                ${plan.non_unique_traits
+                  .map((t) => {
+                    const tIcons = getEntityIcons(t, "traits", t.id);
+                    return `<span class="unlock-nu-chip">${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(t.name)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>` : ""}<span>${t.active_breakpoint || t.count} ${escapeHtml(t.name)}</span></span>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `
+          : "";
+
+        const producerHtml = plan.producer_tip
+          ? `<div class="unlock-producer-tip"><strong>Gợi ý Nhà Sản Xuất (Sona):</strong> ${escapeHtml(plan.producer_tip)}</div>`
+          : "";
+
+        const swapOrToggleHtml =
+          hasTwoBoards || plan.swap_summary
+            ? `
+              <div class="unlock-swap-banner">
+                <span>${escapeHtml(plan.swap_summary || (planData.target === "sona_collab" ? "Chuyển đổi giữa khung Cấp 8 Farm Cảm Hứng và khung Cấp 10 Max Cap Sona" : "Chuyển đổi giữa Khung Mở Khóa và Khung Chốt Đội Hình"))}</span>
+                ${
+                  hasTwoBoards
+                    ? `<div class="unlock-board-toggle" role="group" aria-label="Chuyển đổi giữa đội hình mở khóa và đội hình chốt">
+                        <button type="button" class="chip-btn" data-unlock-phase-plan="${escapeHtml(plan.id)}" data-unlock-phase="unlock" aria-pressed="${activePhase === "unlock" ? "true" : "false"}">${planData.target === "sona_collab" ? "Cấp 8 Farm" : "Khung Mở Khóa"}</button>
+                        <button type="button" class="chip-btn" data-unlock-phase-plan="${escapeHtml(plan.id)}" data-unlock-phase="final" aria-pressed="${activePhase === "final" ? "true" : "false"}">${planData.target === "sona_collab" ? "Cấp 10 Sona" : "Khung Chốt"}</button>
+                      </div>`
+                    : ""
+                }
+              </div>
+            `
+            : "";
+
+        const traitsHtml = normalizeAndSortTraitSummaries(plan.traits || [])
+          .filter((t) => t.active_breakpoint != null || t.style > 0)
+          .slice(0, 8)
+          .map((t) => renderTraitChipHexHtml(t, { compact: true }))
+          .join("");
+
+        const roadmapHtml = (plan.roadmap || []).map((line) => `<li>${escapeHtml(line)}</li>`).join("");
+        const notesHtml = (plan.notes || []).map((line) => `<li>${escapeHtml(line)}</li>`).join("");
+        const isHexOpen = state.expandedUnlockHexIds.has(plan.id);
+        const hexPreviewObj = {
+          champions: shownChamps,
+          core_items: plan.core_items || {},
+          positioning:
+            activePhase === "final" ? plan.positioning || {} : autoPositionClient(shownChamps, new Set(Object.keys(plan.core_items || {}))),
+        };
+        const hexHtml = isHexOpen ? renderStaticHexBoardHtml(hexPreviewObj) : "";
+
+        return `
+          <article class="unlock-plan-card">
+            <div class="unlock-plan-head">
+              <div class="unlock-plan-title-group">
+                <span class="tier-badge ${tierClass(plan.tier)}">${escapeHtml(plan.tier)}</span>
+                <div>
+                  <h3 class="unlock-plan-name">${escapeHtml(plan.name)}</h3>
+                  <span class="panel-meta">${escapeHtml(plan.archetype)} · ${shownChamps.length} tướng</span>
+                </div>
+              </div>
+              <div class="unlock-plan-badges">
+                ${plan.phase_badge ? `<span class="unlock-phase-pill">${escapeHtml(plan.phase_badge)}</span>` : ""}
+                <span class="unlock-balance-pill">${plan.tank_count} Tank · ${plan.carry_count} Dame</span>
+              </div>
+            </div>
+
+            ${nuBoxHtml}
+            ${producerHtml}
+            ${swapOrToggleHtml}
+
+            <div class="emblem-rec-traits">${traitsHtml}</div>
+
+            <div class="emblem-board-strip" aria-label="Danh sách tướng trong ${escapeHtml(plan.name)}">
+              ${unitTilesHtml}
+            </div>
+
+            ${
+              roadmapHtml || notesHtml
+                ? `<ul class="unlock-roadmap-list">${roadmapHtml}${notesHtml}</ul>`
+                : ""
+            }
+
+            <div class="unlock-plan-actions">
+              <button
+                type="button"
+                class="btn btn-sm btn-team-code"
+                data-copy-team-code-raw="${escapeHtml(activeCode)}"
+                data-copy-team-label="${escapeHtml(plan.name)}"
+                aria-label="Sao chép mã Team Planner cho ${escapeHtml(plan.name)}"
+              >
+                Mã Team Planner
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-unlock-hex-toggle="${escapeHtml(plan.id)}"
+                aria-expanded="${isHexOpen ? "true" : "false"}"
+              >
+                ${isHexOpen ? "Ẩn Xếp Bài 4×7" : "Xem Xếp Bài 4×7"}
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                data-unlock-load-board="${escapeHtml(plan.id)}"
+              >
+                Lắp Thử Lên Bàn Cờ
+              </button>
+            </div>
+
+            <div class="emblem-hex-collapse" ${isHexOpen ? "" : "hidden"}>
+              ${hexHtml}
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  // ==========================================================================
+  // Multi-Route Navigation (/tier-list, /emblems, /unlocks, /comp/<id>, /builder, /patch-notes, /pbe, /player)
   // ==========================================================================
   let pendingPlayerRoute = null;
   let pendingEmblemRoute = null;
@@ -12004,6 +13550,31 @@
         emblems: embList,
         level: lvl,
         mode,
+        canonical,
+      };
+    }
+    if (pathOnly === "/unlocks") {
+      const target = (params.get("target") || "smeech").trim().toLowerCase() || "smeech";
+      const groupRaw = Number(params.get("group"));
+      const collabGroupId = Number.isInteger(groupRaw) && groupRaw >= 1 && groupRaw <= 40 ? groupRaw : null;
+      const rawEmbs = (params.get("e") || "").trim();
+      const embList = rawEmbs ? rawEmbs.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      const lvlRaw = Number(params.get("lvl"));
+      const lvl = Number.isInteger(lvlRaw) && lvlRaw >= 8 && lvlRaw <= 10 ? lvlRaw : 9;
+      const qs = new URLSearchParams();
+      if (target !== "smeech") qs.set("target", target);
+      if (target === "sona_collab" && collabGroupId) qs.set("group", String(collabGroupId));
+      if (embList.length) qs.set("e", embList.join(","));
+      if (target === "smeech" && lvl !== 9) qs.set("lvl", String(lvl));
+      const canonical = qs.toString() ? `/unlocks?${qs.toString()}` : "/unlocks";
+      return {
+        name: "unlocks",
+        workspaceCls: "route-unlocks",
+        navRoute: "/unlocks",
+        target,
+        collabGroupId,
+        emblems: embList,
+        level: lvl,
         canonical,
       };
     }
@@ -12123,6 +13694,7 @@
     }
     if (dom.panels.panelTierList) dom.panels.panelTierList.hidden = info.name !== "tier-list";
     if (dom.panels.panelEmblems) dom.panels.panelEmblems.hidden = info.name !== "emblems";
+    if (dom.panels.panelUnlocks) dom.panels.panelUnlocks.hidden = info.name !== "unlocks";
     if (dom.panels.panelCompDetail) dom.panels.panelCompDetail.hidden = info.name !== "comp-detail";
     if (dom.panels.panelChanges) dom.panels.panelChanges.hidden = info.name !== "patch-notes" && info.name !== "pbe";
     if (dom.panels.panelPlayer) dom.panels.panelPlayer.hidden = info.name !== "player";
@@ -12138,11 +13710,13 @@
             ? [dom.panels.panelTierList]
             : info.name === "emblems"
               ? [dom.panels.panelEmblems]
-              : info.name === "comp-detail"
-                ? [dom.panels.panelCompDetail]
-                : info.name === "player"
-                  ? [dom.panels.panelPlayer]
-                  : [dom.panels.panelChanges];
+              : info.name === "unlocks"
+                ? [dom.panels.panelUnlocks]
+                : info.name === "comp-detail"
+                  ? [dom.panels.panelCompDetail]
+                  : info.name === "player"
+                    ? [dom.panels.panelPlayer]
+                    : [dom.panels.panelChanges];
       triggerRouteEnterAnimation(activePanels);
     }
 
@@ -12168,6 +13742,28 @@
         }
       } else {
         renderEmblemAdvisor();
+      }
+    } else if (info.name === "unlocks") {
+      state.routeCompId = null;
+      if (info.target) state.unlockTarget = info.target;
+      if (info.collabGroupId) {
+        state.unlockCollabGroupId = info.collabGroupId;
+        state.unlockCustomCollabMode = false;
+      }
+      if (info.level) state.unlockLevel = info.level;
+      if (state.isLoadingInitial) {
+        pendingUnlockRoute = {
+          target: state.unlockTarget,
+          collabGroupId: info.collabGroupId || null,
+          emblems: info.emblems || [],
+          level: state.unlockLevel,
+        };
+      } else {
+        if (info.emblems && info.emblems.length) {
+          const allInfos = listEmblemInfosClient();
+          state.unlockEmblems = info.emblems.map((ref) => resolveEmblemRefClient(ref, allInfos)?.id).filter(Boolean);
+        }
+        refreshUnlockPlans();
       }
     } else if (info.name === "comp-detail") {
       state.routeCompId = info.compId;
@@ -12261,6 +13857,17 @@
       } else {
         renderEmblemAdvisor();
       }
+    } else if (state.activeRoute === "unlocks") {
+      if (pendingUnlockRoute) {
+        const req = pendingUnlockRoute;
+        pendingUnlockRoute = null;
+        const allInfos = listEmblemInfosClient();
+        state.unlockTarget = req.target || "smeech";
+        if (req.collabGroupId) state.unlockCollabGroupId = req.collabGroupId;
+        state.unlockLevel = req.level || 9;
+        state.unlockEmblems = (req.emblems || []).map((ref) => resolveEmblemRefClient(ref, allInfos)?.id).filter(Boolean);
+      }
+      refreshUnlockPlans();
     } else if (state.activeRoute === "builder") {
       renderHexBoard();
       renderCompsList();
@@ -16920,6 +18527,7 @@
       if (dom.mainWorkspace) dom.mainWorkspace.className = "workspace route-player";
       if (dom.panels.panelTierList) dom.panels.panelTierList.hidden = true;
       if (dom.panels.panelEmblems) dom.panels.panelEmblems.hidden = true;
+      if (dom.panels.panelUnlocks) dom.panels.panelUnlocks.hidden = true;
       if (dom.panels.panelCompDetail) dom.panels.panelCompDetail.hidden = true;
       if (dom.panels.panelChanges) dom.panels.panelChanges.hidden = true;
       if (dom.panels.panelPlayer) dom.panels.panelPlayer.hidden = false;
@@ -17019,6 +18627,13 @@
   }
 
   // Emblem Advisor Event Bindings
+  if (dom.emblemToUnlocksBtn) {
+    dom.emblemToUnlocksBtn.addEventListener("click", () => {
+      state.unlockEmblems = state.selectedEmblems.slice();
+      const qs = state.unlockEmblems.length ? `?e=${encodeURIComponent(state.unlockEmblems.join(","))}` : "";
+      navigateTo(`/unlocks${qs}`);
+    });
+  }
   if (dom.copyEmblemLinkBtn) {
     dom.copyEmblemLinkBtn.addEventListener("click", () => {
       copyCurrentUrlToClipboard("Đã sao chép đường dẫn bộ Ấn tối ưu!");
@@ -17124,6 +18739,168 @@
       }
     });
     dom.emblemResultsList.addEventListener("mouseout", (e) => {
+      const unit = e.target.closest("[data-tooltip-champ], .static-hex-unit[data-champ-id]");
+      if (unit && !unit.contains(e.relatedTarget)) hideChampionTooltip();
+    });
+  }
+
+  // Unlock & Collab Planner Event Bindings (/unlocks)
+  if (dom.copyUnlockLinkBtn) {
+    dom.copyUnlockLinkBtn.addEventListener("click", () => {
+      copyCurrentUrlToClipboard("Đã sao chép đường dẫn bài Mở Khóa!");
+    });
+  }
+  const onUnlockTargetClick = (e) => {
+    const btn = e.target.closest("[data-unlock-target]");
+    if (!btn) return;
+    const nextTarget = btn.dataset.unlockTarget;
+    if (!nextTarget || nextTarget === state.unlockTarget) return;
+    state.unlockTarget = nextTarget;
+    state.expandedUnlockHexIds.clear();
+    syncUnlockRouteUrl();
+    refreshUnlockPlans();
+  };
+  if (dom.unlockTargetsSpecialGrid) dom.unlockTargetsSpecialGrid.addEventListener("click", onUnlockTargetClick);
+  if (dom.unlockTargetsClassicGrid) dom.unlockTargetsClassicGrid.addEventListener("click", onUnlockTargetClick);
+
+  if (dom.collabGroupSearch) {
+    dom.collabGroupSearch.addEventListener("input", () => {
+      state.unlockCollabSearch = dom.collabGroupSearch.value;
+      renderUnlockPlanner();
+    });
+  }
+  if (dom.collabGroupsGrid) {
+    dom.collabGroupsGrid.addEventListener("click", (e) => {
+      const card = e.target.closest("[data-collab-group]");
+      if (!card) return;
+      const gid = Number(card.dataset.collabGroup);
+      if (!Number.isInteger(gid)) return;
+      state.unlockCollabGroupId = state.unlockCollabGroupId === gid ? null : gid;
+      state.unlockCustomCollabMode = false;
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.toggleCustomCollabBtn) {
+    dom.toggleCustomCollabBtn.addEventListener("click", () => {
+      state.unlockCustomCollabMode = !state.unlockCustomCollabMode;
+      renderUnlockPlanner();
+      if (state.unlockCustomCollabMode && state.unlockCustomCollabChamps.length >= 3) {
+        refreshUnlockPlans();
+      } else if (!state.unlockCustomCollabMode) {
+        refreshUnlockPlans();
+      }
+    });
+  }
+  if (dom.clearCollabSelectionBtn) {
+    dom.clearCollabSelectionBtn.addEventListener("click", () => {
+      state.unlockCollabGroupId = null;
+      state.unlockCustomCollabChamps = [];
+      state.unlockCustomCollabMode = false;
+      state.unlockCollabSearch = "";
+      if (dom.collabGroupSearch) dom.collabGroupSearch.value = "";
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.customCollabSearch) {
+    dom.customCollabSearch.addEventListener("input", () => {
+      state.unlockCustomCollabSearch = dom.customCollabSearch.value;
+      renderUnlockPlanner();
+    });
+  }
+  const onCustomCollabToggle = (e) => {
+    const btn = e.target.closest("[data-custom-collab-toggle]");
+    if (!btn) return;
+    const cid = btn.dataset.customCollabToggle;
+    if (!cid) return;
+    const idx = state.unlockCustomCollabChamps.indexOf(cid);
+    if (idx !== -1) {
+      state.unlockCustomCollabChamps.splice(idx, 1);
+    } else if (state.unlockCustomCollabChamps.length < 6) {
+      state.unlockCustomCollabChamps.push(cid);
+    } else {
+      showSyncToast("Nhóm Collab tối đa 6 tướng — hãy bỏ chọn 1 tướng trước.");
+      return;
+    }
+    if (state.unlockCustomCollabChamps.length >= 3) {
+      refreshUnlockPlans();
+    } else {
+      renderUnlockPlanner();
+    }
+  };
+  if (dom.customCollabChampGrid) dom.customCollabChampGrid.addEventListener("click", onCustomCollabToggle);
+  if (dom.customCollabSelectedChips) dom.customCollabSelectedChips.addEventListener("click", onCustomCollabToggle);
+
+  if (dom.unlockLevelSelect) {
+    dom.unlockLevelSelect.addEventListener("change", () => {
+      state.unlockLevel = Math.min(10, Math.max(8, Number(dom.unlockLevelSelect.value) || 9));
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.clearUnlockEmblemsBtn) {
+    dom.clearUnlockEmblemsBtn.addEventListener("click", () => {
+      state.unlockEmblems = [];
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.unlockEmblemChips) {
+    dom.unlockEmblemChips.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-unlock-emblem-toggle]");
+      if (!chip) return;
+      const eid = chip.dataset.unlockEmblemToggle;
+      if (!eid) return;
+      const idx = state.unlockEmblems.indexOf(eid);
+      if (idx !== -1) state.unlockEmblems.splice(idx, 1);
+      else state.unlockEmblems.push(eid);
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.unlockResultsList) {
+    dom.unlockResultsList.addEventListener("click", (e) => {
+      const phaseBtn = e.target.closest("[data-unlock-phase-plan]");
+      if (phaseBtn) {
+        state.unlockPlanBoardView.set(phaseBtn.dataset.unlockPhasePlan, phaseBtn.dataset.unlockPhase || "final");
+        renderUnlockPlanner();
+        return;
+      }
+      const hexBtn = e.target.closest("[data-unlock-hex-toggle]");
+      if (hexBtn) {
+        const pid = hexBtn.dataset.unlockHexToggle;
+        if (state.expandedUnlockHexIds.has(pid)) state.expandedUnlockHexIds.delete(pid);
+        else state.expandedUnlockHexIds.add(pid);
+        renderUnlockPlanner();
+        return;
+      }
+      const loadBtn = e.target.closest("[data-unlock-load-board]");
+      if (loadBtn) {
+        loadUnlockPlanOntoBoard(loadBtn.dataset.unlockLoadBoard);
+        return;
+      }
+      const unitTile = e.target.closest(".emblem-unit-tile[data-champ-id], .static-hex-unit[data-champ-id]");
+      if (unitTile) {
+        openChampionModal(unitTile.dataset.champId, unitTile);
+      }
+    });
+    dom.unlockResultsList.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const unitTile = e.target.closest(".emblem-unit-tile[data-champ-id], .static-hex-unit[data-champ-id]");
+      if (unitTile) {
+        e.preventDefault();
+        openChampionModal(unitTile.dataset.champId, unitTile);
+      }
+    });
+    dom.unlockResultsList.addEventListener("mouseover", (e) => {
+      const unit = e.target.closest("[data-tooltip-champ], .static-hex-unit[data-champ-id]");
+      if (unit) {
+        const cid = unit.dataset.tooltipChamp || unit.dataset.champId;
+        if (cid) showChampionTooltip(cid, unit);
+      }
+    });
+    dom.unlockResultsList.addEventListener("mouseout", (e) => {
       const unit = e.target.closest("[data-tooltip-champ], .static-hex-unit[data-champ-id]");
       if (unit && !unit.contains(e.relatedTarget)) hideChampionTooltip();
     });
