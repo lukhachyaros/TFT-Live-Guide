@@ -6,10 +6,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -24,13 +25,16 @@ from .knowledge_base import (
     build_kb_coaching_tips,
     get_champion_bis_for_player,
 )
+from .live_session import live_session_manager
 from .schemas import (
     CoachingTip,
     Comp,
+    LiveCoachAlert,
     LiveLobbyContestedComp,
     LiveLobbyContestedUnit,
     LiveLobbyPlayer,
     LiveMatchResponse,
+    LiveStageMilestone,
     MatchDetailResponse,
     MatchLobbyParticipant,
     MatchTrait,
@@ -44,10 +48,13 @@ from .schemas import (
     PlaystyleMetric,
     RadarAxisGrade,
     RatingPoint,
+    RiotLiveStanding,
 )
 from .static_data import StaticCatalog
 
 log = logging.getLogger("tft.player")
+
+_VN_TZ = timezone(timedelta(hours=7))
 
 _NEXT_F_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
 _NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
@@ -68,6 +75,28 @@ _RIOT_PUUID_CACHE: dict[tuple[str, str], tuple[float, str, str]] = {}
 _RIOT_PUUID_CACHE_TTL_SEC = 1800.0
 _RIOT_PUUID_CACHE_MAX = 400
 
+# Riot account-v1 ONLY supports americas, asia, and europe (never sea)
+_PLATFORM_TO_ACCOUNT_REGIONAL: dict[str, str] = {
+    "VN2": "asia",
+    "SG2": "asia",
+    "TW2": "asia",
+    "PH2": "asia",
+    "TH2": "asia",
+    "OC1": "asia",
+    "KR": "asia",
+    "JP1": "asia",
+    "NA1": "americas",
+    "BR1": "americas",
+    "LA1": "americas",
+    "LA2": "americas",
+    "EUW1": "europe",
+    "EUN1": "europe",
+    "TR1": "europe",
+    "RU1": "europe",
+    "ME1": "europe",
+}
+
+# Riot tft-match-v1 uses sea for SEA/OCE platforms
 _PLATFORM_TO_REGIONAL: dict[str, str] = {
     "VN2": "sea",
     "SG2": "sea",
@@ -3177,12 +3206,253 @@ async def fetch_metatft_player_by_puuid(
     return None
 
 
+def _build_live_stage_timeline(elapsed_sec: int) -> list[LiveStageMilestone]:
+    """Build estimated TFT Stage/Round milestone track for a live in-progress game."""
+    checkpoints: list[tuple[str, str, str, int]] = [
+        ("1-1", "Mở màn", "pve", 0),
+        ("2-1", "Lõi #1", "augment", 125),
+        ("2-4", "Đi chợ", "carousel", 300),
+        ("3-2", "Lõi #2", "augment", 560),
+        ("3-4", "Đi chợ", "carousel", 690),
+        ("4-2", "Lõi #3", "augment", 940),
+        ("4-4", "Đi chợ", "carousel", 1080),
+        ("5-1", "Late Game", "combat", 1290),
+        ("6-1", "Top 4", "combat", 1620),
+    ]
+    sec = max(0, int(elapsed_sec or 0))
+    current_idx = 0
+    for idx, (_, _, _, t_est) in enumerate(checkpoints):
+        if sec >= t_est:
+            current_idx = idx
+    out: list[LiveStageMilestone] = []
+    for idx, (st, lbl, kind, t_est) in enumerate(checkpoints):
+        st_state = "done" if idx < current_idx else ("current" if idx == current_idx else "upcoming")
+        out.append(
+            LiveStageMilestone(
+                stage=st,
+                label=lbl,
+                kind=kind,  # type: ignore[arg-type]
+                est_seconds=t_est,
+                state=st_state,  # type: ignore[arg-type]
+            )
+        )
+    return out
+
+
+def _format_epoch_ms_vn(epoch_ms: int) -> tuple[str, str]:
+    """Return (ISO-UTC, 'HH:mm:ss · dd/MM' GMT+7 Vietnam time) for a millisecond epoch."""
+    if not epoch_ms or epoch_ms <= 0:
+        return "", ""
+    try:
+        dt_utc = datetime.fromtimestamp(float(epoch_ms) / 1000.0, tz=timezone.utc)
+        iso_utc = dt_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+        vn_str = dt_utc.astimezone(_VN_TZ).strftime("%H:%M:%S · %d/%m")
+        return iso_utc, vn_str
+    except Exception:
+        return "", ""
+
+
+def _build_live_lobby_coach_tips(
+    *,
+    elapsed_sec: int,
+    participants: list[LiveLobbyPlayer],
+    contested_comps: list[LiveLobbyContestedComp],
+    contested_units: list[LiveLobbyContestedUnit],
+) -> list[LiveCoachAlert]:
+    """Generate real-time Set 19 KB tactical tips tailored to the current 8-player lobby & stage."""
+    tips: list[LiveCoachAlert] = []
+    focus = next((p for p in participants if p.is_focused_player), None)
+
+    if contested_comps:
+        top_c = contested_comps[0]
+        tips.append(
+            LiveCoachAlert(
+                severity="warning" if top_c.contesters >= 3 else "tip",
+                category="Tranh bài",
+                title=f"Cảnh báo trùng bài: {top_c.comp_name} ({top_c.contesters} nhà hay đánh)",
+                detail=f"Các nhà cùng thiên hướng: {', '.join(top_c.players)}. Dễ thiếu tướng 4 vàng ở Stage 4 nếu roll chậm.",
+                action="Lên cấp 7–8 sớm hơn 1–2 vòng hoặc chuẩn bị bài Flex không bị tranh để xoay hướng.",
+            )
+        )
+
+    if contested_units:
+        top_u = contested_units[0]
+        tips.append(
+            LiveCoachAlert(
+                severity="tip",
+                category="Bể tướng",
+                title=f"Tướng tủ hot trong phòng: {top_u.champion_name} ({top_u.contesters} nhà)",
+                detail=f"Người chơi hay cầm: {', '.join(top_u.players)}.",
+                action="Theo dõi mốc roll của các nhà này trước vòng 4-1 / 4-2 để tránh kẹt 1★.",
+            )
+        )
+
+    if elapsed_sec < 480:
+        tips.append(
+            LiveCoachAlert(
+                severity="tip",
+                category="Nhịp độ Stage 2",
+                title="Ưu tiên ghép đồ hiệu ứng giữ máu & lợi tức",
+                detail="Mùa 19 đầu trận nên ghép sớm Quỷ Thư Morello, Thú Tượng Thạch Giáp, Cung Xanh hoặc Nỏ Sét — tránh ghép Cuồng Đao/Bùa Đỏ trên Đồ Tể.",
+                action="Không mở khóa tướng kích hệ sớm nếu chưa bỏ vào sân ngay để tránh loãng bể tướng và hụt lợi tức.",
+            )
+        )
+    elif elapsed_sec < 920:
+        tips.append(
+            LiveCoachAlert(
+                severity="tip",
+                category="Nhịp độ Stage 3",
+                title="Chuẩn bị mốc Lõi #2 (3-2) & nhịp lên cấp 7/8",
+                detail="Nếu đang chuỗi thắng dài hoặc dư tiền 8-Bit, có thể đột phá cấp 7 ở 3-3/3-5 để mở khóa 4 vàng sớm và đè máu lobby.",
+                action="Giữ dàn tank Flex đa dụng (Amumu, K'Sante, Garen, Alistar, Rell) để xoay mượt sang bài 4–5 vàng.",
+            )
+        )
+    else:
+        tips.append(
+            LiveCoachAlert(
+                severity="tip",
+                category="Late Game",
+                title="Scout xếp bài khắc chế & hoàn thiện đồ cắt hồi máu",
+                detail="Cuối trận Mùa 19 nhớ kiểm tra góc xếp Alistar (A2/A6), Janna (C2/C6), Locke (A3/A5) và tránh xếp solo tank nếu gặp Viego/Smeech.",
+                action="Đảm bảo có Quỷ Thư / Bùa Đỏ cắt hồi máu dàn tank Vương Miện Hoàng Gia và giữ vị trí chủ lực an toàn.",
+            )
+        )
+
+    if focus and focus.predicted_win_chance is not None:
+        tips.append(
+            LiveCoachAlert(
+                severity="strength" if (focus.projected_rank or 8) <= 3 else "tip",
+                category="Dự đoán phòng",
+                title=f"Dự phóng phong độ: Hạng #{focus.projected_rank or '?'} · Top 1 ~{focus.predicted_win_chance:.1f}%",
+                detail=f"Tính dựa trên phong độ 15 trận gần nhất của cả 8 nhà trong phòng (TB {focus.avg_placement if focus.avg_placement is not None else '?'}, Top 4 {focus.top4_rate if focus.top4_rate is not None else '?'}%).",
+                action="Mở rộng lợi thế bằng cách giữ máu tốt Stage 2–3 và chọn Lõi giao tranh ở 4-2.",
+            )
+        )
+    return tips[:4]
+
+
+async def _fetch_riot_live_standing(
+    riot_client: httpx.AsyncClient,
+    platform: str,
+    riot_puuid: str,
+) -> RiotLiveStanding | None:
+    """Fetch official Riot tft-league-v1 + latest tft-match-v1 recency directly using RIOT_API_KEY."""
+    if not riot_puuid:
+        return None
+    q_puuid = quote(riot_puuid, safe="")
+    match_regional = _PLATFORM_TO_REGIONAL.get(platform, "sea")
+    league_url = f"https://{platform.lower()}.api.riotgames.com/tft/league/v1/by-puuid/{q_puuid}"
+    match_ids_url = f"https://{match_regional}.api.riotgames.com/tft/match/v1/matches/by-puuid/{q_puuid}/ids?count=1"
+
+    try:
+        league_resp, ids_resp = await asyncio.gather(
+            riot_client.get(league_url),
+            riot_client.get(match_ids_url),
+            return_exceptions=True,
+        )
+    except Exception:
+        return None
+
+    tier = ""
+    division = ""
+    lp = 0
+    wins = 0
+    losses = 0
+    hot_streak = False
+    if isinstance(league_resp, httpx.Response) and league_resp.status_code == 200:
+        try:
+            entries = league_resp.json()
+            if isinstance(entries, list):
+                ranked_entry = next(
+                    (e for e in entries if isinstance(e, dict) and e.get("queueType") == "RANKED_TFT"),
+                    entries[0] if entries and isinstance(entries[0], dict) else None,
+                )
+                if ranked_entry:
+                    tier = str(ranked_entry.get("tier") or "").upper()
+                    division = str(ranked_entry.get("rank") or "")
+                    lp = int(ranked_entry.get("leaguePoints") or 0)
+                    wins = int(ranked_entry.get("wins") or 0)
+                    losses = int(ranked_entry.get("losses") or 0)
+                    hot_streak = bool(ranked_entry.get("hotStreak"))
+        except Exception:
+            pass
+
+    last_match_id = ""
+    last_ended_iso = ""
+    mins_ago: int | None = None
+    if isinstance(ids_resp, httpx.Response) and ids_resp.status_code == 200:
+        try:
+            ids_data = ids_resp.json()
+            if isinstance(ids_data, list) and ids_data:
+                last_match_id = str(ids_data[0] or "").strip()
+        except Exception:
+            pass
+
+    if last_match_id:
+        try:
+            m_resp = await riot_client.get(
+                f"https://{match_regional}.api.riotgames.com/tft/match/v1/matches/{quote(last_match_id, safe='')}"
+            )
+            if m_resp.status_code == 200:
+                info = (m_resp.json() or {}).get("info") or {}
+                g_ms = int(info.get("game_datetime") or 0)
+                g_len_sec = float(info.get("game_length") or 0.0)
+                if g_ms > 0:
+                    end_sec = (g_ms / 1000.0) + max(0.0, g_len_sec)
+                    last_ended_iso = (
+                        datetime.fromtimestamp(end_sec, tz=timezone.utc)
+                        .isoformat(timespec="seconds")
+                        .replace("+00:00", "Z")
+                    )
+                    mins_ago = max(0, int(round((time.time() - end_sec) / 60.0)))
+        except Exception:
+            pass
+
+    total_games = wins + losses
+    win_rate = round((wins / total_games) * 100.0, 1) if total_games > 0 else 0.0
+    tier_vi = _TIER_TIERS_VI.get(tier, tier.title()) if tier else ""
+    if tier in {"MASTER", "GRANDMASTER", "CHALLENGER"}:
+        rank_label = f"{tier_vi} · {lp} LP"
+    elif tier_vi:
+        rank_label = f"{tier_vi} {division} · {lp} LP".strip()
+    else:
+        rank_label = ""
+
+    activity_hint = ""
+    if mins_ago is not None:
+        if mins_ago <= 15:
+            activity_hint = f"Vừa xong ván {mins_ago} phút trước — rất có thể đang online / tìm trận mới"
+        elif mins_ago <= 45:
+            activity_hint = f"Hoạt động gần đây ({mins_ago} phút trước)"
+        elif mins_ago < 1440:
+            activity_hint = f"Ván gần nhất cách đây {mins_ago // 60} giờ"
+        else:
+            activity_hint = f"Ván gần nhất cách đây {mins_ago // 1440} ngày"
+
+    if not rank_label and not last_match_id:
+        return None
+    return RiotLiveStanding(
+        tier=tier,
+        division=division,
+        rank_label=rank_label,
+        lp=lp,
+        wins=wins,
+        losses=losses,
+        win_rate=win_rate,
+        hot_streak=hot_streak,
+        last_match_id=last_match_id,
+        last_match_ended_at=last_ended_iso,
+        last_match_minutes_ago=mins_ago,
+        activity_hint=activity_hint,
+    )
+
+
 def _summarize_mt_profile_for_live(
     mt_payload: dict[str, Any] | None,
     comps: list[Comp],
     catalog: StaticCatalog,
 ) -> dict[str, Any]:
-    """Extract rank, recent placement, likely comps, and favorite carries from a MetaTFT profile."""
+    """Extract rank, recent placement, win rate, likely comps, preferred items/augments, and carries."""
     if not isinstance(mt_payload, dict):
         return {}
 
@@ -3198,6 +3468,8 @@ def _summarize_mt_profile_for_live(
     comp_counter: Counter[str] = Counter()
     comp_id_by_name: dict[str, tuple[str, str]] = {}
     unit_counter: Counter[str] = Counter()
+    item_counter: Counter[str] = Counter()
+    aug_counter: Counter[str] = Counter()
 
     comp_unit_sets = [
         (c, {catalog.resolve_champion(cid).id if catalog.resolve_champion(cid) else cid for cid in c.champions})
@@ -3210,6 +3482,13 @@ def _summarize_mt_profile_for_live(
             placements.append(pl)
         summary = m.get("summary") if isinstance(m.get("summary"), dict) else {}
         unit_ids: list[str] = []
+        for raw_aug in summary.get("augments") or []:
+            if not raw_aug:
+                continue
+            aug = catalog.augments.get(str(raw_aug))
+            aug_label = (aug.name_vi or aug.name) if aug else str(raw_aug).split("_")[-1]
+            if aug_label:
+                aug_counter[aug_label] += 1
         for u in summary.get("units") or []:
             if not isinstance(u, dict):
                 continue
@@ -3218,7 +3497,12 @@ def _summarize_mt_profile_for_live(
             if not ch:
                 continue
             unit_ids.append(ch.id)
-            item_cnt = len(u.get("itemNames") or [])
+            raw_items = u.get("itemNames") or []
+            for raw_it in raw_items:
+                it = catalog.resolve_item(str(raw_it))
+                if it and (it.components or it.category in {"emblem", "artifact", "radiant"}):
+                    item_counter[it.name_vi or it.name] += 1
+            item_cnt = len(raw_items)
             if item_cnt >= 2 or ch.cost >= 4:
                 unit_counter[ch.id] += 2 if item_cnt >= 2 else 1
         if unit_ids:
@@ -3237,6 +3521,7 @@ def _summarize_mt_profile_for_live(
     recent_games = len(placements)
     avg_pl = round(sum(placements) / recent_games, 2) if recent_games else None
     top4_rate = round(sum(1 for x in placements if x <= 4) / recent_games * 100.0, 1) if recent_games else None
+    win_rate = round(sum(1 for x in placements if x == 1) / recent_games * 100.0, 1) if recent_games else None
 
     top_comps = comp_counter.most_common(2)
     likely_comps = [name for name, _ in top_comps]
@@ -3274,9 +3559,13 @@ def _summarize_mt_profile_for_live(
         "raw_rating": raw_rating,
         "avg_placement": avg_pl,
         "top4_rate": top4_rate,
+        "win_rate": win_rate,
         "recent_games": recent_games,
+        "recent_placements": placements[:5],
         "playstyle_badge": playstyle_badge,
         "likely_comps": likely_comps,
+        "preferred_items": [name for name, _ in item_counter.most_common(3)],
+        "preferred_augments": [name for name, _ in aug_counter.most_common(3)],
         "comp_id_by_name": comp_id_by_name,
         "favorite_units": fav_units,
     }
@@ -3293,6 +3582,9 @@ def build_live_match_response(
     focus_riot_id: str = "",
     focus_puuid: str = "",
     now_epoch_sec: float | None = None,
+    riot_standing: RiotLiveStanding | None = None,
+    telemetry_room_code: str = "",
+    telemetry_phase: str = "",
 ) -> LiveMatchResponse:
     """Transform a Riot spectator-tft-v5 ActiveGame payload + opponent summaries into LiveMatchResponse."""
     now_ts = float(now_epoch_sec if now_epoch_sec is not None else time.time())
@@ -3304,6 +3596,10 @@ def build_live_match_response(
         if calc > 0:
             elapsed_sec = max(elapsed_sec, calc)
     elapsed_sec = max(0, elapsed_sec)
+    started_iso, started_vn = _format_epoch_ms_vn(game_start_ms)
+
+    observers = active_game.get("observers") if isinstance(active_game.get("observers"), dict) else {}
+    enc_key = str(observers.get("encryptionKey") or "").strip()
 
     q_id = int(active_game.get("gameQueueConfigId") or 1100)
     queue_name = _QUEUE_ID_LABELS.get(q_id, "Đấu Trường Chân Lý")
@@ -3311,6 +3607,7 @@ def build_live_match_response(
     focus_puuid_clean = (focus_puuid or "").strip()
 
     participants_out: list[LiveLobbyPlayer] = []
+    strength_scores: list[float] = []
     comp_players: dict[str, list[str]] = {}
     comp_meta: dict[str, tuple[str, str]] = {}
     unit_players: dict[str, list[str]] = {}
@@ -3348,8 +3645,9 @@ def build_live_match_response(
             or participant_profiles.get(full_rid)
         )
         summary = _summarize_mt_profile_for_live(mt_prof, comps, catalog)
-        if summary.get("rating_numeric") is not None and summary.get("raw_rating"):
-            ratings_for_avg.append((int(summary["rating_numeric"]), str(summary["raw_rating"])))
+        rating_num = summary.get("rating_numeric")
+        if rating_num is not None and summary.get("raw_rating"):
+            ratings_for_avg.append((int(rating_num), str(summary["raw_rating"])))
 
         likely_comps = list(summary.get("likely_comps") or [])
         for cname in likely_comps:
@@ -3361,6 +3659,13 @@ def build_live_match_response(
         for fu in fav_units:
             unit_players.setdefault(fu.id, []).append(g_name)
             unit_meta[fu.id] = fu
+
+        # Composite lobby strength score for transparent win/top4 projection
+        avg_pl_val = float(summary["avg_placement"]) if summary.get("avg_placement") is not None else 4.5
+        wr_val = float(summary["win_rate"]) if summary.get("win_rate") is not None else 12.5
+        r_bonus = ((int(rating_num) - 1800) / 700.0) if rating_num is not None else 0.0
+        strength = (4.5 - avg_pl_val) * 0.72 + ((wr_val - 12.5) / 25.0) * 0.35 + r_bonus * 0.4
+        strength_scores.append(strength)
 
         participants_out.append(
             LiveLobbyPlayer(
@@ -3378,14 +3683,38 @@ def build_live_match_response(
                 rank_tier=str(summary.get("rank_tier") or ""),
                 avg_placement=summary.get("avg_placement"),
                 top4_rate=summary.get("top4_rate"),
+                win_rate=summary.get("win_rate"),
                 recent_games=int(summary.get("recent_games") or 0),
+                recent_placements=list(summary.get("recent_placements") or []),
                 playstyle_badge="Streamer Mode" if is_streamer else str(summary.get("playstyle_badge") or ""),
                 likely_comps=likely_comps,
+                preferred_items=list(summary.get("preferred_items") or []),
+                preferred_augments=list(summary.get("preferred_augments") or []),
                 favorite_units=fav_units,
             )
         )
 
-    participants_out.sort(key=lambda p: (0 if p.is_focused_player else 1, p.avg_placement if p.avg_placement is not None else 9.0, p.game_name.lower()))
+    # Softmax normalize predicted Win Rate (sums to 100%) and Top-4 probability across the lobby
+    if participants_out:
+        max_s = max(strength_scores) if strength_scores else 0.0
+        exps = [math.exp(max(-4.0, min(4.0, s - max_s))) for s in strength_scores]
+        sum_exp = sum(exps) or 1.0
+        ranked_indices = sorted(range(len(participants_out)), key=lambda idx: -strength_scores[idx])
+        proj_rank_by_idx = {idx: rank + 1 for rank, idx in enumerate(ranked_indices)}
+        for idx, p_obj in enumerate(participants_out):
+            w_pct = round((exps[idx] / sum_exp) * 100.0, 1)
+            t4_pct = round(max(12.0, min(88.0, 50.0 + strength_scores[idx] * 22.0)), 1)
+            p_obj.predicted_win_chance = w_pct
+            p_obj.predicted_top4_chance = t4_pct
+            p_obj.projected_rank = proj_rank_by_idx[idx]
+
+    participants_out.sort(
+        key=lambda p: (
+            0 if p.is_focused_player else 1,
+            p.projected_rank if p.projected_rank is not None else 9,
+            p.game_name.lower(),
+        )
+    )
 
     lobby_avg_rating = ""
     if ratings_for_avg:
@@ -3418,9 +3747,19 @@ def build_live_match_response(
         if len(names) >= 2
     ][:6]
 
+    stage_timeline = _build_live_stage_timeline(elapsed_sec)
+    lobby_coach_tips = _build_live_lobby_coach_tips(
+        elapsed_sec=elapsed_sec,
+        participants=participants_out,
+        contested_comps=contested_comps,
+        contested_units=contested_units,
+    )
+
     return LiveMatchResponse(
         status="in_game",
         in_game=True,
+        online_status="in_game",
+        online_label="ONLINE · ĐANG TRONG TRẬN",
         riot_api_configured=True,
         checked_at=_utc_iso_now(),
         region=region,
@@ -3431,16 +3770,24 @@ def build_live_match_response(
         queue_id=q_id,
         queue_name=queue_name,
         game_start_time=game_start_ms,
+        started_at_iso=started_iso,
+        started_at_vn=started_vn,
         elapsed_seconds=elapsed_sec,
         elapsed_label=_format_duration_mmss(elapsed_sec),
         estimated_stage=estimate_tft_stage(elapsed_sec),
         lobby_avg_rating=lobby_avg_rating,
+        spectator_encryption_key=enc_key,
+        stage_timeline=stage_timeline,
+        lobby_coach_tips=lobby_coach_tips,
+        riot_standing=riot_standing,
+        telemetry_room_code=telemetry_room_code,
+        telemetry_phase=telemetry_phase,
         participants=participants_out,
         contested_comps=contested_comps,
         contested_units=contested_units,
         note=(
-            "Dữ liệu Live Lobby từ Riot Spectator v5 kết hợp bài tủ 15 trận gần nhất. "
-            "Riot khóa tọa độ bàn cờ và cửa hàng trong lúc trận đang diễn ra; bàn cờ 4×7 đầy đủ 8 nhà sẽ tự động cập nhật ngay khi ván kết thúc."
+            "Trận đấu đang diễn ra trực tiếp qua Riot Spectator v5. "
+            "Riot khóa số vàng/lõi/bàn cờ giữa trận từ xa để chống gian lận — hãy kết nối Phòng Live Telemetry (PC Companion) để xem trực tiếp từng vòng đấu, vàng, 3 lõi, đồ và xếp bài 4×7 theo thời gian thực."
         ),
     )
 
@@ -3466,6 +3813,24 @@ def _cache_riot_puuid(
     _RIOT_PUUID_CACHE[cache_key] = (now_mono, key_fp, riot_puuid)
 
 
+def _online_status_from_signals(
+    telemetry_phase: str,
+    standing: RiotLiveStanding | None,
+) -> tuple[str, str]:
+    """Resolve honest online status + Vietnamese label from Live Telemetry Room & Riot recency."""
+    if telemetry_phase in ("in_game", "loading"):
+        return "in_game", "ONLINE · ĐANG TRONG TRẬN (Live Telemetry)"
+    if telemetry_phase == "spectating":
+        return "spectating", "ONLINE · ĐANG THEO DÕI TRẬN (Live Telemetry)"
+    if telemetry_phase == "matchmaking":
+        return "matchmaking", "ONLINE · ĐANG TÌM TRẬN"
+    if telemetry_phase == "lobby":
+        return "in_lobby", "ONLINE · ĐANG Ở SẢNH CHỜ"
+    if standing and standing.last_match_minutes_ago is not None and standing.last_match_minutes_ago <= 25:
+        return "recently_active", f"HOẠT ĐỘNG GẦN ĐÂY · Vừa xong ván {standing.last_match_minutes_ago} phút trước"
+    return "offline_or_unknown", "CHƯA VÀO TRẬN (Riot ẩn trạng thái online ngoài sảnh chờ)"
+
+
 async def fetch_live_match_scout(
     riot_id: str,
     region: str,
@@ -3476,8 +3841,8 @@ async def fetch_live_match_scout(
     refresh: bool = False,
     settings: Settings | None = None,
 ) -> LiveMatchResponse:
-    """Check if a player is currently in an active TFT match via Riot spectator-tft-v5 and scout their lobby."""
-    _ = puuid  # Never feed third-party MetaTFT/OP.GG PUUIDs (encrypted per API key) to Riot spectator-tft-v5
+    """Check if a player is currently in an active TFT match via Riot API + active Live Telemetry Room."""
+    _ = puuid  # Never feed third-party PUUIDs (encrypted per API key) to Riot spectator-tft-v5
     cfg = settings or get_settings()
     raw_reg_norm = normalize_region(region)
     region_was_auto = raw_reg_norm == "auto"
@@ -3486,19 +3851,29 @@ async def fetch_live_match_scout(
     clean_rid = (riot_id or "").strip()
     name, tag = parse_riot_id(clean_rid)
 
+    # Check if this player already has an active Live Telemetry Room streaming from PC Companion!
+    active_room = await live_session_manager.find_by_riot_id(clean_rid)
+    tel_code = active_room.room_code if active_room else ""
+    tel_phase = active_room.client_phase if active_room else ""
+
     if not cfg.riot_api_key:
+        online_st, online_lbl = _online_status_from_signals(tel_phase, None)
         return LiveMatchResponse(
             status="riot_key_required",
-            in_game=False,
+            in_game=tel_phase in ("in_game", "loading"),
+            online_status=online_st,  # type: ignore[arg-type]
+            online_label=online_lbl,
             riot_api_configured=False,
             checked_at=_utc_iso_now(),
             region=reg_norm,
             platform=platform,
             riot_id=clean_rid,
             puuid="",
+            telemetry_room_code=tel_code,
+            telemetry_phase=tel_phase,
             note=(
-                "Backend chưa cấu hình RIOT_API_KEY để gọi Riot Spectator v5. "
-                "Bạn vẫn có thể bật Theo dõi trận tự động và mở Trình xem Bàn Cờ 4×7 đủ 8 nhà ngay bên dưới."
+                "Backend chưa cấu hình RIOT_API_KEY để kiểm tra trực tiếp qua Riot Spectator v5. "
+                "Bạn vẫn có thể mở Phòng Live Telemetry (PC Companion) để chiếu trực tiếp từng vòng đấu ngay bây giờ."
             ),
         )
 
@@ -3522,28 +3897,42 @@ async def fetch_live_match_scout(
             if region_was_auto:
                 reg_norm = REGION_MAP[primary.region.strip().lower()][0]
                 _, platform = REGION_MAP[reg_norm]
+            if not active_room:
+                active_room = await live_session_manager.find_by_riot_id(clean_rid)
+                tel_code = active_room.room_code if active_room else ""
+                tel_phase = active_room.client_phase if active_room else ""
 
     if not tag:
+        online_st, online_lbl = _online_status_from_signals(tel_phase, None)
         return LiveMatchResponse(
             status="unavailable",
-            in_game=False,
+            in_game=tel_phase in ("in_game", "loading"),
+            online_status=online_st,  # type: ignore[arg-type]
+            online_label=online_lbl,
             riot_api_configured=True,
             checked_at=_utc_iso_now(),
             region=reg_norm,
             platform=platform,
             riot_id=clean_rid,
+            telemetry_room_code=tel_code,
+            telemetry_phase=tel_phase,
             note=f"Không tìm thấy #Tag cho '{name}' để tra cứu Riot account-v1.",
         )
 
     canonical_rid = f"{name}#{tag}"
+    if not active_room:
+        active_room = await live_session_manager.find_by_riot_id(canonical_rid)
+        tel_code = active_room.room_code if active_room else ""
+        tel_phase = active_room.client_phase if active_room else ""
+
     cache_key = f"{platform}:{canonical_rid.lower()}"
     now_mono = time.monotonic()
-    if not refresh:
+    if not refresh and not tel_code:
         cached = _LIVE_MATCH_CACHE.get(cache_key)
         if cached and (now_mono - cached[0]) < cfg.live_match_cache_ttl_seconds:
             return cached[1]
 
-    # Step 1: ALWAYS resolve PUUID via Riot account-v1 using RIOT_API_KEY (with bounded cache)
+    # Step 1: ALWAYS resolve PUUID via Riot account-v1 on asia/americas/europe (NEVER sea)
     key_fp = hashlib.sha256(cfg.riot_api_key.encode("utf-8")).hexdigest()[:12]
     puuid_cache_key = (platform, canonical_rid.lower())
     riot_puuid = ""
@@ -3556,29 +3945,35 @@ async def fetch_live_match_scout(
         riot_puuid = cached_puuid[2]
 
     riot_headers = {"X-Riot-Token": cfg.riot_api_key, "Accept": "application/json"}
+    riot_standing: RiotLiveStanding | None = None
     async with httpx.AsyncClient(
         timeout=min(cfg.source_timeout_seconds, 10.0),
         headers=riot_headers,
         transport=make_async_transport(),
     ) as riot_client:
         if not riot_puuid:
-            regional_host = _PLATFORM_TO_REGIONAL.get(platform, "sea")
+            account_regional = _PLATFORM_TO_ACCOUNT_REGIONAL.get(platform, "asia")
             acc_url = (
-                f"https://{regional_host}.api.riotgames.com/riot/account/v1/accounts/"
+                f"https://{account_regional}.api.riotgames.com/riot/account/v1/accounts/"
                 f"by-riot-id/{quote(name, safe='')}/{quote(tag, safe='')}"
             )
             try:
                 acc_resp = await riot_client.get(acc_url)
             except Exception as exc:
                 log.warning("riot account-v1 lookup failed", extra={"error": str(exc)})
+                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=False,
+                    in_game=tel_phase in ("in_game", "loading"),
+                    online_status=online_st,  # type: ignore[arg-type]
+                    online_label=online_lbl,
                     riot_api_configured=True,
                     checked_at=_utc_iso_now(),
                     region=reg_norm,
                     platform=platform,
                     riot_id=canonical_rid,
+                    telemetry_room_code=tel_code,
+                    telemetry_phase=tel_phase,
                     note="Không thể kết nối Riot account-v1 để xác thực Riot ID lúc này.",
                 )
 
@@ -3588,82 +3983,122 @@ async def fetch_live_match_scout(
                 if riot_puuid:
                     _cache_riot_puuid(puuid_cache_key, now_mono, key_fp, riot_puuid)
             elif acc_resp.status_code in (401, 403):
+                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=False,
+                    in_game=tel_phase in ("in_game", "loading"),
+                    online_status=online_st,  # type: ignore[arg-type]
+                    online_label=online_lbl,
                     riot_api_configured=True,
                     checked_at=_utc_iso_now(),
                     region=reg_norm,
                     platform=platform,
                     riot_id=canonical_rid,
-                    note="RIOT_API_KEY đã hết hạn hoặc không có quyền truy cập Riot API.",
+                    telemetry_room_code=tel_code,
+                    telemetry_phase=tel_phase,
+                    note="RIOT_API_KEY đã hết hạn (Development Key hết hạn sau 24h) hoặc không hợp lệ.",
                 )
             elif acc_resp.status_code == 404:
+                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=False,
+                    in_game=tel_phase in ("in_game", "loading"),
+                    online_status=online_st,  # type: ignore[arg-type]
+                    online_label=online_lbl,
                     riot_api_configured=True,
                     checked_at=_utc_iso_now(),
                     region=reg_norm,
                     platform=platform,
                     riot_id=canonical_rid,
+                    telemetry_room_code=tel_code,
+                    telemetry_phase=tel_phase,
                     note=f"Không tìm thấy Riot ID '{canonical_rid}' trên máy chủ Riot.",
                 )
             elif acc_resp.status_code == 429:
+                online_st, online_lbl = _online_status_from_signals(tel_phase, None)
                 return LiveMatchResponse(
                     status="unavailable",
-                    in_game=False,
+                    in_game=tel_phase in ("in_game", "loading"),
+                    online_status=online_st,  # type: ignore[arg-type]
+                    online_label=online_lbl,
                     riot_api_configured=True,
                     checked_at=_utc_iso_now(),
                     region=reg_norm,
                     platform=platform,
                     riot_id=canonical_rid,
+                    telemetry_room_code=tel_code,
+                    telemetry_phase=tel_phase,
                     note="Riot API đang giới hạn tần suất (HTTP 429). Vui lòng thử lại sau vài giây.",
                 )
 
         if not riot_puuid:
+            online_st, online_lbl = _online_status_from_signals(tel_phase, None)
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=False,
+                in_game=tel_phase in ("in_game", "loading"),
+                online_status=online_st,  # type: ignore[arg-type]
+                online_label=online_lbl,
                 riot_api_configured=True,
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
                 riot_id=canonical_rid,
+                telemetry_room_code=tel_code,
+                telemetry_phase=tel_phase,
                 note="Không xác định được mã định danh PUUID để kiểm tra trận đang diễn ra.",
             )
 
-        # Step 2: Query Riot spectator-tft-v5 active-games endpoint using the RIOT_API_KEY-scoped PUUID
+        # Step 2: Concurrently query Riot spectator-tft-v5 AND official Riot tft-league/match standing
         spec_url = (
             f"https://{platform.lower()}.api.riotgames.com/lol/spectator/tft/v5/"
             f"active-games/by-puuid/{quote(riot_puuid, safe='')}"
         )
-        try:
-            spec_resp = await riot_client.get(spec_url)
-        except Exception as exc:
-            log.warning("riot spectator-tft-v5 request error", extra={"platform": platform, "error": str(exc)})
+        spec_res, standing_res = await asyncio.gather(
+            riot_client.get(spec_url),
+            _fetch_riot_live_standing(riot_client, platform, riot_puuid),
+            return_exceptions=True,
+        )
+        if isinstance(standing_res, RiotLiveStanding):
+            riot_standing = standing_res
+
+        if isinstance(spec_res, Exception):
+            log.warning("riot spectator-tft-v5 request error", extra={"platform": platform, "error": str(spec_res)})
+            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=False,
+                in_game=tel_phase in ("in_game", "loading"),
+                online_status=online_st,  # type: ignore[arg-type]
+                online_label=online_lbl,
                 riot_api_configured=True,
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
                 riot_id=canonical_rid,
                 puuid=riot_puuid,
+                riot_standing=riot_standing,
+                telemetry_room_code=tel_code,
+                telemetry_phase=tel_phase,
                 note="Không thể kết nối Riot Spectator API lúc này.",
             )
 
+        spec_resp = spec_res
+
         if spec_resp.status_code == 404:
+            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
             res = LiveMatchResponse(
                 status="not_in_game",
-                in_game=False,
+                in_game=tel_phase in ("in_game", "loading"),
+                online_status=online_st,  # type: ignore[arg-type]
+                online_label=online_lbl,
                 riot_api_configured=True,
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
                 riot_id=canonical_rid,
                 puuid=riot_puuid,
+                riot_standing=riot_standing,
+                telemetry_room_code=tel_code,
+                telemetry_phase=tel_phase,
                 note="Người chơi hiện không ở trong trận Đấu Trường Chân Lý nào.",
             )
             _cache_live_match_result(cache_key, now_mono, res)
@@ -3671,47 +4106,71 @@ async def fetch_live_match_scout(
 
         if spec_resp.status_code == 400:
             _RIOT_PUUID_CACHE.pop(puuid_cache_key, None)
+            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=False,
+                in_game=tel_phase in ("in_game", "loading"),
+                online_status=online_st,  # type: ignore[arg-type]
+                online_label=online_lbl,
                 riot_api_configured=True,
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
                 riot_id=canonical_rid,
                 puuid=riot_puuid,
+                riot_standing=riot_standing,
+                telemetry_room_code=tel_code,
+                telemetry_phase=tel_phase,
                 note="Riot Spectator API từ chối PUUID (HTTP 400). Vui lòng thử kiểm tra lại.",
             )
 
         if spec_resp.status_code in (401, 403):
-            return LiveMatchResponse(
-                status="unavailable",
-                in_game=False,
+            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
+            res = LiveMatchResponse(
+                status="dev_key_limited",
+                in_game=tel_phase in ("in_game", "loading"),
+                online_status=online_st,  # type: ignore[arg-type]
+                online_label=online_lbl,
                 riot_api_configured=True,
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
                 riot_id=canonical_rid,
                 puuid=riot_puuid,
-                note="RIOT_API_KEY đã hết hạn hoặc không có quyền truy cập spectator-tft-v5.",
+                riot_standing=riot_standing,
+                telemetry_room_code=tel_code,
+                telemetry_phase=tel_phase,
+                note=(
+                    "Đã xác thực Riot API chính thức (đọc trực tiếp Rank/LP, Win Rate & trận vừa kết thúc). "
+                    "Quyền check 'Đang trong trận' từ xa (spectator-tft-v5) đang chờ Riot duyệt Production Key — "
+                    "hiện tại bạn có thể mở Phòng Live Telemetry + PC Companion để chiếu trực tiếp từng vòng đấu ngay lập tức."
+                ),
             )
+            _cache_live_match_result(cache_key, now_mono, res)
+            return res
 
         if spec_resp.status_code != 200:
+            online_st, online_lbl = _online_status_from_signals(tel_phase, riot_standing)
             return LiveMatchResponse(
                 status="unavailable",
-                in_game=False,
+                in_game=tel_phase in ("in_game", "loading"),
+                online_status=online_st,  # type: ignore[arg-type]
+                online_label=online_lbl,
                 riot_api_configured=True,
                 checked_at=_utc_iso_now(),
                 region=reg_norm,
                 platform=platform,
                 riot_id=canonical_rid,
                 puuid=riot_puuid,
+                riot_standing=riot_standing,
+                telemetry_room_code=tel_code,
+                telemetry_phase=tel_phase,
                 note=f"Riot Spectator API tạm thời phản hồi HTTP {spec_resp.status_code}.",
             )
 
         active_game = spec_resp.json()
 
-    # Step 3: Enrich live lobby participants concurrently via MetaTFT lookup_by_riotid (not key-scoped PUUID)
+    # Step 3: Enrich live lobby participants concurrently via lookup_by_riotid (not key-scoped PUUID)
     opp_targets: list[tuple[str, str, str, str]] = []
     for rp in (active_game.get("participants") or [])[:8]:
         if not isinstance(rp, dict):
@@ -3754,6 +4213,9 @@ async def fetch_live_match_scout(
         platform=platform,
         focus_riot_id=canonical_rid,
         focus_puuid=riot_puuid,
+        riot_standing=riot_standing,
+        telemetry_room_code=tel_code,
+        telemetry_phase=tel_phase,
     )
     _cache_live_match_result(cache_key, now_mono, result)
     return result

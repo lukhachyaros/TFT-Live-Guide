@@ -164,6 +164,16 @@
       >
         <span>Tra Cứu Acc</span>
       </a>
+      <a
+        href="./live"
+        class="view-tab-btn view-tab-live"
+        id="navLinkLive"
+        data-route="/live"
+        aria-label="Mở phòng Xem Trực Tiếp trận đấu theo thời gian thực và AI chỉ lỗi từng vòng"
+      >
+        <span class="nav-live-dot" aria-hidden="true"></span>
+        <span>Xem Trực Tiếp</span>
+      </a>
       <span class="nav-tab-indicator" id="navTabIndicator" aria-hidden="true"></span>
     </div>
 
@@ -229,6 +239,7 @@
     <a href="./patch-notes" class="mobile-route-link" data-route="/patch-notes">Patch</a>
     <a href="./pbe" class="mobile-route-link" data-route="/pbe">PBE</a>
     <a href="./player" class="mobile-route-link" data-route="/player">Acc</a>
+    <a href="./live" class="mobile-route-link" data-route="/live">Trực Tiếp</a>
   </nav>
 
   <div class="pbe-mode-banner" id="pbeActiveBanner" role="status" aria-live="polite" hidden>
@@ -1322,6 +1333,103 @@
           <div class="coach-card player-matches-full" id="playerMatchesCard"></div>
         </div>
       </section>
+    </section>
+
+    <!-- Routes /live & /live/<ROOM_CODE>: Real-Time Live Match Broadcast & AI Live Coach -->
+    <section
+      id="panelLive"
+      class="panel panel-live"
+      aria-label="Phòng Xem Trực Tiếp Trận Đấu Thời Gian Thực và AI Chỉ Lỗi Từng Vòng"
+      hidden
+    >
+      <div class="live-hub-hero">
+        <div class="live-hub-hero-copy">
+          <div class="live-hub-eyebrow">
+            <span class="live-pulse-dot" aria-hidden="true"></span>
+            <span>XEM TRỰC TIẾP THỜI GIAN THỰC · KHÔNG PHẢI CHIẾU LẠI</span>
+          </div>
+          <h2 class="tier-list-title">Phòng Live Telemetry &amp; AI Chỉ Lỗi Từng Vòng</h2>
+          <p class="tier-list-subtitle">
+            Chiếu trực tiếp trạng thái <strong>Online / Đang trong trận</strong>, giờ vào trận, <strong>Vàng, Máu, Cấp, 3 Lõi Công Nghệ, Trang bị, Bàn cờ 4×7</strong>, diễn biến từng vòng đấu và <strong>tỉ lệ thắng + AI chỉ lỗi xử lý theo thời gian thực</strong> qua WebSocket &amp; PC Companion.
+          </p>
+        </div>
+        <div class="live-hub-hero-actions">
+          <a
+            href="/api/live-session/companion-script"
+            id="downloadCompanionBtn"
+            class="btn btn-sm"
+            download="tft_live_bridge.py"
+            aria-label="Tải công cụ PC Companion Bridge siêu nhẹ bằng Python không cần cài thư viện"
+          >
+            Tải PC Companion (.py)
+          </a>
+          <button
+            type="button"
+            class="btn btn-sm"
+            id="refreshLiveRoomsBtn"
+            aria-label="Làm mới danh sách phòng Live đang phát"
+          >
+            Làm mới phòng
+          </button>
+        </div>
+      </div>
+
+      <div class="live-hub-forms-grid" id="liveHubSetupCard">
+        <form class="coach-card live-hub-card" id="liveCreateRoomForm" aria-label="Tạo phòng Xem Trực Tiếp mới">
+          <h3 class="live-hub-card-title">Mở Phòng Live Mới (Phát Trực Tiếp)</h3>
+          <p class="live-hub-card-desc">Tạo mã phòng riêng kèm lệnh chạy PC Companion tự động đọc trạng thái Online / Đang trong trận và đồng bộ trực tiếp lên web.</p>
+          <div class="live-form-row">
+            <label for="liveCreateRegion" class="sr-only">Khu vực máy chủ</label>
+            <select id="liveCreateRegion" class="player-region-select" aria-label="Khu vực máy chủ">
+              <option value="vn" selected>VN</option>
+              <option value="sg">SG</option>
+              <option value="kr">KR</option>
+              <option value="na">NA</option>
+              <option value="euw">EUW</option>
+              <option value="tw">TW</option>
+              <option value="jp">JP</option>
+              <option value="oce">OCE</option>
+            </select>
+            <label for="liveCreateRiotId" class="sr-only">Nhập Riot ID của người phát Live</label>
+            <input
+              type="text"
+              id="liveCreateRiotId"
+              class="search-input"
+              placeholder="Riot ID (vd: Stillness1#0910)…"
+              autocomplete="off"
+              required
+            >
+            <button type="submit" class="btn btn-primary" id="liveCreateRoomBtn">
+              Mở Phòng Live
+            </button>
+          </div>
+        </form>
+
+        <form class="coach-card live-hub-card" id="liveJoinRoomForm" aria-label="Tham gia xem phòng Live bằng mã phòng">
+          <h3 class="live-hub-card-title">Vào Xem Phòng Live Đang Phát</h3>
+          <p class="live-hub-card-desc">Nhập mã phòng (dạng <code>TFT-XXXX</code>) để xem trực tiếp từng vòng đấu, vàng, 3 lõi, bàn cờ 4×7 và nhận định AI theo thời gian thực.</p>
+          <div class="live-form-row">
+            <label for="liveJoinCodeInput" class="sr-only">Nhập mã phòng Live</label>
+            <input
+              type="text"
+              id="liveJoinCodeInput"
+              class="search-input"
+              placeholder="Nhập mã phòng (vd: TFT-8K4M)…"
+              autocomplete="off"
+              required
+            >
+            <button type="submit" class="btn btn-primary" id="liveJoinRoomBtn">
+              Vào Xem Ngay
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div id="liveActiveRoomsWrap" class="coach-card live-active-rooms-card" aria-label="Danh sách phòng Live đang hoạt động"></div>
+
+      <div id="liveRoomStatusBanner" class="player-coach-status" role="status" aria-live="polite" hidden></div>
+
+      <div id="liveRoomStage" class="live-room-stage" aria-label="Màn hình phát sóng trực tiếp trận đấu" hidden></div>
     </section>
   </main>
 

@@ -11,9 +11,9 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from scripts.verify_assets import verify_assets_integrity
@@ -26,6 +26,7 @@ from .emblem_advisor import (
     recommend_emblem_comps,
 )
 from .knowledge_base import build_kb_export_payload
+from .live_session import live_session_manager
 from .logging_config import configure_logging
 from .merger import enrich_comps
 from .player import (
@@ -47,6 +48,10 @@ from .schemas import (
     HealthResponse,
     Item,
     LiveMatchResponse,
+    LiveSessionCreateRequest,
+    LiveSessionCreateResponse,
+    LiveSessionPushRequest,
+    LiveSessionState,
     MatchDetailResponse,
     PbeCatalogResponse,
     PbeChangesResponse,
@@ -223,8 +228,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "X-Refresh-Token", "Accept"],
+        allow_origin_regex=r"^https://([a-z0-9-]+\.github\.io|[a-z0-9-]+\.run\.app|[a-z0-9-]+\.cloud\.run)$",
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Refresh-Token", "X-Host-Token", "Accept"],
     )
 
     @application.get("/api/champions", response_model=list[Champion])
@@ -548,6 +554,106 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except PlayerLookupUnavailableError as exc:
             raise HTTPException(503, str(exc)) from exc
 
+    @application.post("/api/live-session/create", response_model=LiveSessionCreateResponse)
+    async def create_live_session(req: LiveSessionCreateRequest) -> LiveSessionCreateResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        return await live_session_manager.create_room(req, enrich_comps(bundle.comps, catalog), catalog)
+
+    @application.get("/api/live-session/active/list", response_model=list[LiveSessionState])
+    async def list_active_live_sessions(
+        limit: int = Query(default=15, ge=1, le=50),
+    ) -> list[LiveSessionState]:
+        return await live_session_manager.list_public_rooms(limit=limit)
+
+    @application.get("/api/live-session/companion-script", response_class=PlainTextResponse)
+    async def download_companion_script() -> PlainTextResponse:
+        script_path = Path(__file__).resolve().parent.parent / "companion" / "tft_live_bridge.py"
+        if not script_path.is_file():
+            raise HTTPException(404, "Companion bridge script not found")
+        return PlainTextResponse(
+            content=script_path.read_text(encoding="utf-8"),
+            media_type="text/x-python; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="tft_live_bridge.py"'},
+        )
+
+    @application.get("/api/live-session/by-player", response_model=LiveSessionState | None)
+    async def get_live_session_by_player(
+        riot_id: str = Query(..., min_length=1, max_length=60),
+    ) -> LiveSessionState | None:
+        return await live_session_manager.find_by_riot_id(riot_id)
+
+    @application.get("/api/live-session/{code}", response_model=LiveSessionState)
+    async def get_live_session(code: str) -> LiveSessionState:
+        state = await live_session_manager.get_room(code)
+        if not state:
+            raise HTTPException(404, f"Không tìm thấy phòng Live '{code}'.")
+        return state
+
+    @application.post("/api/live-session/{code}/push", response_model=LiveSessionState)
+    async def push_live_session_update(
+        code: str,
+        req: LiveSessionPushRequest,
+        x_host_token: str | None = Header(default=None, alias="X-Host-Token"),
+    ) -> LiveSessionState:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+        try:
+            return await live_session_manager.push_update(
+                code=code,
+                host_token=x_host_token or "",
+                req=req,
+                comps=enrich_comps(bundle.comps, catalog),
+                catalog=catalog,
+            )
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+
+    @application.delete("/api/live-session/{code}")
+    async def close_live_session(
+        code: str,
+        x_host_token: str | None = Header(default=None, alias="X-Host-Token"),
+    ) -> dict[str, Any]:
+        try:
+            await live_session_manager.delete_room(code, x_host_token or "")
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        return {"ok": True, "room_code": code.strip().upper()}
+
+    @application.websocket("/ws/live-session/{code}")
+    async def ws_live_session(websocket: WebSocket, code: str) -> None:
+        await websocket.accept()
+        initial = await live_session_manager.register_viewer(code, websocket)
+        if initial is None:
+            await websocket.send_json({"type": "error", "message": f"Không tìm thấy phòng Live '{code}'."})
+            await websocket.close(code=4404)
+            return
+        try:
+            await websocket.send_json({"type": "state", "data": initial.model_dump(mode="json")})
+            while True:
+                try:
+                    msg = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+                    if msg.strip().lower() == "ping":
+                        await websocket.send_json({"type": "pong"})
+                except asyncio.TimeoutError:
+                    await websocket.send_json({"type": "ping"})
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+        finally:
+            await live_session_manager.unregister_viewer(code, websocket)
+
     @application.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
         active = _active_pipeline()
@@ -636,10 +742,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     @application.get("/player", include_in_schema=False)
     @application.get("/player/", include_in_schema=False)
     @application.get("/player/{rest:path}", include_in_schema=False)
+    @application.get("/live", include_in_schema=False)
+    @application.get("/live/", include_in_schema=False)
+    @application.get("/live/{room_code}", include_in_schema=False)
     @application.get("/comp/{comp_id}", include_in_schema=False)
     @application.get("/comp/{comp_id}/", include_in_schema=False)
-    async def serve_spa_route(comp_id: str | None = None, rest: str | None = None) -> HTMLResponse:
-        _ = (comp_id, rest)
+    async def serve_spa_route(
+        comp_id: str | None = None,
+        rest: str | None = None,
+        room_code: str | None = None,
+    ) -> HTMLResponse:
+        _ = (comp_id, rest, room_code)
         return _serve_spa_html()
 
     if static_dir.is_dir():

@@ -10,6 +10,41 @@
   const HIDE_NAMES_STORAGE_KEY = "tft_live_guide_hide_names";
   const PINNED_COMP_STORAGE_KEY = "tft_live_guide_pinned_comp";
   const SHOW_COORDS_STORAGE_KEY = "tft_live_guide_show_coords";
+  const LIVE_BACKEND_STORAGE_KEY = "tft_live_guide_backend_url";
+  const LIVE_HOST_TOKENS_STORAGE_KEY = "tft_live_guide_host_tokens";
+  const DEFAULT_CLOUD_RUN_API_BASE = "";
+
+  function getLiveApiBase() {
+    const host = String(window.location.hostname || "").toLowerCase();
+    const isHostedStatic = host.endsWith(".github.io") || window.location.protocol === "file:";
+    if (!isHostedStatic) return "";
+    try {
+      const custom = String(window.TFT_API_BASE || window.localStorage.getItem(LIVE_BACKEND_STORAGE_KEY) || "").trim();
+      if (custom && /^https?:\/\//i.test(custom)) return custom.replace(/\/+$/, "");
+    } catch {
+      // Ignore storage access restrictions
+    }
+    return DEFAULT_CLOUD_RUN_API_BASE ? DEFAULT_CLOUD_RUN_API_BASE.replace(/\/+$/, "") : "";
+  }
+
+  function hasLiveBackendApi() {
+    if (!state.staticMode) return true;
+    return Boolean(getLiveApiBase());
+  }
+
+  function liveApiUrl(path) {
+    const base = getLiveApiBase();
+    return base ? `${base}${path}` : path;
+  }
+
+  function liveWsUrl(path) {
+    const base = getLiveApiBase();
+    if (base) {
+      return `${base.replace(/^http/i, "ws")}${path}`;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}${path}`;
+  }
 
   const TRUSTED_ICON_CDN_PREFIXES = [
     "https://ddragon.leagueoflegends.com/",
@@ -634,6 +669,15 @@
     liveWatchNextPollAtMs: 0,
     spectatorMatchId: null,
     spectatorPlayerIdx: 0,
+    liveRoomCode: "",
+    liveRoomHostToken: "",
+    liveRoomState: null,
+    liveRoomLoading: false,
+    liveRoomError: "",
+    liveRoomWsState: "idle",
+    liveActiveRooms: [],
+    liveHostPanelOpen: true,
+    liveHostDraft: null,
   };
 
   let suggestTimer = null;
@@ -647,6 +691,9 @@
   let liveWatchTickTimer = null;
   let liveWatchPollSeq = 0;
   let liveWatchInFlightKey = "";
+  let liveRoomWs = null;
+  let liveRoomWsReconnectTimer = null;
+  let liveRoomClockTimer = null;
   let dragSession = null;
   let suppressNextClickUntil = 0;
   let autoSyncTimer = null;
@@ -707,6 +754,7 @@
       panelComps: document.getElementById("panelComps"),
       panelChanges: document.getElementById("panelChanges"),
       panelPlayer: document.getElementById("panelPlayer"),
+      panelLive: document.getElementById("panelLive"),
     },
     tierListTitle: document.getElementById("tierListTitle"),
     tierListSubtitle: document.getElementById("tierListSubtitle"),
@@ -855,6 +903,17 @@
     playerAiPlaybookCard: document.getElementById("playerAiPlaybookCard"),
     playerTipsCard: document.getElementById("playerTipsCard"),
     playerMatchesCard: document.getElementById("playerMatchesCard"),
+    downloadCompanionBtn: document.getElementById("downloadCompanionBtn"),
+    refreshLiveRoomsBtn: document.getElementById("refreshLiveRoomsBtn"),
+    liveHubSetupCard: document.getElementById("liveHubSetupCard"),
+    liveCreateRoomForm: document.getElementById("liveCreateRoomForm"),
+    liveCreateRegion: document.getElementById("liveCreateRegion"),
+    liveCreateRiotId: document.getElementById("liveCreateRiotId"),
+    liveJoinRoomForm: document.getElementById("liveJoinRoomForm"),
+    liveJoinCodeInput: document.getElementById("liveJoinCodeInput"),
+    liveActiveRoomsWrap: document.getElementById("liveActiveRoomsWrap"),
+    liveRoomStatusBanner: document.getElementById("liveRoomStatusBanner"),
+    liveRoomStage: document.getElementById("liveRoomStage"),
   };
 
   // Global capture-phase image error handler: switches ONCE to authentic official CDN URL (never synthetic SVG)
@@ -3345,6 +3404,12 @@
     if (state.activeRoute === "player") {
       const who = state.lastSearchedRiotId ? `${state.lastSearchedRiotId} · ` : "";
       document.title = `${who}Tra Cứu Acc & AI Coach — TFT Set ${setNum}`;
+      return;
+    }
+    if (state.activeRoute === "live") {
+      const code = state.liveRoomCode ? `${state.liveRoomCode} · ` : "";
+      const playerLbl = state.liveRoomState?.riot_id ? `${state.liveRoomState.riot_id} · ` : "";
+      document.title = `${code}${playerLbl}Xem Trực Tiếp Từng Vòng — TFT Live Guide`;
       return;
     }
     document.title = `Tier List TFT Set ${setNum} ${setName} (Patch ${patch}) — TFT Live Guide`;
@@ -17213,6 +17278,17 @@
         canonical: riotId ? buildPlayerRoute(region, riotId) : "/player",
       };
     }
+    if (pathOnly === "/live" || pathOnly.startsWith("/live/")) {
+      const rest = pathOnly.startsWith("/live/") ? pathOnly.slice("/live/".length) : "";
+      const roomCode = safeDecodeURIComponent(rest.split("/")[0] || "").trim().toUpperCase();
+      return {
+        name: "live",
+        workspaceCls: "route-live",
+        navRoute: "/live",
+        roomCode,
+        canonical: roomCode ? `/live/${encodeURIComponent(roomCode)}` : "/live",
+      };
+    }
     return { name: "tier-list", workspaceCls: "route-tier-list", navRoute: "/tier-list", canonical: "/tier-list" };
   }
 
@@ -17285,7 +17361,12 @@
     if (dom.panels.panelCompDetail) dom.panels.panelCompDetail.hidden = info.name !== "comp-detail";
     if (dom.panels.panelChanges) dom.panels.panelChanges.hidden = info.name !== "patch-notes" && info.name !== "pbe";
     if (dom.panels.panelPlayer) dom.panels.panelPlayer.hidden = info.name !== "player";
+    if (dom.panels.panelLive) dom.panels.panelLive.hidden = info.name !== "live";
     if (dom.builderMobileTabs) dom.builderMobileTabs.hidden = info.name !== "builder";
+
+    if (info.name !== "live") {
+      disconnectLiveRoomWs();
+    }
 
     updateActiveNavLinks(info.navRoute);
 
@@ -17303,7 +17384,9 @@
                   ? [dom.panels.panelCompDetail]
                   : info.name === "player"
                     ? [dom.panels.panelPlayer]
-                    : [dom.panels.panelChanges];
+                    : info.name === "live"
+                      ? [dom.panels.panelLive]
+                      : [dom.panels.panelChanges];
       triggerRouteEnterAnimation(activePanels);
     }
 
@@ -17353,6 +17436,7 @@
         refreshUnlockPlans();
       }
     } else if (info.name === "comp-detail") {
+      state.routeCompId = null;
       state.routeCompId = info.compId;
       renderCompDetailPage(info.compId);
     } else if (info.name === "builder") {
@@ -17388,6 +17472,17 @@
         }
       }
       renderPlayerCoach();
+    } else if (info.name === "live") {
+      state.routeCompId = null;
+      if (dom.downloadCompanionBtn) {
+        dom.downloadCompanionBtn.setAttribute("href", liveApiUrl("/api/live-session/companion-script"));
+      }
+      fetchActiveLiveRooms();
+      if (info.roomCode) {
+        openLiveRoom(info.roomCode, { skipNav: true });
+      } else {
+        renderLiveHubPanel();
+      }
     }
 
     updateDocumentTitle();
@@ -22319,10 +22414,12 @@
     if (!p || !p.riot_id) return null;
     const expectedRiotId = p.riot_id;
 
-    if (state.staticMode) {
+    if (!hasLiveBackendApi()) {
       state.liveMatchData = {
         status: "static_mode",
         in_game: false,
+        online_status: "offline_or_unknown",
+        online_label: "Chế độ web tĩnh — cần kết nối Backend Live",
         riot_api_configured: false,
         checked_at: new Date().toISOString(),
         region: p.region || "vn",
@@ -22344,10 +22441,10 @@
         region: p.region || state.lastSearchedRegion || "vn",
         refresh: refresh ? "true" : "false",
       });
-      const data = await fetchJson(`/api/player/live?${qs.toString()}`);
+      const data = await fetchJson(liveApiUrl(`/api/player/live?${qs.toString()}`));
       if (!state.playerAnalysis || state.playerAnalysis.riot_id !== expectedRiotId) return null;
       state.liveMatchData = data;
-      if (data && data.in_game) {
+      if (data && data.in_game && data.status === "in_game") {
         state.liveMatchElapsedBaseSec = Number(data.elapsed_seconds || 0);
         state.liveMatchFetchedAtMs = Date.now();
         ensureLiveTickerRunning();
@@ -22363,6 +22460,8 @@
         ? {
             status: "static_mode",
             in_game: false,
+            online_status: "offline_or_unknown",
+            online_label: "Chưa kết nối Backend Live",
             riot_api_configured: false,
             checked_at: new Date().toISOString(),
             region: p.region || "vn",
@@ -22371,6 +22470,8 @@
         : {
             status: "unavailable",
             in_game: false,
+            online_status: "offline_or_unknown",
+            online_label: "Tạm thời không kiểm tra được trạng thái trực tuyến",
             riot_api_configured: true,
             note: err?.message || "Tạm thời không kiểm tra được trạng thái trận trực tiếp từ máy chủ.",
             checked_at: new Date().toISOString(),
@@ -22668,6 +22769,9 @@
     const live = state.liveMatchData;
     const latestMatch = (p.matches || [])[0] || null;
     const alert = state.liveWatchNewMatchAlert;
+    const standing = live?.riot_standing || null;
+    const telCode = String(live?.telemetry_room_code || "").trim();
+    const telPhase = String(live?.telemetry_phase || "").trim();
 
     const newMatchBannerHtml = alert
       ? `
@@ -22688,11 +22792,88 @@
       `
       : "";
 
+    const telemetryBannerHtml = telCode
+      ? `
+        <div class="live-telemetry-link-banner" role="status">
+          <div class="live-telemetry-link-copy">
+            <span class="live-telemetry-pill">
+              <span class="live-pulse-dot" aria-hidden="true"></span>
+              PHÒNG LIVE TELEMETRY ĐANG PHÁT · ${escapeHtml(telCode)}
+            </span>
+            <span>Đang đồng bộ trực tiếp từng vòng đấu, vàng, 3 lõi, đồ &amp; bàn cờ 4×7 (${escapeHtml(telPhase || "online")}).</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            data-open-live-room="${escapeHtml(telCode)}"
+            aria-label="Vào xem trực tiếp phòng Live Telemetry ${escapeHtml(telCode)}"
+          >
+            Xem Trực Tiếp Từng Vòng →
+          </button>
+        </div>
+      `
+      : "";
+
+    const riotStandingStripHtml = standing
+      ? `
+        <div class="live-standing-strip" aria-label="Thông số trực tiếp từ Riot API">
+          ${standing.rank_label ? `<span class="live-standing-chip is-rank"><strong>${escapeHtml(standing.rank_label)}</strong></span>` : ""}
+          ${
+            standing.wins + standing.losses > 0
+              ? `<span class="live-standing-chip">Win Rate <strong>${formatPercent(standing.win_rate, 1)}</strong> (${escapeHtml(standing.wins)}T - ${escapeHtml(standing.losses)}B)</span>`
+              : ""
+          }
+          ${standing.hot_streak ? `<span class="live-standing-chip is-streak">Chuỗi Thắng Nóng</span>` : ""}
+          ${standing.activity_hint ? `<span class="live-standing-chip is-activity">${escapeHtml(standing.activity_hint)}</span>` : ""}
+        </div>
+      `
+      : "";
+
     // Case 1: Confirmed LIVE IN-GAME via Riot spectator-tft-v5
-    if (live && live.in_game) {
+    if (live && live.in_game && live.status === "in_game") {
       const elapsed = currentLiveElapsedSeconds();
       const stageTxt = estimateTftStageClient(elapsed);
       const parts = Array.isArray(live.participants) ? live.participants : [];
+      const milestones = Array.isArray(live.stage_timeline) ? live.stage_timeline : [];
+      const coachTips = Array.isArray(live.lobby_coach_tips) ? live.lobby_coach_tips : [];
+
+      const timelineHtml = milestones.length
+        ? `
+          <div class="live-stage-timeline" role="list" aria-label="Tiến độ các vòng đấu ước tính">
+            ${milestones
+              .map(
+                (ms) => `
+                  <div class="live-stage-node is-${escapeHtml(ms.state || "upcoming")} kind-${escapeHtml(ms.kind || "combat")}" role="listitem">
+                    <span class="live-stage-code">${escapeHtml(ms.stage)}</span>
+                    <span class="live-stage-lbl">${escapeHtml(ms.label)}</span>
+                  </div>
+                `
+              )
+              .join("")}
+          </div>
+        `
+        : "";
+
+      const coachHtml = coachTips.length
+        ? `
+          <div class="live-coach-grid" aria-label="AI Coach phân tích trực tiếp phòng đấu">
+            ${coachTips
+              .map(
+                (tip) => `
+                  <article class="live-coach-item is-${escapeHtml(tip.severity || "tip")}">
+                    <div class="live-coach-head">
+                      <span class="live-coach-cat">${escapeHtml(tip.category || "Chiến thuật")}</span>
+                      <strong>${escapeHtml(tip.title)}</strong>
+                    </div>
+                    <p class="live-coach-detail">${escapeHtml(tip.detail)}</p>
+                    ${tip.action ? `<p class="live-coach-action">Gợi ý xử lý: ${escapeHtml(tip.action)}</p>` : ""}
+                  </article>
+                `
+              )
+              .join("")}
+          </div>
+        `
+        : "";
 
       const contestedPills = [
         ...(live.contested_comps || []).map(
@@ -22725,6 +22906,14 @@
       const lobbyCardsHtml = parts
         .map((lp) => {
           const lpAv = getProfileAvatarIcons(lp.profile_icon_id, lp.profile_icon_url);
+          const formHtml = (lp.recent_placements || []).length
+            ? `<div class="live-lp-form" aria-label="5 trận gần nhất">${lp.recent_placements
+                .map(
+                  (pl) =>
+                    `<span class="live-form-chip ${pl === 1 ? "is-win" : pl <= 4 ? "is-top4" : "is-bot4"}">#${escapeHtml(pl)}</span>`
+                )
+                .join("")}</div>`
+            : "";
           const favUnitsHtml = (lp.favorite_units || [])
             .map((u) => {
               const chMeta = resolveChamp(u.id);
@@ -22749,6 +22938,14 @@
               `;
             })
             .join("");
+
+          const prefMetaBits = [];
+          if (lp.preferred_items && lp.preferred_items.length) {
+            prefMetaBits.push(`Đồ tủ: ${lp.preferred_items.slice(0, 2).join(", ")}`);
+          }
+          if (lp.preferred_augments && lp.preferred_augments.length) {
+            prefMetaBits.push(`Lõi hay chọn: ${lp.preferred_augments[0]}`);
+          }
 
           return `
             <div class="live-lobby-player ${lp.is_focused_player ? "is-me" : ""} ${lp.is_streamer_mode ? "is-anon" : ""}">
@@ -22781,8 +22978,8 @@
                 </div>
                 ${lp.is_focused_player ? '<span class="lobby-me-tag">ĐANG XEM</span>' : ""}
                 ${
-                  lp.playstyle_badge && !lp.is_focused_player
-                    ? `<span class="live-style-badge">${escapeHtml(lp.playstyle_badge)}</span>`
+                  lp.projected_rank != null
+                    ? `<span class="live-proj-rank" title="Dự đoán thứ hạng dựa trên phong độ 8 nhà trong phòng">Dự kiến #${escapeHtml(lp.projected_rank)}</span>`
                     : ""
                 }
               </div>
@@ -22790,15 +22987,26 @@
                 <div class="live-lp-metrics">
                   ${
                     lp.avg_placement != null
-                      ? `<span>TB <strong>${formatNumber(lp.avg_placement, 2)}</strong></span><span>Top 4 <strong>${formatPercent(lp.top4_rate, 0)}</strong></span>`
+                      ? `
+                        <span>TB <strong>${formatNumber(lp.avg_placement, 2)}</strong></span>
+                        <span>Top 4 <strong>${formatPercent(lp.top4_rate, 0)}</strong></span>
+                        <span>Win <strong>${formatPercent(lp.win_rate, 0)}</strong></span>
+                        ${
+                          lp.predicted_win_chance != null
+                            ? `<span class="is-win-prob">Tỉ thắng phòng <strong>${formatNumber(lp.predicted_win_chance, 1)}%</strong></span>`
+                            : ""
+                        }
+                      `
                       : `<span>${lp.is_streamer_mode ? "Ẩn thông tin trong trận" : "Ít dữ liệu mùa 19"}</span>`
                   }
                 </div>
+                ${formHtml}
                 ${
                   lp.likely_comps && lp.likely_comps.length
                     ? `<div class="live-lp-comps">${lp.likely_comps.map((c) => `<span class="live-comp-chip">${escapeHtml(c)}</span>`).join("")}</div>`
                     : ""
                 }
+                ${prefMetaBits.length ? `<div class="live-lp-pref">${escapeHtml(prefMetaBits.join(" · "))}</div>` : ""}
                 ${favUnitsHtml ? `<div class="live-lp-units">${favUnitsHtml}</div>` : ""}
               </div>
             </div>
@@ -22809,13 +23017,15 @@
       dom.playerLiveMatchCard.className = "coach-card player-live-card is-live-active";
       dom.playerLiveMatchCard.innerHTML = `
         ${newMatchBannerHtml}
+        ${telemetryBannerHtml}
         <div class="live-card-top">
           <div class="live-status-lead">
             <span class="live-pill-badge">
               <span class="live-pulse-dot" aria-hidden="true"></span>
-              <span>LIVE · ĐANG TRONG TRẬN</span>
+              <span>ONLINE · ĐANG TRONG TRẬN</span>
             </span>
             <span class="live-meta-pill"><strong>${escapeHtml(live.queue_name || "Đấu Trường Chân Lý")}</strong></span>
+            ${live.started_at_vn ? `<span class="live-meta-pill">Vào trận <strong>${escapeHtml(live.started_at_vn)}</strong></span>` : ""}
             <span class="live-meta-pill">Thời gian <strong id="liveMatchClockVal">${escapeHtml(formatDurationMmSs(elapsed))}</strong></span>
             <span class="live-meta-pill"><strong id="liveMatchStageVal">${escapeHtml(stageTxt)}</strong></span>
             ${live.lobby_avg_rating ? `<span class="live-meta-pill">Phòng <strong>${escapeHtml(live.lobby_avg_rating)}</strong></span>` : ""}
@@ -22823,10 +23033,18 @@
           <div class="live-card-actions">
             <button
               type="button"
+              class="btn btn-sm btn-primary"
+              data-start-live-room="${escapeHtml(p.riot_id)}"
+              data-start-live-region="${escapeHtml(p.region || "vn")}"
+              aria-label="Mở Phòng Live Telemetry chiếu trực tiếp từng vòng đấu cho người chơi này"
+            >
+              ${telCode ? `Mở Phòng ${escapeHtml(telCode)}` : "Phát Live Từng Vòng"}
+            </button>
+            <button
+              type="button"
               class="btn btn-sm ${state.liveWatchActive ? "is-watching-btn" : ""}"
               data-toggle-live-watch="1"
               aria-pressed="${state.liveWatchActive ? "true" : "false"}"
-              aria-label="${state.liveWatchActive ? "Tắt chế độ tự động theo dõi trận đấu" : "Bật chế độ tự động theo dõi trận đấu mỗi 45 giây"}"
             >
               ${
                 state.liveWatchActive
@@ -22839,24 +23057,14 @@
               class="btn btn-sm"
               data-live-check-now="1"
               ${state.liveWatchChecking ? "disabled" : ""}
-              aria-label="Cập nhật lại dữ liệu trận đang diễn ra"
             >
               ${state.liveWatchChecking ? "Đang quét…" : "Làm mới Live"}
             </button>
-            ${
-              latestMatch
-                ? `<button
-                    type="button"
-                    class="btn btn-sm btn-primary"
-                    data-open-spectator-match="${escapeHtml(latestMatch.id)}"
-                    aria-label="Mở trình xem bàn cờ 4x7 trận gần nhất"
-                  >
-                    Bàn cờ 4×7 ván trước
-                  </button>`
-                : ""
-            }
           </div>
         </div>
+        ${riotStandingStripHtml}
+        ${timelineHtml}
+        ${coachHtml}
         ${
           contestedPills
             ? `<div class="live-contested-strip"><span class="live-contest-lbl">Soi tranh bài Lobby:</span>${contestedPills}</div>`
@@ -22868,91 +23076,866 @@
       return;
     }
 
-    // Case 2: Idle / Static GitHub Pages / No Riot Key / Unavailable — Compact bar with Spectator CTA & Auto-Watch
+    // Case 2: Not in game / Live Telemetry active / Dev Key / Static mode — Clear Online Presence + Live Room Launchpad
     const recencyTxt = latestMatch ? formatRelativeTimeAgoClient(latestMatch.played_at) : "";
-    const unavailableNote =
-      live && live.status === "unavailable"
-        ? String(live.note || "Tạm thời không kiểm tra được trạng thái trận trực tiếp từ Riot API.")
-        : "";
-    let statusLabel = "";
+    const onlineStatus = String(live?.online_status || "offline_or_unknown");
+    let presenceBadgeText = "CHƯA VÀO TRẬN";
+    let presenceBadgeCls = "is-idle";
     if (state.isLiveMatchLoading) {
-      statusLabel = "Đang kiểm tra trạng thái trong trận…";
+      presenceBadgeText = "ĐANG KIỂM TRA ONLINE…";
+      presenceBadgeCls = "is-checking";
+    } else if (onlineStatus === "in_game" || onlineStatus === "spectating") {
+      presenceBadgeText = live?.online_label || "ONLINE · ĐANG TRONG TRẬN";
+      presenceBadgeCls = "is-online-live";
+    } else if (onlineStatus === "in_lobby" || onlineStatus === "matchmaking") {
+      presenceBadgeText = live?.online_label || "ONLINE · ĐANG Ở SẢNH CHỜ";
+      presenceBadgeCls = "is-online-lobby";
+    } else if (onlineStatus === "recently_active") {
+      presenceBadgeText = "HOẠT ĐỘNG GẦN ĐÂY";
+      presenceBadgeCls = "is-recent";
+    } else if (live && live.status === "dev_key_limited") {
+      presenceBadgeText = "RIOT API ĐÃ KẾT NỐI · CHỜ DUYỆT SPECTATOR";
+      presenceBadgeCls = "is-recent";
+    }
+
+    let statusSubText = "";
+    if (state.isLiveMatchLoading) {
+      statusSubText = "Đang kiểm tra trạng thái online, Live Telemetry và trận đang đánh từ Riot API…";
+    } else if (live && live.status === "dev_key_limited") {
+      statusSubText = String(live.note || "");
+    } else if (live && live.status === "unavailable") {
+      statusSubText = String(live.note || "Tạm thời không kiểm tra được trạng thái trận trực tiếp.");
     } else if (state.liveWatchActive) {
-      statusLabel = `Đang tự động theo dõi · kiểm tra trận mới sau <strong id="liveWatchBarCountdown">${state.liveWatchCountdown}s</strong>${
-        unavailableNote ? ` · <span class="live-unavailable-inline">${escapeHtml(unavailableNote)}</span>` : ""
-      }`;
-    } else if (unavailableNote) {
-      statusLabel = `<span class="live-unavailable-inline">${escapeHtml(unavailableNote)}</span>${
-        latestMatch
-          ? ` · Ván gần nhất ${escapeHtml(recencyTxt || "vừa cập nhật")} (Top #${escapeHtml(latestMatch.placement)})`
-          : ""
-      }`;
+      statusSubText = `Đang tự động quét mỗi 45s · lần tiếp theo sau <strong id="liveWatchBarCountdown">${state.liveWatchCountdown}s</strong>`;
     } else if (live && live.status === "not_in_game") {
-      statusLabel = latestMatch
-        ? `Hiện chưa vào trận · Ván gần nhất ${escapeHtml(recencyTxt)} (Top #${escapeHtml(latestMatch.placement)}${
+      statusSubText = latestMatch
+        ? `Riot xác nhận hiện không trong trận ĐTCL nào · Ván gần nhất ${escapeHtml(recencyTxt)} (Top #${escapeHtml(latestMatch.placement)}${
             latestMatch.matched_comp_name ? ` · ${escapeHtml(latestMatch.matched_comp_name)}` : ""
-          })`
-        : "Hiện không ở trong trận Đấu Trường Chân Lý nào.";
+          }).`
+        : "Riot xác nhận người chơi hiện không ở trong trận Đấu Trường Chân Lý nào.";
     } else if (latestMatch) {
-      statusLabel = `Ván gần nhất ${escapeHtml(recencyTxt || "vừa cập nhật")} · Top #${escapeHtml(latestMatch.placement)}${
+      statusSubText = `Ván gần nhất ${escapeHtml(recencyTxt || "vừa cập nhật")} · Top #${escapeHtml(latestMatch.placement)}${
         latestMatch.matched_comp_name ? ` · ${escapeHtml(latestMatch.matched_comp_name)}` : ""
-      }`;
+      }.`;
     } else {
-      statusLabel = "Chưa có trận Mùa 19 nào để hiển thị bàn cờ.";
+      statusSubText = "Sẵn sàng kiểm tra trạng thái trong trận hoặc mở Phòng Live Telemetry thời gian thực.";
     }
 
     const isSpectatorOpen = Boolean(state.spectatorMatchId);
-    dom.playerLiveMatchCard.className = `coach-card player-live-card ${state.liveWatchActive ? "is-watching-bar" : ""} ${
-      unavailableNote ? "is-live-unavailable" : ""
+    dom.playerLiveMatchCard.className = `coach-card player-live-card ${
+      telCode ? "is-live-active" : state.liveWatchActive ? "is-watching-bar" : ""
     }`;
     dom.playerLiveMatchCard.innerHTML = `
       ${newMatchBannerHtml}
+      ${telemetryBannerHtml}
       <div class="live-compact-bar">
         <div class="live-compact-left">
-          <span class="live-status-dot ${state.liveWatchActive ? "is-watching" : ""}" aria-hidden="true"></span>
           <div class="live-compact-text">
-            <span class="live-compact-title">Xem Trận &amp; Soi Bàn Cờ 8 Nhà</span>
-            <span class="live-compact-sub">${statusLabel}</span>
+            <div class="live-presence-row">
+              <span class="live-presence-badge ${presenceBadgeCls}">
+                <span class="live-status-dot ${presenceBadgeCls}" aria-hidden="true"></span>
+                <span>${escapeHtml(presenceBadgeText)}</span>
+              </span>
+              <span class="live-compact-title">Trạng Thái Online &amp; Xem Trực Tiếp</span>
+            </div>
+            <span class="live-compact-sub">${statusSubText}</span>
           </div>
         </div>
         <div class="live-card-actions">
-          ${
-            latestMatch
-              ? `<button
-                  type="button"
-                  class="btn btn-sm btn-primary"
-                  data-open-spectator-match="${escapeHtml(latestMatch.id)}"
-                  aria-label="Mở trình xem bàn cờ 4x7 kiểu Spectator đủ 8 nhà cho trận mới nhất"
-                >
-                  ${isSpectatorOpen ? "Đang mở Bàn Cờ 4×7" : "Ngắm Bàn Cờ 4×7 (8 nhà)"}
-                </button>`
-              : ""
-          }
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            data-start-live-room="${escapeHtml(p.riot_id)}"
+            data-start-live-region="${escapeHtml(p.region || "vn")}"
+            data-existing-room="${escapeHtml(telCode)}"
+            aria-label="Mở Phòng Live Telemetry chiếu trực tiếp vàng, lõi, đồ, bàn cờ 4x7 và AI chỉ lỗi từng vòng"
+          >
+            ${telCode ? `Xem Live ${escapeHtml(telCode)}` : "Mở Phòng Live Từng Vòng"}
+          </button>
           <button
             type="button"
             class="btn btn-sm ${state.liveWatchActive ? "is-watching-btn" : ""}"
             data-toggle-live-watch="1"
             aria-pressed="${state.liveWatchActive ? "true" : "false"}"
-            aria-label="${state.liveWatchActive ? "Tắt chế độ tự động theo dõi trận mới" : "Bật chế độ tự động theo dõi trận mới mỗi 45 giây"}"
           >
-            ${state.liveWatchActive ? "Tắt theo dõi" : "Bật Theo dõi (45s)"}
+            ${state.liveWatchActive ? "Tắt theo dõi" : "Tự quét (45s)"}
           </button>
           <button
             type="button"
             class="btn btn-sm"
             data-live-check-now="1"
             ${state.liveWatchChecking ? "disabled" : ""}
-            aria-label="Kiểm tra trận đang đánh hoặc ván mới ngay bây giờ"
           >
-            ${state.liveWatchChecking ? "Đang quét…" : "Kiểm tra ngay"}
+            ${state.liveWatchChecking ? "Đang quét…" : "Kiểm tra Live"}
           </button>
-          <details class="live-limit-details">
-            <summary class="live-limit-trigger" aria-label="Giải thích cơ chế xem trận trực tiếp">Giới hạn Riot?</summary>
-            <div class="live-limit-box">
-              Riot khóa API vị trí bàn cờ &amp; cửa hàng trong lúc trận đang đánh. Bật <strong>Theo dõi (45s)</strong> để tự cập nhật ngay khi xong ván &amp; mở <strong>Bàn Cờ 4×7 đủ 8 nhà</strong>; khi backend cấu hình <code>RIOT_API_KEY</code> sẽ tự động bật thêm <strong>Live Lobby Scout 8 người</strong> ngay trong trận.
-            </div>
-          </details>
+          ${
+            latestMatch
+              ? `<button
+                  type="button"
+                  class="btn btn-sm"
+                  data-open-spectator-match="${escapeHtml(latestMatch.id)}"
+                  aria-label="Mở bàn cờ 4x7 cuối trận gần nhất"
+                >
+                  ${isSpectatorOpen ? "Đang mở ván trước" : "Bàn cờ cuối ván trước"}
+                </button>`
+              : ""
+          }
         </div>
+      </div>
+      ${riotStandingStripHtml}
+    `;
+  }
+
+  // ===========================================================================
+  // Real-Time Live Telemetry Room (/live & /live/<ROOM_CODE>)
+  // ===========================================================================
+
+  function readSavedHostTokens() {
+    try {
+      const raw = window.localStorage.getItem(LIVE_HOST_TOKENS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveHostToken(roomCode, token) {
+    if (!roomCode || !token) return;
+    try {
+      const map = readSavedHostTokens();
+      map[String(roomCode).toUpperCase()] = String(token);
+      window.localStorage.setItem(LIVE_HOST_TOKENS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function getSavedHostToken(roomCode) {
+    const map = readSavedHostTokens();
+    return String(map[String(roomCode || "").toUpperCase()] || "");
+  }
+
+  function disconnectLiveRoomWs() {
+    if (liveRoomWsReconnectTimer) {
+      window.clearTimeout(liveRoomWsReconnectTimer);
+      liveRoomWsReconnectTimer = null;
+    }
+    if (liveRoomClockTimer) {
+      window.clearInterval(liveRoomClockTimer);
+      liveRoomClockTimer = null;
+    }
+    if (liveRoomWs) {
+      try {
+        liveRoomWs.onclose = null;
+        liveRoomWs.onmessage = null;
+        liveRoomWs.onerror = null;
+        liveRoomWs.close();
+      } catch {
+        // Ignore close errors
+      }
+      liveRoomWs = null;
+    }
+    state.liveRoomWsState = "idle";
+  }
+
+  function syncLiveHostDraftFromRoom(room) {
+    if (!room) return;
+    state.liveHostDraft = {
+      client_phase: room.client_phase || "in_game",
+      stage_round: room.stage_round || "2-1",
+      hp: Number(room.hp ?? 100),
+      gold: Number(room.gold ?? 10),
+      level: Number(room.level ?? 4),
+      streak: Number(room.streak ?? 0),
+      augments: Array.isArray(room.augments) ? room.augments.map((a) => ({ ...a })) : [],
+      item_bench: Array.isArray(room.item_bench) ? room.item_bench.map((it) => ({ ...it })) : [],
+      board_units: Array.isArray(room.board_units) ? room.board_units.map((u) => ({ ...u, items: [...(u.items || [])] })) : [],
+    };
+  }
+
+  function connectLiveRoomWs(roomCode) {
+    disconnectLiveRoomWs();
+    if (!roomCode || !hasLiveBackendApi()) return;
+    const clean = String(roomCode).trim().toUpperCase();
+    state.liveRoomWsState = "connecting";
+    try {
+      const ws = new WebSocket(liveWsUrl(`/ws/live-session/${encodeURIComponent(clean)}`));
+      liveRoomWs = ws;
+      ws.onopen = () => {
+        if (liveRoomWs !== ws) return;
+        state.liveRoomWsState = "connected";
+        renderLiveRoomStage();
+      };
+      ws.onmessage = (evt) => {
+        if (liveRoomWs !== ws) return;
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type === "state" && msg.data) {
+            state.liveRoomState = msg.data;
+            state.liveRoomError = "";
+            if (state.liveRoomHostToken && !state.liveHostDraft) {
+              syncLiveHostDraftFromRoom(msg.data);
+            }
+            renderLiveRoomStage();
+          } else if (msg.type === "closed") {
+            state.liveRoomError = "Chủ phòng đã đóng phiên phát trực tiếp này.";
+            disconnectLiveRoomWs();
+            renderLiveRoomStage();
+          }
+        } catch {
+          // Ignore malformed heartbeat
+        }
+      };
+      ws.onerror = () => {
+        if (liveRoomWs !== ws) return;
+        state.liveRoomWsState = "error";
+      };
+      ws.onclose = () => {
+        if (liveRoomWs !== ws) return;
+        liveRoomWs = null;
+        state.liveRoomWsState = "reconnecting";
+        if (state.activeRoute === "live" && state.liveRoomCode === clean) {
+          liveRoomWsReconnectTimer = window.setTimeout(() => {
+            if (state.activeRoute === "live" && state.liveRoomCode === clean) {
+              connectLiveRoomWs(clean);
+            }
+          }, 3000);
+        }
+      };
+    } catch {
+      state.liveRoomWsState = "error";
+    }
+  }
+
+  async function fetchActiveLiveRooms() {
+    if (!hasLiveBackendApi()) {
+      state.liveActiveRooms = [];
+      renderLiveHubPanel();
+      return;
+    }
+    try {
+      const rooms = await fetchJson(liveApiUrl("/api/live-session/active/list?limit=12"));
+      state.liveActiveRooms = Array.isArray(rooms) ? rooms : [];
+    } catch {
+      state.liveActiveRooms = [];
+    }
+    renderLiveHubPanel();
+  }
+
+  async function openLiveRoom(roomCode, { skipNav = false, hostToken = "" } = {}) {
+    const clean = String(roomCode || "").trim().toUpperCase();
+    if (!clean) return;
+    if (!skipNav) {
+      navigateTo(`/live/${encodeURIComponent(clean)}`);
+      return;
+    }
+    state.liveRoomCode = clean;
+    state.liveRoomHostToken = hostToken || getSavedHostToken(clean);
+    state.liveRoomLoading = true;
+    state.liveRoomError = "";
+    renderLiveHubPanel();
+    renderLiveRoomStage();
+
+    if (!hasLiveBackendApi()) {
+      state.liveRoomLoading = false;
+      state.liveRoomError = "Chưa kết nối tới Backend Live Cloud Run để mở phòng WebSocket.";
+      renderLiveRoomStage();
+      return;
+    }
+
+    try {
+      const data = await fetchJson(liveApiUrl(`/api/live-session/${encodeURIComponent(clean)}`));
+      state.liveRoomState = data;
+      state.liveRoomLoading = false;
+      state.liveRoomError = "";
+      if (state.liveRoomHostToken) {
+        syncLiveHostDraftFromRoom(data);
+      }
+      renderLiveRoomStage();
+      connectLiveRoomWs(clean);
+    } catch (err) {
+      state.liveRoomLoading = false;
+      state.liveRoomState = null;
+      state.liveRoomError = err?.message || `Không tìm thấy phòng Live '${clean}'.`;
+      renderLiveRoomStage();
+    }
+  }
+
+  async function createLiveRoom({ riotId, region = "vn", queueName = "Xếp hạng" }) {
+    const cleanId = String(riotId || "").trim();
+    if (!cleanId) return;
+    if (!hasLiveBackendApi()) {
+      showSyncToast("Cần kết nối Backend Live (Cloud Run) để tạo phòng phát trực tiếp.");
+      return;
+    }
+    try {
+      const created = await fetchJson(liveApiUrl("/api/live-session/create"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          riot_id: cleanId,
+          region: region || "vn",
+          queue_name: queueName || "Xếp hạng",
+          is_public: true,
+        }),
+      });
+      saveHostToken(created.room_code, created.host_token);
+      state.liveRoomHostToken = created.host_token;
+      showSyncToast(`Đã mở Phòng Live ${created.room_code} cho ${created.riot_id}!`);
+      await fetchActiveLiveRooms();
+      navigateTo(`/live/${encodeURIComponent(created.room_code)}`);
+    } catch (err) {
+      showSyncToast(`Không tạo được phòng Live: ${err?.message || "Lỗi kết nối"}`);
+    }
+  }
+
+  async function pushLiveRoomPatch(patchPayload, toastMsg = "") {
+    if (!state.liveRoomCode || !state.liveRoomHostToken) {
+      showSyncToast("Bạn cần quyền Chủ Phòng (host_token) để cập nhật trực tiếp.");
+      return null;
+    }
+    try {
+      const updated = await fetchJson(liveApiUrl(`/api/live-session/${encodeURIComponent(state.liveRoomCode)}/push`), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Host-Token": state.liveRoomHostToken,
+        },
+        body: JSON.stringify(patchPayload),
+      });
+      state.liveRoomState = updated;
+      syncLiveHostDraftFromRoom(updated);
+      renderLiveRoomStage();
+      if (toastMsg) showSyncToast(toastMsg);
+      return updated;
+    } catch (err) {
+      showSyncToast(`Lỗi đồng bộ phòng Live: ${err?.message || "HTTP error"}`);
+      return null;
+    }
+  }
+
+  function renderLiveHubPanel() {
+    if (!dom.liveActiveRoomsWrap) return;
+    const rooms = Array.isArray(state.liveActiveRooms) ? state.liveActiveRooms : [];
+    const backendLive = hasLiveBackendApi();
+    if (!backendLive) {
+      dom.liveActiveRoomsWrap.innerHTML = `
+        <div class="live-rooms-empty">
+          <strong>Đang chạy ở chế độ web tĩnh:</strong> Khi Backend Cloud Run được kết nối, bạn có thể tạo phòng Live WebSocket, tải PC Companion Bridge và xem trực tiếp từng vòng đấu ngay tại đây.
+        </div>
+      `;
+      return;
+    }
+    if (!rooms.length) {
+      dom.liveActiveRoomsWrap.innerHTML = `
+        <div class="live-rooms-head">
+          <h3>Phòng Live Đang Phát (0)</h3>
+          <span class="live-rooms-hint">Mở một phòng mới ở trên hoặc chạy <code>tft_live_bridge.py --create</code> để lên sóng ngay.</span>
+        </div>
+      `;
+      return;
+    }
+    dom.liveActiveRoomsWrap.innerHTML = `
+      <div class="live-rooms-head">
+        <h3>Phòng Live Đang Phát (${rooms.length})</h3>
+        <span class="live-rooms-hint">Nhấn vào bất kỳ phòng nào để xem trực tiếp từng vòng đấu qua WebSocket</span>
+      </div>
+      <div class="live-rooms-grid">
+        ${rooms
+          .map((rm) => {
+            const isPlaying = rm.client_phase === "in_game" || rm.client_phase === "spectating";
+            return `
+              <button
+                type="button"
+                class="live-room-chip-card ${rm.room_code === state.liveRoomCode ? "is-active" : ""}"
+                data-open-live-room="${escapeHtml(rm.room_code)}"
+              >
+                <div class="live-room-chip-top">
+                  <span class="live-room-code-badge">${escapeHtml(rm.room_code)}</span>
+                  <span class="live-room-phase-pill ${isPlaying ? "is-playing" : "is-lobby"}">${escapeHtml(rm.phase_label || rm.client_phase)}</span>
+                </div>
+                <div class="live-room-chip-player">${escapeHtml(rm.riot_id)} <span class="live-room-chip-reg">${escapeHtml(String(rm.region || "vn").toUpperCase())}</span></div>
+                <div class="live-room-chip-meta">
+                  <span>Vòng <strong>${escapeHtml(rm.stage_round || "1-1")}</strong></span>
+                  <span>HP <strong>${escapeHtml(rm.hp)}</strong></span>
+                  <span>Vàng <strong>${escapeHtml(rm.gold)}g</strong></span>
+                  <span>Top 4 <strong>${formatNumber(rm.ai_summary?.top4_rate_est ?? 50, 0)}%</strong></span>
+                  <span>${escapeHtml(rm.viewers_count || 0)} người xem</span>
+                </div>
+              </button>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderLiveRoomStage() {
+    if (!dom.liveRoomStage || !dom.liveRoomStatusBanner) return;
+    if (!state.liveRoomCode) {
+      dom.liveRoomStage.hidden = true;
+      dom.liveRoomStage.innerHTML = "";
+      dom.liveRoomStatusBanner.hidden = true;
+      return;
+    }
+
+    if (state.liveRoomLoading && !state.liveRoomState) {
+      dom.liveRoomStatusBanner.hidden = false;
+      dom.liveRoomStatusBanner.textContent = `Đang kết nối phòng Live ${state.liveRoomCode}…`;
+      dom.liveRoomStage.hidden = true;
+      return;
+    }
+
+    if (state.liveRoomError && !state.liveRoomState) {
+      dom.liveRoomStatusBanner.hidden = false;
+      dom.liveRoomStatusBanner.textContent = state.liveRoomError;
+      dom.liveRoomStage.hidden = true;
+      return;
+    }
+
+    const room = state.liveRoomState;
+    if (!room) return;
+    dom.liveRoomStatusBanner.hidden = true;
+    dom.liveRoomStage.hidden = false;
+
+    const ai = room.ai_summary || {};
+    const isHost = Boolean(state.liveRoomHostToken);
+    const isPlaying = room.client_phase === "in_game" || room.client_phase === "spectating";
+    const wsBadge =
+      state.liveRoomWsState === "connected"
+        ? "WebSocket Trực Tiếp"
+        : state.liveRoomWsState === "connecting" || state.liveRoomWsState === "reconnecting"
+          ? "Đang kết nối lại…"
+          : "Chế độ đồng bộ HTTP";
+    const interestGold = Math.min(5, Math.floor(Number(room.gold || 0) / 10));
+    const backendOrigin = getLiveApiBase() || window.location.origin;
+    const bridgeCmd = isHost
+      ? `python3 tft_live_bridge.py --server ${backendOrigin} --room ${room.room_code} --token ${state.liveRoomHostToken}`
+      : "";
+
+    // Build 4x7 hex board from live board_units
+    const hexSlots = Array(BOARD_SIZE).fill(null);
+    const fallbackOrder = [3, 2, 4, 1, 5, 21, 27, 22, 26, 10, 9, 11, 0, 6];
+    for (const u of room.board_units || []) {
+      const idx = u.hex_index != null && u.hex_index >= 0 && u.hex_index < BOARD_SIZE ? u.hex_index : fallbackOrder.find((i) => !hexSlots[i]);
+      if (idx != null && idx >= 0 && idx < BOARD_SIZE && !hexSlots[idx]) {
+        hexSlots[idx] = u;
+      }
+    }
+
+    const boardRowsHtml = [];
+    for (let r = 0; r < BOARD_ROWS; r++) {
+      const rowCells = [];
+      for (let c = 0; c < BOARD_COLS; c++) {
+        const idx = r * BOARD_COLS + c;
+        const unit = hexSlots[idx];
+        const coordLabel = `${["A", "B", "C", "D"][r]}${c + 1}`;
+        if (!unit) {
+          rowCells.push(`<div class="live-hex-cell is-empty" data-live-hex="${idx}"><span class="live-hex-coord">${coordLabel}</span></div>`);
+        } else {
+          const chMeta = resolveChamp(unit.champion_id) || resolveChamp(unit.name);
+          const uIcons = getEntityIcons(
+            { id: unit.champion_id, icon_url: unit.icon_url || chMeta?.icon_url, online_icon_url: unit.online_icon_url || chMeta?.online_icon_url },
+            "champions",
+            unit.champion_id
+          );
+          const itemImgs = (unit.items || [])
+            .slice(0, 3)
+            .map((iid, ii) => {
+              const itMeta = resolveItem(iid);
+              const itIcons = getEntityIcons(
+                { id: iid, icon_url: (unit.item_icons || [])[ii] || itMeta?.icon_url, online_icon_url: (unit.item_online_icons || [])[ii] || itMeta?.online_icon_url },
+                "items",
+                iid
+              );
+              return itIcons.src
+                ? `<img class="live-hex-item" src="${escapeHtml(itIcons.src)}" alt="${escapeHtml((unit.item_names || [])[ii] || itMeta?.name || iid)}" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(itIcons)}>`
+                : "";
+            })
+            .join("");
+          rowCells.push(`
+            <div class="live-hex-cell is-filled ${costClass(unit.cost)}" data-live-hex="${idx}" data-champ-id="${escapeHtml(unit.champion_id)}" title="${escapeHtml(unit.name)} (${unit.star}★) · Ô ${coordLabel}">
+              ${renderHexStarBadgeHtml(unit.star || 1)}
+              ${
+                uIcons.src
+                  ? `<img class="live-hex-portrait" src="${escapeHtml(uIcons.src)}" alt="${escapeHtml(unit.name)}" width="42" height="42" loading="lazy" draggable="false" ${onlineAttrs(uIcons)}>`
+                  : ""
+              }
+              <span class="live-hex-name">${escapeHtml(unit.name || unit.champion_id)}</span>
+              ${itemImgs ? `<div class="live-hex-items">${itemImgs}</div>` : ""}
+              ${
+                isHost
+                  ? `<button type="button" class="live-hex-remove-btn" data-live-remove-unit="${idx}" aria-label="Bỏ ${escapeHtml(unit.name)} khỏi bàn cờ">×</button>`
+                  : ""
+              }
+            </div>
+          `);
+        }
+      }
+      boardRowsHtml.push(`<div class="live-hex-row ${r % 2 === 1 ? "is-offset" : ""}">${rowCells.join("")}</div>`);
+    }
+
+    const activeTraitsHtml = (ai.active_traits || [])
+      .map((tr) => {
+        const trMeta = resolveTrait(tr.id);
+        const tIcons = getEntityIcons(
+          { id: tr.id, icon_url: tr.icon_url || trMeta?.icon_url, online_icon_url: tr.online_icon_url || trMeta?.online_icon_url },
+          "traits",
+          tr.id
+        );
+        return `
+          <span class="live-trait-pill style-${escapeHtml(tr.style || 0)}" data-trait-id="${escapeHtml(tr.id)}">
+            ${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="" width="15" height="15" loading="lazy" draggable="false" ${onlineAttrs(tIcons)}>` : ""}
+            <span>${escapeHtml(tr.name)}</span>
+            <strong>${escapeHtml(tr.count)}</strong>
+          </span>
+        `;
+      })
+      .join("");
+
+    const augmentsHtml = [0, 1, 2]
+      .map((slotIdx) => {
+        const stageTag = ["2-1", "3-2", "4-2"][slotIdx];
+        const aug = (room.augments || [])[slotIdx];
+        if (!aug) {
+          return `
+            <div class="live-aug-slot is-empty">
+              <span class="live-aug-stage">Lõi #${slotIdx + 1} · ${stageTag}</span>
+              <span class="live-aug-empty-lbl">Chưa chọn</span>
+            </div>
+          `;
+        }
+        const augMeta = resolveAugment(aug.id) || resolveAugment(aug.name);
+        const aIcons = getEntityIcons(
+          { id: aug.id, icon_url: aug.icon_url || augMeta?.icon_url, online_icon_url: aug.online_icon_url || augMeta?.online_icon_url },
+          "augments",
+          aug.id
+        );
+        const tierCls = augmentTierClass(aug.tier || augMeta?.tier || "");
+        return `
+          <div class="live-aug-slot is-filled ${tierCls}" data-augment-id="${escapeHtml(aug.id)}" title="${escapeHtml(aug.desc || augMeta?.desc || aug.name)}">
+            ${aIcons.src ? `<img class="live-aug-icon" src="${escapeHtml(aIcons.src)}" alt="${escapeHtml(aug.name)}" width="34" height="34" loading="lazy" draggable="false" ${onlineAttrs(aIcons)}>` : ""}
+            <div class="live-aug-copy">
+              <span class="live-aug-stage">${escapeHtml(aug.stage || stageTag)}${aug.tier ? ` · ${escapeHtml(aug.tier)}` : ""}</span>
+              <strong>${escapeHtml(aug.name)}</strong>
+            </div>
+            ${
+              isHost
+                ? `<button type="button" class="live-mini-del" data-live-remove-aug="${slotIdx}" aria-label="Xóa lõi ${escapeHtml(aug.name)}">×</button>`
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    const itemBenchHtml = (room.item_bench || []).length
+      ? (room.item_bench || [])
+          .map((it, idx) => {
+            const itMeta = resolveItem(it.id);
+            const itIcons = getEntityIcons(
+              { id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url },
+              "items",
+              it.id
+            );
+            return `
+              <span class="live-bench-item-chip" title="${escapeHtml(it.name)}">
+                ${itIcons.src ? `<img src="${escapeHtml(itIcons.src)}" alt="${escapeHtml(it.name)}" width="22" height="22" loading="lazy" draggable="false" ${onlineAttrs(itIcons)}>` : ""}
+                <span>${escapeHtml(it.name)}</span>
+                ${
+                  isHost
+                    ? `<button type="button" class="live-mini-del" data-live-remove-item="${idx}" aria-label="Xóa ${escapeHtml(it.name)}">×</button>`
+                    : ""
+                }
+              </span>
+            `;
+          })
+          .join("")
+      : `<span class="live-empty-muted">Chưa có mảnh đồ / trang bị chờ trên hàng dự bị.</span>`;
+
+    const alertsHtml = (ai.alerts || []).length
+      ? (ai.alerts || [])
+          .map(
+            (al) => `
+              <article class="live-coach-item is-${escapeHtml(al.severity || "tip")}">
+                <div class="live-coach-head">
+                  <span class="live-coach-cat">${escapeHtml(al.category)}</span>
+                  <strong>${escapeHtml(al.title)}</strong>
+                </div>
+                <p class="live-coach-detail">${escapeHtml(al.detail)}</p>
+                ${al.action ? `<p class="live-coach-action">Cách xử lý: ${escapeHtml(al.action)}</p>` : ""}
+              </article>
+            `
+          )
+          .join("")
+      : `<p class="live-empty-muted">Cập nhật bàn cờ, vàng hoặc đồ để AI phân tích lỗi theo thời gian thực.</p>`;
+
+    const pivotCompsHtml = (ai.suggested_comps || []).length
+      ? (ai.suggested_comps || [])
+          .map(
+            (sc) => `
+              <div class="live-pivot-row">
+                <div class="live-pivot-top">
+                  <span class="tier-pill ${tierClass(sc.tier)}">${escapeHtml(sc.tier)}</span>
+                  <strong>${escapeHtml(sc.comp_name)}</strong>
+                  <span class="live-pivot-score">Khớp ${escapeHtml(sc.overlap_units)} tướng</span>
+                </div>
+                <p class="live-pivot-reason">${escapeHtml(sc.reason)}</p>
+              </div>
+            `
+          )
+          .join("")
+      : `<p class="live-empty-muted">Thêm tướng lên bàn cờ 4×7 để AI gợi ý 3 khung bài xoay tối ưu nhất.</p>`;
+
+    const roundsHtml = (room.rounds || []).length
+      ? room.rounds
+          .slice()
+          .reverse()
+          .map(
+            (rd) => `
+              <tr class="live-round-row is-${escapeHtml(String(rd.result || "LIVE").toLowerCase())}">
+                <td><strong>${escapeHtml(rd.stage_round)}</strong></td>
+                <td><span class="live-round-res is-${escapeHtml(String(rd.result || "LIVE").toLowerCase())}">${escapeHtml(rd.result)}</span></td>
+                <td>${escapeHtml(rd.hp_after)} HP ${rd.hp_delta ? `<span class="live-hp-delta">(${rd.hp_delta > 0 ? `+${rd.hp_delta}` : rd.hp_delta})</span>` : ""}</td>
+                <td>${escapeHtml(rd.gold_after)}g</td>
+                <td>Lv.${escapeHtml(rd.level)}</td>
+                <td>${escapeHtml(rd.opponent || "—")}</td>
+                <td>${escapeHtml([rd.augment_picked, ...(rd.items_crafted || []), rd.note].filter(Boolean).join(" · ") || rd.board_summary || "—")}</td>
+              </tr>
+            `
+          )
+          .join("")
+      : `<tr><td colspan="7" class="live-empty-muted">Chưa ghi nhận vòng đấu nào. Mỗi vòng đấu mới sẽ hiện theo thời gian thực tại đây.</td></tr>`;
+
+    const lobbyHtml = (room.lobby_players || []).length
+      ? room.lobby_players
+          .slice()
+          .sort((a, b) => Number(b.hp || 0) - Number(a.hp || 0))
+          .map(
+            (row, idx) => `
+              <div class="live-tel-lobby-row ${row.is_focused ? "is-me" : ""} ${row.eliminated ? "is-dead" : ""}">
+                <span class="live-tel-rank">#${idx + 1}</span>
+                <span class="live-tel-name">${escapeHtml(row.riot_id)}</span>
+                <span class="live-tel-lv">Lv.${escapeHtml(row.level)}</span>
+                ${row.gold != null ? `<span class="live-tel-gold">${escapeHtml(row.gold)}g</span>` : ""}
+                <span class="live-tel-hp ${row.hp <= 25 ? "is-low" : ""}">${escapeHtml(row.hp)} HP</span>
+              </div>
+            `
+          )
+          .join("")
+      : `<p class="live-empty-muted">Chạy PC Companion Bridge khi vào trận để tự động đồng bộ danh sách 8 nhà trong phòng.</p>`;
+
+    // Host live controls (only shown for room creator with host_token)
+    const champOptions = (state.champions || [])
+      .slice()
+      .sort((a, b) => (a.cost || 1) - (b.cost || 1) || (a.name_vi || a.name).localeCompare(b.name_vi || b.name))
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name_vi || c.name)} (${c.cost}v)</option>`)
+      .join("");
+    const augOptions = (state.augments || [])
+      .slice(0, 260)
+      .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name_vi || a.name)}${a.tier ? ` (${a.tier})` : ""}</option>`)
+      .join("");
+    const itemOptions = (state.items || [])
+      .slice(0, 140)
+      .map((it) => `<option value="${escapeHtml(it.id)}">${escapeHtml(it.name_vi || it.name)}</option>`)
+      .join("");
+
+    const hostDockHtml = isHost
+      ? `
+        <section class="coach-card live-host-dock" aria-label="Bảng điều khiển phát trực tiếp cho Chủ Phòng">
+          <div class="live-host-dock-head">
+            <div>
+              <span class="live-host-badge">CHỦ PHÒNG LIVE</span>
+              <h3>Cập Nhật Nhanh Từng Vòng &amp; Kết Nối PC Companion</h3>
+            </div>
+            <button type="button" class="btn btn-sm btn-danger-outline" data-live-close-room="1">Đóng Phòng Live</button>
+          </div>
+
+          <div class="live-companion-cmd-box">
+            <span class="live-companion-lbl">Lệnh kết nối PC Companion tự động (Windows/Mac, không cần cài thư viện):</span>
+            <div class="live-companion-cmd-row">
+              <code class="live-companion-code">${escapeHtml(bridgeCmd)}</code>
+              <button type="button" class="btn btn-sm" data-copy-bridge-cmd="${escapeHtml(bridgeCmd)}">Sao chép lệnh</button>
+            </div>
+          </div>
+
+          <form id="liveHostVitalsForm" class="live-host-vitals-grid">
+            <label>Trạng thái
+              <select name="client_phase">
+                <option value="lobby" ${room.client_phase === "lobby" ? "selected" : ""}>Online · Sảnh chờ</option>
+                <option value="matchmaking" ${room.client_phase === "matchmaking" ? "selected" : ""}>Online · Tìm trận</option>
+                <option value="in_game" ${room.client_phase === "in_game" ? "selected" : ""}>LIVE · Đang trong trận</option>
+                <option value="spectating" ${room.client_phase === "spectating" ? "selected" : ""}>LIVE · Đang Spectate</option>
+                <option value="end_of_game" ${room.client_phase === "end_of_game" ? "selected" : ""}>Kết thúc trận</option>
+              </select>
+            </label>
+            <label>Vòng đấu
+              <input type="text" name="stage_round" value="${escapeHtml(room.stage_round || "2-1")}" placeholder="3-2">
+            </label>
+            <label>Máu (HP)
+              <input type="number" name="hp" min="0" max="150" value="${escapeHtml(room.hp)}">
+            </label>
+            <label>Vàng hiện có
+              <input type="number" name="gold" min="0" max="300" value="${escapeHtml(room.gold)}">
+            </label>
+            <label>Cấp độ
+              <input type="number" name="level" min="1" max="10" value="${escapeHtml(room.level)}">
+            </label>
+            <label>Chuỗi (+Thắng/-Thua)
+              <input type="number" name="streak" min="-20" max="20" value="${escapeHtml(room.streak)}">
+            </label>
+            <label>Kết quả vòng này
+              <select name="round_result">
+                <option value="LIVE">Đang đánh</option>
+                <option value="W">Thắng (W)</option>
+                <option value="L">Thua (L)</option>
+                <option value="PVE">Quái (PVE)</option>
+              </select>
+            </label>
+            <label>Ghi chú vòng / Đối thủ
+              <input type="text" name="round_note" placeholder="vd: Roll 30g lên Viego 2★">
+            </label>
+            <div class="live-host-submit-wrap">
+              <button type="submit" class="btn btn-primary">Phát Cập Nhật Vòng Này</button>
+            </div>
+          </form>
+
+          <div class="live-host-pickers-row">
+            <form id="liveHostAddUnitForm" class="live-mini-form">
+              <select name="champion_id" aria-label="Chọn tướng thêm lên bàn cờ Live">${champOptions}</select>
+              <select name="star" aria-label="Cấp sao tướng">
+                <option value="1">1★</option>
+                <option value="2" selected>2★</option>
+                <option value="3">3★</option>
+              </select>
+              <select name="item_id" aria-label="Trang bị kèm theo">
+                <option value="">Không kèm đồ</option>
+                ${itemOptions}
+              </select>
+              <button type="submit" class="btn btn-sm">+ Thêm Tướng 4×7</button>
+            </form>
+
+            <form id="liveHostAddAugForm" class="live-mini-form">
+              <select name="augment_id" aria-label="Chọn Lõi Công Nghệ vừa lấy">${augOptions}</select>
+              <button type="submit" class="btn btn-sm">+ Thêm Lõi</button>
+            </form>
+
+            <form id="liveHostAddItemForm" class="live-mini-form">
+              <select name="bench_item_id" aria-label="Chọn trang bị hoặc mảnh đồ trên hàng chờ">${itemOptions}</select>
+              <button type="submit" class="btn btn-sm">+ Thêm Mảnh Đồ</button>
+            </form>
+          </div>
+        </section>
+      `
+      : "";
+
+    dom.liveRoomStage.innerHTML = `
+      <div class="coach-card live-stage-topbar ${isPlaying ? "is-live-on" : ""}">
+        <div class="live-stage-id">
+          <span class="live-pill-badge ${isPlaying ? "" : "is-lobby-badge"}">
+            <span class="live-pulse-dot" aria-hidden="true"></span>
+            <span>${escapeHtml(room.phase_label || room.client_phase)}</span>
+          </span>
+          <strong class="live-stage-player">${escapeHtml(room.riot_id)}</strong>
+          <span class="live-meta-pill">Phòng <strong>${escapeHtml(room.room_code)}</strong></span>
+          ${room.started_at_vn ? `<span class="live-meta-pill">Vào trận <strong>${escapeHtml(room.started_at_vn)}</strong></span>` : ""}
+          <span class="live-meta-pill">Vòng <strong>${escapeHtml(room.stage_round || "1-1")}</strong></span>
+          <span class="live-meta-pill">Thời gian <strong>${escapeHtml(room.elapsed_label || "00:00")}</strong></span>
+          <span class="live-meta-pill is-ws">${escapeHtml(wsBadge)} · ${escapeHtml(room.viewers_count || 0)} người xem</span>
+          ${room.companion_connected ? `<span class="live-meta-pill is-companion">PC Companion: ${escapeHtml(room.companion_source || "Đã kết nối")}</span>` : ""}
+        </div>
+        <div class="live-card-actions">
+          <button type="button" class="btn btn-sm" data-copy-live-link="${escapeHtml(room.room_code)}">Sao chép link xem Live</button>
+          <button type="button" class="btn btn-sm" data-leave-live-room="1">Danh sách phòng</button>
+        </div>
+      </div>
+
+      <div class="live-vitals-hud" aria-label="Chỉ số trực tiếp trong trận">
+        <div class="live-vital-tile is-hp ${room.hp <= 30 ? "is-danger" : ""}">
+          <span class="live-vital-lbl">Máu Linh Thú</span>
+          <strong class="live-vital-val">${escapeHtml(room.hp)} HP</strong>
+        </div>
+        <div class="live-vital-tile is-gold">
+          <span class="live-vital-lbl">Tiền Hiện Có</span>
+          <strong class="live-vital-val">${escapeHtml(room.gold)}g</strong>
+          <span class="live-vital-sub">Lãi +${interestGold}g/vòng · Kinh tế ${escapeHtml(ai.econ_grade || "B")}</span>
+        </div>
+        <div class="live-vital-tile">
+          <span class="live-vital-lbl">Cấp &amp; Chuỗi</span>
+          <strong class="live-vital-val">Lv.${escapeHtml(room.level)}</strong>
+          <span class="live-vital-sub">${room.streak > 0 ? `Chuỗi thắng +${room.streak}` : room.streak < 0 ? `Chuỗi thua ${room.streak}` : "Chưa có chuỗi"}</span>
+        </div>
+        <div class="live-vital-tile is-winrate">
+          <span class="live-vital-lbl">Dự Đoán Tỉ Thắng</span>
+          <strong class="live-vital-val">Top 4: ${formatNumber(ai.top4_rate_est ?? 50, 1)}%</strong>
+          <span class="live-vital-sub">Top 1: ${formatNumber(ai.win_rate_est ?? 12.5, 1)}% · Sức mạnh ${escapeHtml(ai.board_power ?? 50)}/100</span>
+        </div>
+        <div class="live-vital-tile">
+          <span class="live-vital-lbl">Giá Trị Đội Hình</span>
+          <strong class="live-vital-val">${escapeHtml(ai.board_value_gold ?? 0)}g</strong>
+          <span class="live-vital-sub">${escapeHtml(ai.item_tier_summary || "Theo dõi trang bị")}</span>
+        </div>
+      </div>
+
+      ${hostDockHtml}
+
+      <div class="live-broadcast-grid">
+        <div class="live-broadcast-main">
+          <section class="coach-card live-subcard" aria-label="3 Lõi Công Nghệ đang chọn trong trận">
+            <h3 class="live-subcard-title">3 Lõi Công Nghệ Đang Chọn</h3>
+            <div class="live-augs-row">${augmentsHtml}</div>
+          </section>
+
+          <section class="coach-card live-subcard" aria-label="Bàn cờ 4x7 trực tiếp và hàng chờ trang bị">
+            <div class="live-subcard-head">
+              <h3 class="live-subcard-title">Bàn Cờ 4×7 Trực Tiếp (${(room.board_units || []).length} tướng)</h3>
+              <div class="live-traits-bar">${activeTraitsHtml || '<span class="live-empty-muted">Chưa kích hoạt tộc/hệ</span>'}</div>
+            </div>
+            <div class="live-hex-board">${boardRowsHtml.join("")}</div>
+            <div class="live-item-bench-wrap">
+              <span class="live-bench-lbl">Hàng chờ trang bị / mảnh đồ:</span>
+              <div class="live-bench-items">${itemBenchHtml}</div>
+            </div>
+          </section>
+
+          <section class="coach-card live-subcard" aria-label="Diễn biến từng vòng đấu theo thời gian thực">
+            <h3 class="live-subcard-title">Diễn Biến Từng Vòng Đấu (${(room.rounds || []).length} vòng)</h3>
+            <div class="live-rounds-table-wrap">
+              <table class="live-rounds-table">
+                <thead>
+                  <tr>
+                    <th>Vòng</th>
+                    <th>KQ</th>
+                    <th>Máu</th>
+                    <th>Vàng</th>
+                    <th>Cấp</th>
+                    <th>Đối thủ</th>
+                    <th>Lõi / Đồ / Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody>${roundsHtml}</tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <aside class="live-broadcast-side">
+          <section class="coach-card live-subcard" aria-label="AI chỉ lỗi xử lý và tư vấn trực tiếp">
+            <h3 class="live-subcard-title">AI Chỉ Lỗi &amp; Tư Vấn Xử Lý Trực Tiếp</h3>
+            <div class="live-coach-stack">${alertsHtml}</div>
+          </section>
+
+          <section class="coach-card live-subcard" aria-label="Đội hình gợi ý xoay bài ngay từ bàn cờ hiện tại">
+            <h3 class="live-subcard-title">Đội Hình Nên Xoay Ngay (Từ Bàn Cờ Hiện Tại)</h3>
+            <div class="live-pivot-stack">${pivotCompsHtml}</div>
+          </section>
+
+          <section class="coach-card live-subcard" aria-label="Bảng máu 8 nhà trong phòng trực tiếp">
+            <h3 class="live-subcard-title">Bảng Máu 8 Nhà Trực Tiếp</h3>
+            <div class="live-tel-lobby-list">${lobbyHtml}</div>
+          </section>
+        </aside>
       </div>
     `;
   }
@@ -24592,6 +25575,25 @@
   }
   if (dom.playerLiveMatchCard) {
     dom.playerLiveMatchCard.addEventListener("click", (e) => {
+      const openRoomBtn = e.target.closest("[data-open-live-room]");
+      if (openRoomBtn && openRoomBtn.dataset.openLiveRoom) {
+        openLiveRoom(openRoomBtn.dataset.openLiveRoom);
+        return;
+      }
+      const startRoomBtn = e.target.closest("[data-start-live-room]");
+      if (startRoomBtn) {
+        const existingCode = startRoomBtn.dataset.existingRoom || "";
+        if (existingCode) {
+          openLiveRoom(existingCode);
+          return;
+        }
+        const rid = startRoomBtn.dataset.startLiveRoom || "";
+        const reg = startRoomBtn.dataset.startLiveRegion || "vn";
+        if (dom.liveCreateRiotId) dom.liveCreateRiotId.value = rid;
+        if (dom.liveCreateRegion) dom.liveCreateRegion.value = reg;
+        createLiveRoom({ riotId: rid, region: reg });
+        return;
+      }
       const openSpec = e.target.closest("[data-open-spectator-match]");
       if (openSpec) {
         openSpectatorMatch(openSpec.dataset.openSpectatorMatch, { scroll: true });
@@ -24612,6 +25614,230 @@
         const rid = scoutBtn.dataset.scoutPlayer || "";
         const reg = scoutBtn.dataset.scoutRegion || state.lastSearchedRegion || "vn";
         if (rid) handlePlayerLookup(false, { rawId: rid, region: reg });
+      }
+    });
+  }
+
+  // Live Telemetry Room Hub & Stage Event Listeners
+  if (dom.refreshLiveRoomsBtn) {
+    dom.refreshLiveRoomsBtn.addEventListener("click", () => {
+      fetchActiveLiveRooms();
+      showSyncToast("Đã làm mới danh sách phòng Live.");
+    });
+  }
+  if (dom.liveCreateRoomForm) {
+    dom.liveCreateRoomForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const rid = dom.liveCreateRiotId ? dom.liveCreateRiotId.value : "";
+      const reg = dom.liveCreateRegion ? dom.liveCreateRegion.value : "vn";
+      createLiveRoom({ riotId: rid, region: reg });
+    });
+  }
+  if (dom.liveJoinRoomForm) {
+    dom.liveJoinRoomForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const code = dom.liveJoinCodeInput ? dom.liveJoinCodeInput.value : "";
+      if (code.trim()) openLiveRoom(code.trim());
+    });
+  }
+  if (dom.liveActiveRoomsWrap) {
+    dom.liveActiveRoomsWrap.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-open-live-room]");
+      if (btn && btn.dataset.openLiveRoom) {
+        openLiveRoom(btn.dataset.openLiveRoom);
+      }
+    });
+  }
+  if (dom.liveRoomStage) {
+    dom.liveRoomStage.addEventListener("click", async (e) => {
+      const copyLinkBtn = e.target.closest("[data-copy-live-link]");
+      if (copyLinkBtn) {
+        const code = copyLinkBtn.dataset.copyLiveLink || state.liveRoomCode;
+        const shareUrl = `${window.location.origin}${routeHref(`/live/${encodeURIComponent(code)}`)}`;
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          showSyncToast(`Đã sao chép link xem trực tiếp phòng ${code}!`);
+        } catch {
+          showSyncToast(`Link phòng Live: ${shareUrl}`);
+        }
+        return;
+      }
+      const copyCmdBtn = e.target.closest("[data-copy-bridge-cmd]");
+      if (copyCmdBtn) {
+        const cmd = copyCmdBtn.dataset.copyBridgeCmd || "";
+        try {
+          await navigator.clipboard.writeText(cmd);
+          showSyncToast("Đã sao chép lệnh chạy PC Companion Bridge!");
+        } catch {
+          showSyncToast("Hãy bôi đen và copy dòng lệnh PC Companion.");
+        }
+        return;
+      }
+      const leaveBtn = e.target.closest("[data-leave-live-room]");
+      if (leaveBtn) {
+        disconnectLiveRoomWs();
+        state.liveRoomCode = "";
+        state.liveRoomState = null;
+        state.liveRoomError = "";
+        navigateTo("/live");
+        return;
+      }
+      const closeBtn = e.target.closest("[data-live-close-room]");
+      if (closeBtn && state.liveRoomCode && state.liveRoomHostToken) {
+        try {
+          await fetchJson(liveApiUrl(`/api/live-session/${encodeURIComponent(state.liveRoomCode)}`), {
+            method: "DELETE",
+            headers: { "X-Host-Token": state.liveRoomHostToken },
+          });
+          disconnectLiveRoomWs();
+          state.liveRoomCode = "";
+          state.liveRoomState = null;
+          showSyncToast("Đã đóng phòng Live thành công.");
+          await fetchActiveLiveRooms();
+          navigateTo("/live");
+        } catch (err) {
+          showSyncToast(`Không đóng được phòng: ${err?.message || "Lỗi"}`);
+        }
+        return;
+      }
+      const rmUnit = e.target.closest("[data-live-remove-unit]");
+      if (rmUnit && state.liveRoomState) {
+        const hexIdx = Number(rmUnit.dataset.liveRemoveUnit);
+        const nextUnits = (state.liveRoomState.board_units || []).filter((u, idx) => {
+          const slot = u.hex_index != null ? Number(u.hex_index) : idx;
+          return slot !== hexIdx;
+        });
+        pushLiveRoomPatch({ board_units: nextUnits }, "Đã bỏ tướng khỏi bàn cờ Live.");
+        return;
+      }
+      const rmAug = e.target.closest("[data-live-remove-aug]");
+      if (rmAug && state.liveRoomState) {
+        const aIdx = Number(rmAug.dataset.liveRemoveAug);
+        const nextAugs = (state.liveRoomState.augments || []).filter((_, i) => i !== aIdx);
+        pushLiveRoomPatch({ augments: nextAugs }, "Đã xóa Lõi Công Nghệ.");
+        return;
+      }
+      const rmItem = e.target.closest("[data-live-remove-item]");
+      if (rmItem && state.liveRoomState) {
+        const iIdx = Number(rmItem.dataset.liveRemoveItem);
+        const nextItems = (state.liveRoomState.item_bench || []).filter((_, i) => i !== iIdx);
+        pushLiveRoomPatch({ item_bench: nextItems }, "Đã xóa mảnh đồ khỏi hàng chờ.");
+        return;
+      }
+      const augSlot = e.target.closest(".live-aug-slot[data-augment-id]");
+      if (augSlot && augSlot.dataset.augmentId) {
+        openAugmentModal(augSlot.dataset.augmentId, augSlot);
+        return;
+      }
+      const champHex = e.target.closest(".live-hex-cell[data-champ-id]");
+      if (champHex && champHex.dataset.champId) {
+        openChampionModal(champHex.dataset.champId, champHex);
+      }
+    });
+
+    dom.liveRoomStage.addEventListener("submit", async (e) => {
+      const form = e.target;
+      if (!(form instanceof HTMLFormElement) || !state.liveRoomState) return;
+      e.preventDefault();
+      const fd = new FormData(form);
+
+      if (form.id === "liveHostVitalsForm") {
+        const prevHp = Number(state.liveRoomState.hp ?? 100);
+        const nextHp = Number(fd.get("hp") ?? prevHp);
+        const nextGold = Number(fd.get("gold") ?? 0);
+        const nextLv = Number(fd.get("level") ?? 1);
+        const nextStreak = Number(fd.get("streak") ?? 0);
+        const nextStage = String(fd.get("stage_round") || state.liveRoomState.stage_round || "2-1").trim();
+        const nextPhase = String(fd.get("client_phase") || state.liveRoomState.client_phase || "in_game");
+        const rRes = String(fd.get("round_result") || "LIVE");
+        const rNote = String(fd.get("round_note") || "").trim();
+        const boardNames = (state.liveRoomState.board_units || []).map((u) => `${u.name} ${u.star}★`).slice(0, 5).join(", ");
+        const patch = {
+          client_phase: nextPhase,
+          stage_round: nextStage,
+          hp: nextHp,
+          gold: nextGold,
+          level: nextLv,
+          streak: nextStreak,
+          round_entry: {
+            stage_round: nextStage,
+            result: rRes,
+            hp_after: nextHp,
+            hp_delta: nextHp - prevHp,
+            gold_after: nextGold,
+            level: nextLv,
+            streak: nextStreak,
+            note: rNote,
+            board_summary: boardNames,
+          },
+        };
+        await pushLiveRoomPatch(patch, `Đã phát trực tiếp vòng ${nextStage} (${nextHp} HP · ${nextGold}g)!`);
+        return;
+      }
+
+      if (form.id === "liveHostAddUnitForm") {
+        const cid = String(fd.get("champion_id") || "");
+        const star = Number(fd.get("star") || 2);
+        const iid = String(fd.get("item_id") || "");
+        if (!cid) return;
+        const ch = resolveChamp(cid);
+        const current = Array.isArray(state.liveRoomState.board_units) ? state.liveRoomState.board_units.slice() : [];
+        const occupied = new Set(current.map((u) => u.hex_index).filter((v) => v != null));
+        const role = classifyRole(ch);
+        const pref =
+          role === 0
+            ? [3, 2, 4, 1, 5, 0, 6, 10, 9, 11]
+            : role === 1
+              ? [10, 9, 11, 8, 12, 7, 13, 3, 2, 4]
+              : [21, 27, 22, 26, 23, 25, 24, 14, 20];
+        let hexIdx = pref.find((i) => !occupied.has(i));
+        if (hexIdx === undefined) {
+          for (let i = 0; i < BOARD_SIZE; i++) {
+            if (!occupied.has(i)) {
+              hexIdx = i;
+              break;
+            }
+          }
+        }
+        current.push({
+          champion_id: ch ? ch.id : cid,
+          name: ch ? ch.name_vi || ch.name : cid,
+          cost: ch ? ch.cost : 1,
+          star,
+          hex_index: hexIdx ?? 0,
+          items: iid ? [iid] : [],
+        });
+        await pushLiveRoomPatch({ board_units: current }, `Đã thêm ${ch ? ch.name_vi || ch.name : cid} (${star}★) lên bàn cờ Live.`);
+        return;
+      }
+
+      if (form.id === "liveHostAddAugForm") {
+        const aid = String(fd.get("augment_id") || "");
+        if (!aid) return;
+        const aug = resolveAugment(aid);
+        const current = Array.isArray(state.liveRoomState.augments) ? state.liveRoomState.augments.slice(0, 2) : [];
+        const stageTag = ["2-1", "3-2", "4-2"][current.length] || state.liveRoomState.stage_round || "4-2";
+        current.push({
+          id: aug ? aug.id : aid,
+          name: aug ? aug.name_vi || aug.name : aid,
+          tier: aug ? aug.tier || "" : "",
+          stage: stageTag,
+        });
+        await pushLiveRoomPatch({ augments: current }, `Đã thêm Lõi: ${aug ? aug.name_vi || aug.name : aid}.`);
+        return;
+      }
+
+      if (form.id === "liveHostAddItemForm") {
+        const iid = String(fd.get("bench_item_id") || "");
+        if (!iid) return;
+        const it = resolveItem(iid);
+        const current = Array.isArray(state.liveRoomState.item_bench) ? state.liveRoomState.item_bench.slice() : [];
+        current.push({
+          id: it ? it.id : iid,
+          name: it ? it.name_vi || it.name : iid,
+          is_component: it ? !Array.isArray(it.components) || !it.components.length : true,
+        });
+        await pushLiveRoomPatch({ item_bench: current }, `Đã thêm đồ chờ: ${it ? it.name_vi || it.name : iid}.`);
       }
     });
   }

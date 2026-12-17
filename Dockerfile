@@ -13,6 +13,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY companion ./companion
 COPY data ./data
 COPY scripts ./scripts
 COPY web ./web

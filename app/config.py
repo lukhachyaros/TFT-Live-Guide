@@ -48,7 +48,7 @@ def _env_optional_str(name: str) -> str | None:
 def _env_cors_origins() -> list[str]:
     raw = os.getenv("CORS_ORIGINS")
     if raw is None:
-        raw = "http://localhost:8000,http://127.0.0.1:8000"
+        raw = "http://localhost:8000,http://127.0.0.1:8000,https://lukhachyaros.github.io"
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 

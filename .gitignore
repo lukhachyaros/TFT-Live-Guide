@@ -13,4 +13,6 @@ web/patch-notes/
 web/pbe/
 web/player/
 web/comp/
-
+web/live/
+.firebaserc
+vendor/

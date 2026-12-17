@@ -639,17 +639,70 @@ class LiveLobbyPlayer(BaseModel):
     rank_tier: str = ""
     avg_placement: float | None = None
     top4_rate: float | None = None
+    win_rate: float | None = None
     recent_games: int = 0
+    recent_placements: list[int] = Field(default_factory=list)
+    predicted_win_chance: float | None = None
+    predicted_top4_chance: float | None = None
+    projected_rank: int | None = None
     playstyle_badge: str = ""
     likely_comps: list[str] = Field(default_factory=list)
+    preferred_items: list[str] = Field(default_factory=list)
+    preferred_augments: list[str] = Field(default_factory=list)
     favorite_units: list[MatchUnit] = Field(default_factory=list)
 
 
-class LiveMatchResponse(BaseModel):
-    """Live TFT match status and 8-player lobby scout payload from Riot spectator-tft-v5."""
+class LiveStageMilestone(BaseModel):
+    """Estimated TFT stage/round checkpoint along the live match timeline."""
 
-    status: Literal["in_game", "not_in_game", "riot_key_required", "unavailable"] = "not_in_game"
+    stage: str
+    label: str
+    kind: Literal["pve", "augment", "carousel", "combat"] = "combat"
+    est_seconds: int = 0
+    state: Literal["done", "current", "upcoming"] = "upcoming"
+
+
+class LiveCoachAlert(BaseModel):
+    """Actionable real-time Set 19 coaching insight or mistake warning."""
+
+    severity: Literal["critical", "warning", "tip", "strength"] = "tip"
+    category: str = "Chiến thuật"
+    title: str
+    detail: str
+    action: str = ""
+
+
+class RiotLiveStanding(BaseModel):
+    """Direct official Riot tft-league-v1 + tft-match-v1 standing and recency pulse."""
+
+    tier: str = ""
+    division: str = ""
+    rank_label: str = ""
+    lp: int = 0
+    wins: int = 0
+    losses: int = 0
+    win_rate: float = 0.0
+    hot_streak: bool = False
+    last_match_id: str = ""
+    last_match_ended_at: str = ""
+    last_match_minutes_ago: int | None = None
+    activity_hint: str = ""
+
+
+class LiveMatchResponse(BaseModel):
+    """Live TFT match status and 8-player lobby scout payload from Riot API + live telemetry."""
+
+    status: Literal["in_game", "not_in_game", "dev_key_limited", "riot_key_required", "unavailable"] = "not_in_game"
     in_game: bool = False
+    online_status: Literal[
+        "in_game",
+        "in_lobby",
+        "matchmaking",
+        "spectating",
+        "recently_active",
+        "offline_or_unknown",
+    ] = "offline_or_unknown"
+    online_label: str = ""
     riot_api_configured: bool = False
     checked_at: str = ""
     region: str = "vn"
@@ -660,14 +713,218 @@ class LiveMatchResponse(BaseModel):
     queue_id: int = 0
     queue_name: str = ""
     game_start_time: int = 0
+    started_at_iso: str = ""
+    started_at_vn: str = ""
     elapsed_seconds: int = 0
     elapsed_label: str = ""
     estimated_stage: str = ""
     lobby_avg_rating: str = ""
+    spectator_encryption_key: str = ""
+    stage_timeline: list[LiveStageMilestone] = Field(default_factory=list)
+    lobby_coach_tips: list[LiveCoachAlert] = Field(default_factory=list)
+    riot_standing: RiotLiveStanding | None = None
+    telemetry_room_code: str = ""
+    telemetry_phase: str = ""
     participants: list[LiveLobbyPlayer] = Field(default_factory=list)
     contested_comps: list[LiveLobbyContestedComp] = Field(default_factory=list)
     contested_units: list[LiveLobbyContestedUnit] = Field(default_factory=list)
     note: str = ""
+
+
+class LiveTelemetryBoardUnit(BaseModel):
+    """Single unit placed on the live 4x7 hex board or bench in a Live Telemetry Room."""
+
+    champion_id: str
+    name: str = ""
+    cost: int = 1
+    star: int = Field(default=1, ge=1, le=4)
+    hex_index: int | None = Field(default=None, ge=0, le=27)
+    icon_url: str = ""
+    online_icon_url: str = ""
+    items: list[str] = Field(default_factory=list)
+    item_names: list[str] = Field(default_factory=list)
+    item_icons: list[str] = Field(default_factory=list)
+    item_online_icons: list[str] = Field(default_factory=list)
+
+
+class LiveTelemetryAugment(BaseModel):
+    """Augment selected during a live match."""
+
+    id: str
+    name: str = ""
+    tier: str = ""
+    stage: str = ""
+    icon_url: str = ""
+    online_icon_url: str = ""
+    desc: str = ""
+
+
+class LiveTelemetryItem(BaseModel):
+    """Uncombined component or completed item sitting on the live item bench."""
+
+    id: str
+    name: str = ""
+    icon_url: str = ""
+    online_icon_url: str = ""
+    is_component: bool = False
+
+
+class LiveTelemetryRoundEntry(BaseModel):
+    """Chronological snapshot of one completed or active TFT round."""
+
+    stage_round: str
+    result: Literal["W", "L", "PVE", "LIVE"] = "LIVE"
+    opponent: str = ""
+    hp_after: int = 100
+    hp_delta: int = 0
+    gold_after: int = 0
+    level: int = 1
+    streak: int = 0
+    augment_picked: str = ""
+    items_crafted: list[str] = Field(default_factory=list)
+    board_summary: str = ""
+    note: str = ""
+    timestamp: str = ""
+
+
+class LiveTelemetryLobbyRow(BaseModel):
+    """Live HP/Level/Gold standing of a player in the 8-player lobby."""
+
+    riot_id: str
+    hp: int = 100
+    level: int = 1
+    gold: int | None = None
+    streak: int = 0
+    eliminated: bool = False
+    is_focused: bool = False
+    comp_hint: str = ""
+    rank_text: str = ""
+
+
+class LiveTelemetryCompHint(BaseModel):
+    """Live recommended target/pivot comp computed from the current live board."""
+
+    comp_id: str
+    comp_name: str
+    tier: str = "A"
+    overlap_units: int = 0
+    match_score: float = 0.0
+    missing_core: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
+class LiveTelemetryAiSummary(BaseModel):
+    """Real-time Set 19 AI coach assessment for the current live board state."""
+
+    board_power: int = 50
+    econ_grade: str = "B"
+    win_rate_est: float = 12.5
+    top4_rate_est: float = 50.0
+    board_value_gold: int = 0
+    item_tier_summary: str = ""
+    active_traits: list[MatchTrait] = Field(default_factory=list)
+    alerts: list[LiveCoachAlert] = Field(default_factory=list)
+    suggested_comps: list[LiveTelemetryCompHint] = Field(default_factory=list)
+
+
+class LiveSessionCreateRequest(BaseModel):
+    """Payload to open a new real-time Live Telemetry Room."""
+
+    riot_id: str = Field(..., min_length=1, max_length=60)
+    region: str = Field(default="vn", max_length=10)
+    queue_name: str = Field(default="Xếp hạng", max_length=40)
+    is_public: bool = True
+
+
+class LiveSessionCreateResponse(BaseModel):
+    """Returned once when creating a Live Telemetry Room (includes secret host_token)."""
+
+    room_code: str
+    host_token: str
+    viewer_path: str
+    riot_id: str
+    region: str
+    created_at: str
+
+
+class LiveSessionPushRequest(BaseModel):
+    """Incremental or full live telemetry update pushed by PC Companion or Live Console."""
+
+    client_phase: Literal[
+        "offline",
+        "lobby",
+        "matchmaking",
+        "loading",
+        "in_game",
+        "spectating",
+        "end_of_game",
+    ] | None = None
+    riot_id: str | None = None
+    region: str | None = None
+    queue_name: str | None = None
+    match_started_at: str | None = None
+    elapsed_seconds: int | None = Field(default=None, ge=0, le=7200)
+    stage_round: str | None = Field(default=None, max_length=12)
+    hp: int | None = Field(default=None, ge=0, le=150)
+    gold: int | None = Field(default=None, ge=0, le=500)
+    level: int | None = Field(default=None, ge=1, le=11)
+    xp: int | None = Field(default=None, ge=0, le=200)
+    xp_to_next: int | None = Field(default=None, ge=0, le=200)
+    streak: int | None = Field(default=None, ge=-30, le=30)
+    rerolls_this_round: int | None = Field(default=None, ge=0, le=200)
+    companion_connected: bool | None = None
+    companion_source: str | None = Field(default=None, max_length=60)
+    augments: list[LiveTelemetryAugment] | None = None
+    item_bench: list[LiveTelemetryItem] | None = None
+    board_units: list[LiveTelemetryBoardUnit] | None = None
+    bench_units: list[LiveTelemetryBoardUnit] | None = None
+    lobby_players: list[LiveTelemetryLobbyRow] | None = None
+    round_entry: LiveTelemetryRoundEntry | None = None
+    rounds: list[LiveTelemetryRoundEntry] | None = None
+
+
+class LiveSessionState(BaseModel):
+    """Full public real-time snapshot of an active Live Telemetry Room."""
+
+    room_code: str
+    riot_id: str
+    region: str = "vn"
+    queue_name: str = "Xếp hạng"
+    is_public: bool = True
+    created_at: str = ""
+    updated_at: str = ""
+    client_phase: Literal[
+        "offline",
+        "lobby",
+        "matchmaking",
+        "loading",
+        "in_game",
+        "spectating",
+        "end_of_game",
+    ] = "lobby"
+    phase_label: str = "Đang ở sảnh chờ"
+    companion_connected: bool = False
+    companion_source: str = ""
+    match_started_at: str = ""
+    started_at_vn: str = ""
+    elapsed_seconds: int = 0
+    elapsed_label: str = "00:00"
+    stage_round: str = "1-1"
+    hp: int = 100
+    gold: int = 0
+    level: int = 1
+    xp: int = 0
+    xp_to_next: int = 2
+    streak: int = 0
+    rerolls_this_round: int = 0
+    viewers_count: int = 0
+    augments: list[LiveTelemetryAugment] = Field(default_factory=list)
+    item_bench: list[LiveTelemetryItem] = Field(default_factory=list)
+    board_units: list[LiveTelemetryBoardUnit] = Field(default_factory=list)
+    bench_units: list[LiveTelemetryBoardUnit] = Field(default_factory=list)
+    lobby_players: list[LiveTelemetryLobbyRow] = Field(default_factory=list)
+    rounds: list[LiveTelemetryRoundEntry] = Field(default_factory=list)
+    ai_summary: LiveTelemetryAiSummary = Field(default_factory=LiveTelemetryAiSummary)
 
 
 class EmblemInfo(BaseModel):
