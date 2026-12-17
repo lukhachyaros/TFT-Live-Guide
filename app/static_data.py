@@ -246,6 +246,21 @@ def compact_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", strip_accents(text).lower())
 
 
+def _normalize_team_planner_hex(raw: Any) -> str:
+    """Normalize a Riot 12-bit Team Planner champion ID into 3 lowercase hex digits (e.g. '3e9')."""
+    if raw is None or isinstance(raw, bool):
+        return ""
+    if isinstance(raw, int):
+        return f"{raw:03x}" if 0 < raw <= 0xFFF else ""
+    cleaned = str(raw).strip().lower()
+    if cleaned.startswith("0x"):
+        cleaned = cleaned[2:]
+    if not cleaned or not re.fullmatch(r"[0-9a-f]{1,3}", cleaned):
+        return ""
+    val = int(cleaned, 16)
+    return f"{val:03x}" if 0 < val <= 0xFFF else ""
+
+
 def _format_number(value: float, fmt: str | None = None, precision: int | None = None) -> str:
     """Format a TFT numeric curve or attribute value according to template format."""
     fmt_low = (fmt or "").lower()
@@ -797,6 +812,33 @@ class StaticCatalog:
             return re.sub(r"(?<!^)([A-Z])", r" \1", cleaned).replace("_", " ").strip()
         return raw
 
+    def build_team_planner_code(
+        self,
+        champion_ids: list[str],
+        *,
+        set_suffix: str | None = None,
+    ) -> str:
+        """Encode up to 10 Set 19 champions into Riot's official v2 Team Planner string (02 + 10x3hex + TFTSet19)."""
+        slots: list[str] = []
+        seen_hex: set[str] = set()
+        for ref in champion_ids:
+            champ = self.resolve_champion(ref)
+            if not champ:
+                continue
+            code_hex = _normalize_team_planner_hex(champ.team_planner_code)
+            if not code_hex or code_hex in seen_hex:
+                continue
+            seen_hex.add(code_hex)
+            slots.append(code_hex)
+            if len(slots) >= 10:
+                break
+        if not slots:
+            return ""
+        while len(slots) < 10:
+            slots.append("000")
+        suffix = set_suffix or f"TFTSet{self.set}"
+        return f"02{''.join(slots)}{suffix}"
+
     def compute_traits(self, champion_ids: list[str]) -> list[CompTraitSummary]:
         """Compute active and partial traits from a list of champion IDs/references."""
         seen_ids: set[str] = set()
@@ -1292,6 +1334,7 @@ async def build_static_catalog_from_remote(
                 mana_max=mana_max,
             ),
             is_unlockable=bool(m_en.get("unlock")),
+            team_planner_code=_normalize_team_planner_hex(m_en.get("code")),
             stats=_extract_champion_stats(stats),
         )
 

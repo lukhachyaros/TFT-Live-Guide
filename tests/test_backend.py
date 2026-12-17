@@ -2319,5 +2319,413 @@ class EmblemAdvisorTests(unittest.TestCase):
             self.assertEqual(active_by_id["DA_Manager19"]["active_breakpoint"], 4)
 
 
+class TeamPlannerCodeTests(unittest.TestCase):
+    """Verify official Riot Set 19 Team Planner v2 codes (02 + 10x3hex + TFTSet19)."""
+
+    def test_live_champions_comps_and_emblem_recs_have_valid_team_planner_codes(self) -> None:
+        code_re = re.compile(r"^02[0-9a-f]{30}TFTSet19$")
+        hex_re = re.compile(r"^[0-9a-f]{3}$")
+
+        application = create_app()
+        with TestClient(application) as client:
+            champs_resp = client.get("/api/champions")
+            self.assertEqual(champs_resp.status_code, 200)
+            champs = champs_resp.json()
+            self.assertGreaterEqual(len(champs), 94)
+            for ch in champs:
+                self.assertRegex(
+                    ch.get("team_planner_code", ""),
+                    hex_re,
+                    f"Missing/invalid 3-hex team_planner_code for {ch['id']}",
+                )
+
+            comps_resp = client.get("/api/comps")
+            self.assertEqual(comps_resp.status_code, 200)
+            comps = comps_resp.json()
+            self.assertGreaterEqual(len(comps), 10)
+            for comp in comps:
+                tp = comp.get("team_planner_code", "")
+                self.assertRegex(tp, code_re, f"Invalid team_planner_code for comp {comp['id']}: {tp!r}")
+                self.assertEqual(len(tp), 40)
+
+            emb_resp = client.post(
+                "/api/emblem-advisor",
+                json={"emblems": ["DA_KDA19_Emblem"], "target_level": 8, "focus_mode": "optimal"},
+            )
+            self.assertEqual(emb_resp.status_code, 200)
+            for rec in emb_resp.json()["results"]:
+                tp = rec.get("team_planner_code", "")
+                self.assertRegex(tp, code_re, f"Invalid team_planner_code for emblem rec {rec['id']}: {tp!r}")
+
+    def test_team_planner_code_dedup_and_10_slot_padding(self) -> None:
+        catalog = load_static_snapshot(Settings.from_env().snapshot_dir / "static_set19.json", env="live")
+        # Duplicate + fewer than 10 units pads with 000 to exactly 40 chars
+        c_small = catalog.build_team_planner_code(["DA_19_Ahri", "DA_19_Ahri", "DA_Amumu19"])
+        self.assertTrue(c_small.startswith("02"))
+        self.assertTrue(c_small.endswith("TFTSet19"))
+        self.assertEqual(len(c_small), 40)
+        self.assertEqual(c_small[8:32], "000" * 8)
+
+        # More than 10 units caps cleanly at 10 unique 3-hex slots
+        twelve_ids = list(catalog.champions.keys())[:12]
+        c_max = catalog.build_team_planner_code(twelve_ids)
+        self.assertEqual(len(c_max), 40)
+        self.assertNotIn("000", c_max[2:32])
+
+
+class KnowledgeBaseTests(unittest.TestCase):
+    """Verify Set 19 Knowledge Base completeness, canonical IDs, API/JSON export, player & board AI engines."""
+
+    REQUIRED_TOP_KEYS = (
+        "set",
+        "set_name_vi",
+        "patch",
+        "item_meta_changes",
+        "item_tier_list",
+        "item_rules",
+        "champion_item_synergies",
+        "unlock_rules",
+        "tempo_hacks",
+        "augment_artifact_synergies",
+        "comp_archetypes",
+        "flex_tanks",
+        "positioning_rules",
+        "counter_positioning",
+        "champion_bis",
+    )
+
+    def _load_real_catalog(self) -> StaticCatalog:
+        return load_static_snapshot(Settings.from_env().snapshot_dir / "static_set19.json", env="live")
+
+    def test_kb_all_five_sections_canonical_ids_icons_and_hygiene(self) -> None:
+        from app.knowledge_base import build_kb_export_payload
+
+        catalog = self._load_real_catalog()
+        kb = build_kb_export_payload(catalog)
+
+        for key in self.REQUIRED_TOP_KEYS:
+            self.assertIn(key, kb, f"Missing top-level KB key: {key}")
+
+        self.assertEqual(kb["set"], 19)
+        self.assertEqual(kb["set_name_vi"], "Nhạc Hội Muôn Màu")
+        self.assertEqual(len(kb["item_meta_changes"]), 6)
+        self.assertEqual(
+            {tier: len(rows) for tier, rows in kb["item_tier_list"].items()},
+            {"S": 8, "A": 9, "B": 10, "C": 8},
+        )
+        self.assertGreaterEqual(len(kb["item_rules"]), 8)
+        self.assertGreaterEqual(len(kb["champion_item_synergies"]), 6)
+        self.assertEqual(len(kb["unlock_rules"]), 6)
+        self.assertEqual(len(kb["tempo_hacks"]), 6)
+        self.assertGreaterEqual(len(kb["augment_artifact_synergies"]), 10)
+        self.assertEqual(len(kb["comp_archetypes"]), 14)
+        self.assertEqual(len(kb["flex_tanks"]["top_flex"]), 5)
+        self.assertEqual(len(kb["flex_tanks"]["traps"]), 2)
+        self.assertEqual(len(kb["positioning_rules"]), 19)
+        self.assertEqual(len(kb["counter_positioning"]), 4)
+        self.assertEqual(len(kb["champion_bis"]), len(catalog.champions))
+
+        # Verify every single referenced ID resolves to a canonical Set 19 entity
+        for entry in kb["item_meta_changes"]:
+            self.assertIn(entry["item_id"], catalog.items)
+            self.assertTrue(entry["icon_url"].startswith("/static/assets/"))
+        for rows in kb["item_tier_list"].values():
+            for row in rows:
+                self.assertIn(row["item_id"], catalog.items)
+                self.assertTrue(row["icon_url"].startswith("/static/assets/"))
+        for syn in kb["champion_item_synergies"]:
+            self.assertIn(syn["champion_id"], catalog.champions)
+            for it in syn["recommended_items"] + syn["avoid_items"]:
+                self.assertIn(it["item_id"], catalog.items)
+        for u in kb["unlock_rules"]:
+            if u["champion_id"]:
+                self.assertIn(u["champion_id"], catalog.champions)
+            for cid in u["related_champion_ids"]:
+                self.assertIn(cid, catalog.champions)
+            for tid in u["related_trait_ids"]:
+                self.assertIn(tid, catalog.traits)
+        for syn in kb["augment_artifact_synergies"]:
+            for aid in syn["augment_ids"]:
+                self.assertIn(aid, catalog.augments)
+            for iid in syn["item_ids"]:
+                self.assertIn(iid, catalog.items)
+            for cid in syn["champion_ids"]:
+                self.assertIn(cid, catalog.champions)
+            for tid in syn["trait_ids"]:
+                self.assertIn(tid, catalog.traits)
+        for arch in kb["comp_archetypes"]:
+            for cid in arch["key_champion_ids"]:
+                self.assertIn(cid, catalog.champions)
+            for tid in arch["key_trait_ids"]:
+                self.assertIn(tid, catalog.traits)
+        for group in ("top_flex", "traps"):
+            for t in kb["flex_tanks"][group]:
+                self.assertIn(t["champion_id"], catalog.champions)
+        for p in kb["positioning_rules"]:
+            for cid in p["champion_ids"]:
+                self.assertIn(cid, catalog.champions)
+            for tid in p["trait_ids"]:
+                self.assertIn(tid, catalog.traits)
+        for cid, bis in kb["champion_bis"].items():
+            self.assertIn(cid, catalog.champions)
+            for it in bis["items"] + bis["alt_items"] + bis["avoid_items"]:
+                self.assertIn(it["item_id"], catalog.items)
+
+        # Specific critical Set 19 mechanics must be encoded accurately
+        sona_bis = kb["champion_bis"]["DA_Sona19"]
+        sona_avoid_ids = {it["item_id"] for it in sona_bis["avoid_items"]}
+        self.assertEqual(sona_avoid_ids, {"DA_SpearOfShojin", "DA_NashorsTooth"})
+
+        karthus_avoid_ids = {it["item_id"] for it in kb["champion_bis"]["DA_Karthus19"]["avoid_items"]}
+        self.assertEqual(karthus_avoid_ids, {"DA_SpearOfShojin", "DA_BlueBuff"})
+
+        qiyana_items = [it["item_id"] for it in kb["champion_bis"]["DA_Qiyana19"]["items"]]
+        self.assertIn("DA_Deathblade", qiyana_items)
+
+        # Strict guardrails: zero data-source mentions or data:image URIs in KB text
+        serialized = json.dumps(kb, ensure_ascii=False)
+        self.assertNotIn("data:image/", serialized.lower())
+        self.assertNotIn("http://", serialized.lower())
+        text_no_urls = re.sub(r"https?://[^\s\"<>]+", "", serialized).lower()
+        for forbidden in (
+            "metatft",
+            "op.gg",
+            "tftacademy",
+            "tftactics",
+            "tactics.tools",
+            "ddragon",
+            "data dragon",
+            "nguồn dữ liệu",
+        ):
+            self.assertNotIn(forbidden, text_no_urls, f"Forbidden visible source word in KB: {forbidden}")
+
+    def test_api_knowledge_and_static_json_export(self) -> None:
+        kb_json_path = ROOT / "web" / "data" / "knowledge_base.json"
+        self.assertTrue(kb_json_path.is_file(), "web/data/knowledge_base.json must be generated by scripts/build_data.py")
+        file_payload = json.loads(kb_json_path.read_text(encoding="utf-8"))
+
+        application = create_app()
+        with TestClient(application) as client:
+            resp = client.get("/api/knowledge")
+            self.assertEqual(resp.status_code, 200, resp.text)
+            api_payload = resp.json()
+
+        for key in self.REQUIRED_TOP_KEYS:
+            self.assertIn(key, api_payload)
+            self.assertIn(key, file_payload)
+        self.assertEqual(api_payload["set"], 19)
+        self.assertEqual(len(api_payload["comp_archetypes"]), 14)
+        self.assertEqual(len(api_payload["positioning_rules"]), 19)
+        self.assertEqual(len(api_payload["counter_positioning"]), 4)
+        self.assertEqual(len(file_payload["champion_bis"]), len(api_payload["champion_bis"]))
+
+    def test_player_kb_analysis_detects_sona_antiheal_slayer_traps_and_bis_fallback(self) -> None:
+        from app.knowledge_base import build_gemini_kb_context
+
+        catalog = self._load_real_catalog()
+        # Use a minimal comps list so DA_Sona19 has < 3 comp votes and triggers Section 5 BiS fallback
+        sample_comp = Comp(
+            id="sona-test",
+            name="Sona Max Cap",
+            tier="S",
+            win_rate=18.0,
+            top4_rate=62.0,
+            avg_placement=3.6,
+            pick_rate=1.2,
+            champions=["DA_Sona19", "DA_Viego19", "DA_Shyvana19", "DA_Alistar19", "DA_Locke19"],
+            core_items={"DA_Sona19": ["DA_BlueBuff"]},
+            traits=catalog.compute_traits(["DA_Sona19", "DA_Viego19", "DA_Shyvana19", "DA_Alistar19", "DA_Locke19"]),
+            augments_suggested=[],
+            early_game="",
+            early_champions=[],
+            level_up_plan=[],
+            positioning={},
+            source="test",
+            sources_contributing=["test"],
+            stats_formula="weighted",
+            patch="19.2",
+            fetched_at="2026-12-16T10:00:00Z",
+        )
+        raw_bundle = {
+            "riot_id": "KBTest#VN",
+            "game_name": "KBTest",
+            "tag_line": "VN",
+            "region": "vn",
+            "summoner_level": 90,
+            "profile_icon_id": 29,
+            "updated_at": "2026-12-16T15:00:00Z",
+            "sources_used": ["metatft"],
+            "ranks": [],
+            "previous_seasons": [],
+            "season_summary": {"games": 3, "placements": [0, 0, 0, 0, 1, 1, 1, 0]},
+            "matches": [
+                {
+                    "id": "VN2_KB_1",
+                    "played_at": "2026-12-16T14:00:00Z",
+                    "placement": 6,
+                    "level": 9,
+                    "last_round": 31,
+                    "gold_left": 5,
+                    "damage_dealt": 60,
+                    "duration_seconds": 1800,
+                    "queue_name": "Xếp hạng",
+                    "patch": "19.2",
+                    "units": [
+                        {"key": "DA_Sona19", "name": "Sona", "cost": 7, "star": 2, "items": ["DA_SpearOfShojin", "DA_NashorsTooth", "DA_JeweledGauntlet"]},
+                        {"key": "DA_Viego19", "name": "Viego", "cost": 3, "star": 2, "items": ["DA_GuinsoosRageblade", "DA_Quicksilver"]},
+                        {"key": "DA_Shyvana19", "name": "Shyvana", "cost": 4, "star": 2, "items": ["DA_GargoyleStoneplate", "DA_DragonsClaw"]},
+                        {"key": "DA_Alistar19", "name": "Alistar", "cost": 4, "star": 2, "items": []},
+                    ],
+                    "traits": [],
+                    "augments": [],
+                },
+                {
+                    "id": "VN2_KB_2",
+                    "played_at": "2026-12-16T13:00:00Z",
+                    "placement": 7,
+                    "level": 9,
+                    "last_round": 29,
+                    "gold_left": 4,
+                    "damage_dealt": 50,
+                    "duration_seconds": 1700,
+                    "queue_name": "Xếp hạng",
+                    "patch": "19.2",
+                    "units": [
+                        {"key": "DA_Sona19", "name": "Sona", "cost": 7, "star": 1, "items": ["DA_SpearOfShojin", "DA_AdaptiveHelm"]},
+                        {"key": "DA_Shyvana19", "name": "Shyvana", "cost": 4, "star": 2, "items": ["DA_WarmogsArmor", "DA_BrambleVest"]},
+                        {"key": "DA_Locke19", "name": "Locke", "cost": 4, "star": 2, "items": ["DA_EdgeOfNight"]},
+                    ],
+                    "traits": [],
+                    "augments": [],
+                },
+                {
+                    "id": "VN2_KB_3",
+                    "played_at": "2026-12-16T12:00:00Z",
+                    "placement": 5,
+                    "level": 8,
+                    "last_round": 30,
+                    "gold_left": 2,
+                    "damage_dealt": 75,
+                    "duration_seconds": 1750,
+                    "queue_name": "Xếp hạng",
+                    "patch": "19.2",
+                    "units": [
+                        {"key": "DA_Sona19", "name": "Sona", "cost": 7, "star": 2, "items": ["DA_NashorsTooth", "DA_JeweledGauntlet"]},
+                        {"key": "DA_Alistar19", "name": "Alistar", "cost": 4, "star": 2, "items": ["DA_GargoyleStoneplate"]},
+                    ],
+                    "traits": [],
+                    "augments": [],
+                },
+            ],
+        }
+
+        analysis = asyncio.run(build_player_analysis(raw_bundle, [sample_comp], catalog))
+        kb_ins = analysis.flex_profile.get("kb_insights")
+        self.assertIsNotNone(kb_ins)
+        audit = kb_ins["item_audit"]
+        self.assertEqual(audit["total_games"], 3)
+        self.assertEqual(audit["anti_heal_games"], 0)
+        self.assertGreater(audit["c_tier_count"], 0)
+
+        warn_titles = [w["title"] for w in audit["warnings"]]
+        self.assertTrue(any("Sona" in t for t in warn_titles), f"Expected Sona warning, got {warn_titles}")
+        self.assertTrue(any("Giảm Hồi Máu" in t for t in warn_titles), f"Expected anti-heal warning, got {warn_titles}")
+        self.assertTrue(any("Đồ Tể" in t for t in warn_titles), f"Expected Slayer AS trap warning, got {warn_titles}")
+        self.assertTrue(any("Shyvana" in t for t in warn_titles), f"Expected Shyvana solo tank trap warning, got {warn_titles}")
+        self.assertTrue(
+            any(t["champion_id"] == "DA_Shyvana19" for t in kb_ins["flex_tank_notes"]["detected_traps"]),
+            "Expected Shyvana in detected_traps",
+        )
+
+        # Coaching tips must include injected KB tips
+        self.assertTrue(
+            any(tip.category == "Cẩm Nang Mùa 19" and "Sona" in tip.title for tip in analysis.coaching_tips),
+            f"Expected KB Sona coaching tip in {[t.title for t in analysis.coaching_tips]}",
+        )
+
+        # Top carry BiS enrichment & fallback to Section 5 BiS (< 3 comp votes)
+        tc_bis = analysis.flex_profile["top_carry_bis"]
+        self.assertIsNotNone(tc_bis)
+        self.assertEqual(tc_bis["champion"]["id"], "DA_Sona19")
+        self.assertEqual(len(tc_bis["meta_bis_items"]), 3)
+        self.assertEqual(len(tc_bis["kb_bis_items"]), 3)
+        self.assertEqual({it["id"] for it in tc_bis["kb_avoid_items"]}, {"DA_SpearOfShojin", "DA_NashorsTooth"})
+        self.assertIn("Shojin", tc_bis["kb_note"])
+
+        # AP opener branch uses Set 19 S-tier items (NOT DA_NashorsTooth)
+        ap_branch = next(b for b in analysis.flex_profile["pivot_branches"] if b["key"] == "ap")
+        ap_item_ids = [it["id"] for it in ap_branch["opener_items"]]
+        self.assertEqual(ap_item_ids, ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"])
+
+        # Positioning checklist matched played units (Alistar, Locke) & all 4 counters present
+        pos_ids = {p["id"] for p in kb_ins["positioning_checklist"]}
+        self.assertIn("pos_alistar", pos_ids)
+        self.assertIn("pos_locke", pos_ids)
+        self.assertEqual(len(kb_ins["counter_positioning"]), 4)
+
+        # Gemini KB context helper produces clean compact text
+        ctx = build_gemini_kb_context(kb_ins, "DA_Sona19", ["Sona Max Cap"], catalog)
+        self.assertIn("Sona", ctx)
+        self.assertNotIn("MetaTFT", ctx)
+
+        # 0-game starter player still gets populated starter kb_insights
+        zero_bundle = {**raw_bundle, "season_summary": {}, "matches": []}
+        starter = asyncio.run(build_player_analysis(zero_bundle, [sample_comp], catalog))
+        starter_kb = starter.flex_profile.get("kb_insights")
+        self.assertIsNotNone(starter_kb)
+        self.assertTrue(starter_kb["summary"])
+        self.assertGreaterEqual(len(starter_kb["champion_bis_guides"]), 4)
+        self.assertGreaterEqual(len(starter_kb["positioning_checklist"]), 4)
+        self.assertEqual(len(starter_kb["counter_positioning"]), 4)
+        self.assertEqual(len(starter_kb["flex_tank_notes"]["top_flex"]), 5)
+        self.assertEqual(len(starter_kb["flex_tank_notes"]["traps"]), 2)
+
+    def test_suggest_endpoint_returns_kb_board_insights(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            resp = client.post(
+                "/api/suggest",
+                json={
+                    "champions": [
+                        "DA_Sona19",
+                        "DA_Alistar19",
+                        "DA_Locke19",
+                        "DA_Janna19",
+                        "DA_Graves19",
+                        "DA_Shyvana19",
+                        "DA_Viego19",
+                    ],
+                    "items": [
+                        "DA_SpearOfShojin",
+                        "DA_GuinsoosRageblade",
+                        "DA_GargoyleStoneplate",
+                    ],
+                    "augments": ["DA_JeweledLotus_I"],
+                    "level": 8,
+                    "min_match_score": 0.0,
+                },
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            payload = resp.json()
+
+        insights = payload.get("kb_board_insights")
+        self.assertIsInstance(insights, list)
+        self.assertGreaterEqual(len(insights), 5)
+
+        ids = {ins["id"] for ins in insights}
+        self.assertIn("board_warn_sona_bad_items", ids)
+        self.assertIn("board_warn_slayer_as", ids)
+        self.assertIn("board_warn_no_antiheal", ids)
+        self.assertIn("board_trap_shyvana", ids)
+        self.assertIn("board_pos_alistar", ids)
+        self.assertIn("board_pos_locke", ids)
+        self.assertIn("board_pos_janna", ids)
+
+        alistar_card = next(ins for ins in insights if ins["id"] == "board_pos_alistar")
+        self.assertEqual(alistar_card["hex_hint"], "A2 / A6")
+        janna_card = next(ins for ins in insights if ins["id"] == "board_pos_janna")
+        self.assertEqual(janna_card["hex_hint"], "C2 / C6")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

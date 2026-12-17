@@ -639,7 +639,17 @@ def suggest_comps(
     filtered = [item for item in scored if item.match_score >= req.min_match_score]
     filtered.sort(key=lambda r: (-r.win_rate, -r.match_score, r.avg_placement))
 
+    from .knowledge_base import analyze_board_with_kb
+
     board_count = len(slot_ids)
+    kb_board_insights = analyze_board_with_kb(
+        unique_ids=unique_board_ids,
+        owned_items=owned_items,
+        owned_augments=owned_augments,
+        active_traits=active_traits,
+        top_comps=filtered[:3],
+        catalog=catalog,
+    )
     return SuggestResponse(
         patch=resolved_patch,
         level=req.level,
@@ -648,6 +658,7 @@ def suggest_comps(
         active_traits=active_traits,
         total_candidates=len(scored),
         results=filtered,
+        kb_board_insights=kb_board_insights,
     )
 
 

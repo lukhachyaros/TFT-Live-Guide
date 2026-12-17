@@ -10,6 +10,7 @@ Generates:
   - web/data/pbe_catalog.json
   - web/data/pbe_changes.json
   - web/data/health.json
+  - web/data/knowledge_base.json
   - web/data/static_set19.json
 
 When BUILD_LIVE_COMPS=1, refreshes Set 19 Live catalog, PBE catalog, Live comps
@@ -30,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.config import Settings, get_settings  # noqa: E402
+from app.knowledge_base import build_kb_export_payload  # noqa: E402
 from app.pbe import (  # noqa: E402
     build_pbe_changes,
     load_pbe_changes_snapshot,
@@ -296,6 +298,7 @@ def main() -> int:
     _write_json(out_dir / "comps_set19.json", comps_payload)
     _write_json(out_dir / "comps.json", comps_payload)
     _write_json(out_dir / "health.json", health_payload)
+    _write_json(out_dir / "knowledge_base.json", build_kb_export_payload(catalog))
 
     if pbe_catalog is not None:
         _write_json(out_dir / "pbe_catalog.json", _build_pbe_catalog_payload(pbe_catalog))

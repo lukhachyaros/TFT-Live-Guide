@@ -32,6 +32,7 @@ class Champion(BaseModel):
     range: int = 1
     skill: ChampionSkill
     is_unlockable: bool = False
+    team_planner_code: str = ""
     stats: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -122,6 +123,7 @@ class Comp(BaseModel):
     early_champions: list[str] = Field(default_factory=list)
     level_up_plan: list[LevelStep]
     positioning: dict[str, int] = Field(default_factory=dict)
+    team_planner_code: str = ""
     source: str
     sources_contributing: list[str] = Field(default_factory=list)
     stats_formula: str = ""
@@ -160,6 +162,7 @@ class SuggestResponse(BaseModel):
     active_traits: list[CompTraitSummary]
     total_candidates: int
     results: list[SuggestedComp]
+    kb_board_insights: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SourceStatus(BaseModel):
@@ -579,6 +582,7 @@ class EmblemCompRecommendation(BaseModel):
     swaps: EmblemSwapPlan = Field(default_factory=EmblemSwapPlan)
     reasons: list[str] = Field(default_factory=list)
     positioning: dict[str, int] = Field(default_factory=dict)
+    team_planner_code: str = ""
     playstyle: str = "Thuần hệ"
     is_synthesized: bool = False
 

@@ -325,6 +325,7 @@ def _merge_cluster(
         early_champions=early_champions,
         level_up_plan=level_up_plan,
         positioning=positioning,
+        team_planner_code=catalog.build_team_planner_code(champions),
         source=primary_source,
         sources_contributing=sources_contributing,
         stats_formula=stats_formula,

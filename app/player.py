@@ -16,6 +16,12 @@ import httpx
 
 from .config import Settings, get_settings
 from .http_client import CaptchaBlockedError, PoliteHttpClient, UpstreamHttpError, make_async_transport
+from .knowledge_base import (
+    analyze_player_with_kb,
+    build_gemini_kb_context,
+    build_kb_coaching_tips,
+    get_champion_bis_for_player,
+)
 from .schemas import (
     CoachingTip,
     Comp,
@@ -1111,9 +1117,11 @@ async def _polish_summary_with_gemini(
     tips: list[CoachingTip],
     stats_summary: dict[str, Any],
     patch: str = "",
+    kb_context: str = "",
 ) -> str | None:
     """Optionally refine the Vietnamese coaching summary via Gemini API (graceful timeout)."""
     patch_label = f" Patch {patch}" if patch else ""
+    kb_block = f"\nNgữ cảnh Cẩm Nang Mùa 19: {kb_context}" if kb_context else ""
     prompt = (
         f"Bạn là huấn luyện viên TFT Set 19{patch_label}. Hãy tóm tắt lại lời khuyên sau thành 2 câu "
         f"tiếng Việt súc tích, thực tế dựa đúng số liệu (không bịa thêm số):\n"
@@ -1121,6 +1129,7 @@ async def _polish_summary_with_gemini(
         f"Số liệu: {json.dumps(stats_summary, ensure_ascii=False)}\n"
         f"Nhận định gốc: {base_summary}\n"
         f"Các điểm chính: {'; '.join(t.title + ': ' + t.metric for t in tips[:3])}"
+        f"{kb_block}"
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     payload = {
@@ -1211,8 +1220,8 @@ def _build_flex_pivot_branches(comps: list[Comp], catalog: StaticCatalog) -> lis
             {
                 "key": "ap",
                 "title": "Nhánh Flex Phép (AP Opener)",
-                "trigger_label": "Mở mảnh Nước Mắt / Gậy Quá Khổ → ghép sớm Shojin hoặc Găng Bảo Thạch cho tướng giữ đồ 2★",
-                "opener_items": _resolve_item_icons(["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_NashorsTooth"]),
+                "trigger_label": "Mở mảnh Nước Mắt / Gậy Quá Khổ → ghép sớm Bùa Xanh, Găng Bảo Thạch hoặc Quỷ Thư Morello cho tướng giữ đồ 2★",
+                "opener_items": _resolve_item_icons(["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"]),
                 "target_comp_id": ap_mini["id"],
                 "target_comp_name": ap_mini["name"],
                 "target_comp_tier": ap_mini["tier"],
@@ -1722,6 +1731,14 @@ async def build_player_analysis(
                 action_plan="Luôn ưu tiên 1 món hồi năng lượng/tốc đánh (Shojin/Cuồng Đao) + 1 món Tank (Giáp Máu/Thú Tượng).",
             ),
         ]
+        kb_insights = analyze_player_with_kb(
+            resolved_matches,
+            most_played,
+            top_carry,
+            comp_freq,
+            comps,
+            catalog,
+        )
         flex_profile = {
             "archetype": "balanced",
             "archetype_label": "Khởi đầu chuẩn Meta (2 Khung AP/AD)",
@@ -1740,6 +1757,7 @@ async def build_player_analysis(
             ],
             "best_match": None,
             "worst_match": None,
+            "kb_insights": kb_insights,
         }
         tips = [
             CoachingTip(
@@ -1995,7 +2013,7 @@ async def build_player_analysis(
                 }
             )
 
-        # Illustrated Top Carry BIS comparison: Player's actual built items vs Meta BIS!
+        # Illustrated Top Carry BIS comparison: Player's actual built items vs Meta BIS + Set 19 KB!
         top_carry_bis = None
         if top_carry is not None:
             tc_id = top_carry.id
@@ -2013,12 +2031,14 @@ async def build_player_analysis(
                             "count": cnt,
                         }
                     )
-            # Find meta BIS items for this champion across Patch 19.2 comps
+            # Find meta BIS items for this champion across Set 19 comps
             bis_votes: Counter[str] = Counter()
+            comp_vote_count = 0
             for c_obj in comps:
                 for raw_u, raw_its in c_obj.core_items.items():
                     ch_res = catalog.resolve_champion(raw_u)
                     if (ch_res.id if ch_res else raw_u) == tc_id:
+                        comp_vote_count += 1
                         w = 3 if c_obj.tier in ("S+", "S") else 1
                         for ri in raw_its:
                             it_res = catalog.resolve_item(ri)
@@ -2036,14 +2056,31 @@ async def build_player_analysis(
                             "online_icon_url": it.online_icon_url,
                         }
                     )
+            kb_bis_info = get_champion_bis_for_player(tc_id, catalog) or {}
+            kb_bis_items = kb_bis_info.get("kb_bis_items") or []
+            kb_avoid_items = kb_bis_info.get("kb_avoid_items") or []
+            kb_note = str(kb_bis_info.get("kb_note") or "")
+            if (comp_vote_count < 3 or len(meta_bis_items) < 3) and kb_bis_items:
+                meta_bis_items = list(kb_bis_items[:3])
             top_carry_bis = {
                 "champion": top_carry.model_dump(),
                 "player_items": built_items,
                 "meta_bis_items": meta_bis_items,
+                "kb_bis_items": kb_bis_items,
+                "kb_avoid_items": kb_avoid_items,
+                "kb_note": kb_note,
             }
 
         best_m = min(resolved_matches, key=lambda m: (m.placement, -m.team_cost)) if resolved_matches else None
         worst_m = max(resolved_matches, key=lambda m: (m.placement, m.gold_left, -m.level)) if resolved_matches else None
+        kb_insights = analyze_player_with_kb(
+            resolved_matches,
+            most_played,
+            top_carry,
+            comp_freq,
+            comps,
+            catalog,
+        )
 
         flex_profile = {
             "archetype": archetype,
@@ -2088,6 +2125,7 @@ async def build_player_analysis(
                 if worst_m and worst_m.placement >= 5
                 else None
             ),
+            "kb_insights": kb_insights,
         }
 
         # Classify Playstyle Tag
@@ -2184,6 +2222,21 @@ async def build_player_analysis(
                     advice=f"Bạn vận hành rất tốt các bài xoay quanh {bc_name}. Tiếp tục ưu tiên giữ khung này khi ra đồ đẹp ở Stage 2–3.",
                 )
             )
+
+        # Inject up to 2-3 real match-detected Set 19 Knowledge Base coaching tips
+        kb_tips = build_kb_coaching_tips(
+            kb_insights=kb_insights,
+            played_champ_ids=set(champ_perf.keys()),
+            played_trait_ids=set(trait_perf.keys()),
+            comp_names=[c["name"] for c in top_comps_detail],
+            max_tips=3,
+        )
+        existing_titles = {t.title for t in tips}
+        for kt in kb_tips:
+            if kt.title not in existing_titles:
+                tips.append(kt)
+                existing_titles.add(kt.title)
+
         if not tips:
             tips.append(
                 CoachingTip(
@@ -2286,6 +2339,12 @@ async def build_player_analysis(
             )
 
         if gemini_api_key:
+            kb_ctx = build_gemini_kb_context(
+                kb_insights,
+                top_carry.id if top_carry else None,
+                [c["name"] for c in top_comps_detail],
+                catalog,
+            )
             polished = await _polish_summary_with_gemini(
                 gemini_api_key,
                 raw_bundle["riot_id"],
@@ -2294,6 +2353,7 @@ async def build_player_analysis(
                 tips,
                 stats_summary,
                 patch=active_patch,
+                kb_context=kb_ctx,
             )
             if polished:
                 playstyle_summary = polished

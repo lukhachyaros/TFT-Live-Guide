@@ -1001,6 +1001,7 @@ def _build_synthesized_focused_comps(
             swaps=EmblemSwapPlan(),
             reasons=dedup_reasons,
             positioning=positioning,
+            team_planner_code=catalog.build_team_planner_code(unique_ids),
             playstyle=playstyle,
             is_synthesized=True,
         )
@@ -1627,6 +1628,7 @@ def _adapt_meta_comps_for_emblems(
                 ),
                 reasons=list(dict.fromkeys(reasons))[:5],
                 positioning=positioning,
+                team_planner_code=catalog.build_team_planner_code(adapted_champs),
                 playstyle=playstyle,
                 is_synthesized=False,
             )

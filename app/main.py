@@ -9,7 +9,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +20,7 @@ from scripts.verify_assets import verify_assets_integrity
 
 from .config import Settings, get_settings
 from .emblem_advisor import list_emblem_infos, recommend_emblem_comps
+from .knowledge_base import build_kb_export_payload
 from .logging_config import configure_logging
 from .player import (
     PlayerLookupUnavailableError,
@@ -302,6 +303,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             out = [a for a in out if a.tier.lower() == t_norm]
         out.sort(key=lambda entry: entry.name)
         return out
+
+    @application.get("/api/knowledge")
+    async def get_knowledge_base(
+        env: Literal["live", "pbe"] = Query(default="live"),
+    ) -> dict[str, Any]:
+        active = _active_pipeline()
+        try:
+            catalog = await active.get_catalog(env=env)
+        except Exception as exc:
+            raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
+        return build_kb_export_payload(catalog)
 
     @application.get("/api/pbe/catalog", response_model=PbeCatalogResponse)
     async def get_pbe_catalog_endpoint(

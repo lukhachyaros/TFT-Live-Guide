@@ -160,6 +160,7 @@
       >
         <span>Tra Cứu Acc</span>
       </a>
+      <span class="nav-tab-indicator" id="navTabIndicator" aria-hidden="true"></span>
     </div>
 
     <div class="sync-toolbar">
@@ -512,6 +513,15 @@
         <div class="comp-actions">
           <button
             type="button"
+            id="compCopyTeamCodeBtn"
+            class="btn btn-sm btn-team-code"
+            aria-label="Sao chép mã đội hình để dán thẳng vào Team Planner trong game TFT"
+            title="Sao chép mã Team Planner (02...TFTSet19) để dán trực tiếp vào game ĐTCL"
+          >
+            Mã Team Planner
+          </button>
+          <button
+            type="button"
             id="compCopyLinkBtn"
             class="btn btn-sm"
             aria-label="Sao chép đường dẫn bài đấu này"
@@ -715,6 +725,16 @@
         <div class="board-actions">
           <button
             type="button"
+            id="copyBoardTeamCodeBtn"
+            class="btn btn-sm btn-team-code"
+            aria-label="Sao chép mã Team Planner của đội hình đang xếp trên bàn cờ 4x7 để dán thẳng vào game TFT"
+            title="Sao chép mã Team Planner (02...TFTSet19) của bàn cờ hiện tại để dán thẳng vào game"
+            disabled
+          >
+            Mã Team Planner
+          </button>
+          <button
+            type="button"
             id="autoPositionBtn"
             class="btn btn-sm"
             aria-label="Tự động xếp vị trí các tướng trên bàn cờ"
@@ -769,7 +789,7 @@
         ></div>
       </div>
 
-      <ul id="positioningTips" class="tips-list" aria-label="Gợi ý xếp vị trí tướng"></ul>
+      <ul id="positioningTips" class="tips-list" aria-label="Gợi ý xếp vị trí và huấn luyện trực tiếp Mùa 19"></ul>
     </section>
 
     <!-- Route /builder — Panel 3: Đội hình gợi ý -->
