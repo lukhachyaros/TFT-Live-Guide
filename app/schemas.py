@@ -338,6 +338,63 @@ class MatchTrait(BaseModel):
     online_icon_url: str = ""
 
 
+class PlayerSearchCandidate(BaseModel):
+    """Player search autocomplete candidate (supports lookup without #Tag)."""
+
+    riot_id: str
+    game_name: str
+    tag_line: str
+    region: str
+    profile_icon_id: int = 29
+    profile_icon_url: str = ""
+    summoner_level: int = 1
+    rating: str = ""
+    rating_numeric: int = 0
+    games: int = 0
+
+
+class RatingPoint(BaseModel):
+    """Single timestamped LP/rank data point for the progression line chart."""
+
+    timestamp: str
+    num_games: int = 0
+    rating_text: str = ""
+    rating_numeric: int = 0
+    queue_id: int = 1100
+    placement: int | None = None
+
+
+class MostPlayedEntry(BaseModel):
+    """Aggregated most-played champion, trait, or item performance stats."""
+
+    id: str
+    name: str
+    kind: Literal["champion", "trait", "item"]
+    cost: int = 1
+    icon_url: str = ""
+    online_icon_url: str = ""
+    games: int = 0
+    avg_placement: float = 4.5
+    top4_rate: float = 50.0
+    win_rate: float = 0.0
+    top_tier_count: int | None = None
+
+
+class RadarAxisGrade(BaseModel):
+    """One of the 5 Tactics.tools-style pentagonal radar axes with S++..D grade & AI Coach explanation."""
+
+    key: Literal["compositions", "econ", "flexibility", "execution", "items"]
+    label: str
+    label_en: str
+    score: float
+    grade: str
+    current_metric: str
+    benchmark: str
+    how_measured: str
+    diagnosis: str
+    action_plan: str
+
+
 class PlayerMatch(BaseModel):
     """Normalized Set 19 match summary for a player."""
 
@@ -346,11 +403,17 @@ class PlayerMatch(BaseModel):
     placement: int
     level: int
     last_round: int = 0
+    round_label: str = ""
     gold_left: int = 0
     damage_dealt: int = 0
     duration_seconds: int = 0
+    queue_id: int = 1100
     queue_name: str = "Xếp hạng"
     patch: str = ""
+    team_cost: int = 0
+    avg_star: float = 1.0
+    player_rating: str = ""
+    player_rating_numeric: int | None = None
     matched_comp_id: str | None = None
     matched_comp_name: str | None = None
     bis_alignment: float | None = None
@@ -400,11 +463,22 @@ class PlayerAnalysisResponse(BaseModel):
     region: str
     summoner_level: int = 1
     profile_icon_id: int = 29
+    profile_icon_url: str = ""
+    rank_icon_url: str = ""
+    server_rank: int | None = None
+    server_total: int | None = None
+    server_percentile: float | None = None
+    top_carry: MostPlayedEntry | None = None
     updated_at: str
     sources_used: list[str] = Field(default_factory=list)
     ranks: list[PlayerRankInfo] = Field(default_factory=list)
     previous_seasons: list[dict[str, str]] = Field(default_factory=list)
     stats_summary: dict[str, Any] = Field(default_factory=dict)
+    rating_history: list[RatingPoint] = Field(default_factory=list)
+    most_played: dict[str, list[MostPlayedEntry]] = Field(default_factory=dict)
+    radar_axes: list[RadarAxisGrade] = Field(default_factory=list)
+    flex_profile: dict[str, Any] = Field(default_factory=dict)
+    search_alternatives: list[PlayerSearchCandidate] = Field(default_factory=list)
     playstyle_tag: str
     playstyle_summary: str
     playstyle_metrics: list[PlaystyleMetric] = Field(default_factory=list)
@@ -543,6 +617,7 @@ __all__ = [
     "LevelStep",
     "MatchTrait",
     "MatchUnit",
+    "MostPlayedEntry",
     "PatchNotesSection",
     "PbeCatalogResponse",
     "PbeChangesResponse",
@@ -551,7 +626,10 @@ __all__ = [
     "PlayerCompRecommendation",
     "PlayerMatch",
     "PlayerRankInfo",
+    "PlayerSearchCandidate",
     "PlaystyleMetric",
+    "RadarAxisGrade",
+    "RatingPoint",
     "SourceStatus",
     "SuggestRequest",
     "SuggestResponse",

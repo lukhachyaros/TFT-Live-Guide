@@ -26,6 +26,7 @@ from .player import (
     PlayerNotFoundError,
     build_player_analysis,
     fetch_player_raw,
+    search_players_by_name,
 )
 from .schemas import (
     Augment,
@@ -39,6 +40,7 @@ from .schemas import (
     PbeCatalogResponse,
     PbeChangesResponse,
     PlayerAnalysisResponse,
+    PlayerSearchCandidate,
     SourceStatus,
     SuggestRequest,
     SuggestResponse,
@@ -389,9 +391,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @application.get("/api/player/search", response_model=list[PlayerSearchCandidate])
+    async def search_players(
+        q: str = Query(..., min_length=1, max_length=40, description="Player name query (no #Tag required)"),
+        region: str = Query(default="vn", max_length=10, description="Region code (vn, sg, kr, na, euw, tw, jp, oce, auto)"),
+        limit: int = Query(default=8, ge=1, le=20, description="Maximum candidate accounts to return"),
+    ) -> list[PlayerSearchCandidate]:
+        active = _active_pipeline()
+        try:
+            return await search_players_by_name(
+                query=q,
+                region=region,
+                limit=limit,
+                settings=active.settings,
+            )
+        except Exception as exc:
+            log.warning("player search endpoint failed", extra={"q": q, "region": region, "error": str(exc)})
+            return []
+
     @application.get("/api/player", response_model=PlayerAnalysisResponse)
     async def analyze_player(
-        riot_id: str = Query(..., min_length=3, max_length=60, description="Riot ID formatted as Name#Tag"),
+        riot_id: str = Query(..., min_length=1, max_length=60, description="Player name or Riot ID (Name or Name#Tag)"),
         region: str = Query(default="vn", max_length=10, description="Region code (vn, sg, kr, na, euw, tw, jp, oce, auto)"),
         refresh: bool = Query(default=False, description="Force bypass player lookup cache"),
     ) -> PlayerAnalysisResponse:

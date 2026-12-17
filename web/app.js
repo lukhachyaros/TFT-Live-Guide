@@ -377,11 +377,19 @@
     playerError: null,
     lastSearchedRiotId: "",
     lastSearchedRegion: "vn",
+    playerQueueFilter: "all",
+    playerLpWindow: 50,
+    playerSelectedMostPlayed: null,
+    playerSelectedRadarAxis: "flexibility",
+    playerMatchesVisible: 15,
+    playerHighlightedMatchId: null,
   };
 
   let suggestTimer = null;
   let suggestAbortController = null;
   let emblemAbortController = null;
+  let playerSuggestTimer = null;
+  let playerSuggestReqSeq = 0;
   let dragSession = null;
   let suppressNextClickUntil = 0;
   let autoSyncTimer = null;
@@ -518,12 +526,15 @@
     playerSearchForm: document.getElementById("playerSearchForm"),
     playerRegion: document.getElementById("playerRegion"),
     riotIdInput: document.getElementById("riotIdInput"),
+    headerPlayerSuggest: document.getElementById("headerPlayerSuggest"),
     analyzePlayerBtn: document.getElementById("analyzePlayerBtn"),
     playerLandingCard: document.getElementById("playerLandingCard"),
     playerPageSearchForm: document.getElementById("playerPageSearchForm"),
     playerPageRegion: document.getElementById("playerPageRegion"),
     playerPageRiotInput: document.getElementById("playerPageRiotInput"),
+    pagePlayerSuggest: document.getElementById("pagePlayerSuggest"),
     playerPageSubmitBtn: document.getElementById("playerPageSubmitBtn"),
+    playerQuickExamples: document.getElementById("playerQuickExamples"),
     copyPlayerLinkBtn: document.getElementById("copyPlayerLinkBtn"),
     playerCoachSection: document.getElementById("playerCoachSection"),
     playerIdentity: document.getElementById("playerIdentity"),
@@ -531,8 +542,15 @@
     closePlayerBtn: document.getElementById("closePlayerBtn"),
     playerCoachStatus: document.getElementById("playerCoachStatus"),
     playerCoachBody: document.getElementById("playerCoachBody"),
-    playerRanksCard: document.getElementById("playerRanksCard"),
-    playerMetricsCard: document.getElementById("playerMetricsCard"),
+    playerAlternativesBar: document.getElementById("playerAlternativesBar"),
+    playerQueueTabs: document.getElementById("playerQueueTabs"),
+    playerHeroRankCard: document.getElementById("playerHeroRankCard"),
+    playerRecent20Card: document.getElementById("playerRecent20Card"),
+    playerLpChartCard: document.getElementById("playerLpChartCard"),
+    playerMostPlayedCard: document.getElementById("playerMostPlayedCard"),
+    playerRadarCard: document.getElementById("playerRadarCard"),
+    playerDetailStatsCard: document.getElementById("playerDetailStatsCard"),
+    playerAiPlaybookCard: document.getElementById("playerAiPlaybookCard"),
     playerTipsCard: document.getElementById("playerTipsCard"),
     playerRecsCard: document.getElementById("playerRecsCard"),
     playerMatchesCard: document.getElementById("playerMatchesCard"),
@@ -4504,7 +4522,9 @@
       } catch {
         // Ignore JSON parse errors on non-JSON error pages
       }
-      throw new Error(detail);
+      const err = new Error(detail);
+      err.status = res.status;
+      throw err;
     }
     return res.json();
   }
@@ -8018,89 +8038,404 @@
     eune: "EUN1",
     jp: "JP1",
     oce: "OC1",
+    br: "BR1",
+    lan: "LA1",
+    las: "LA2",
+    tr: "TR1",
+    ru: "RU1",
+    me: "ME1",
   };
+  const STATIC_MT_TO_REGION = Object.fromEntries(
+    Object.entries(STATIC_REGION_TO_MT).map(([k, v]) => [v.toLowerCase(), k])
+  );
+  const STATIC_DEFAULT_TAGS = {
+    vn: ["VN2", "VN", "0000"],
+    sg: ["SG2", "SG", "SEA"],
+    tw: ["TW2", "TW"],
+    kr: ["KR1", "KR"],
+    na: ["NA1", "NA"],
+    euw: ["EUW", "EUW1"],
+    eune: ["EUNE", "EUN1"],
+    jp: ["JP1", "JP"],
+    oce: ["OCE", "OC1"],
+  };
+  const PLAYER_QUEUE_LABELS = {
+    1100: "Xếp hạng",
+    1160: "Cặp Đôi",
+    1130: "Siêu Tốc",
+    1090: "Đấu Thường",
+  };
+  const TIER_VI_MAP = {
+    IRON: "Sắt",
+    BRONZE: "Đồng",
+    SILVER: "Bạc",
+    GOLD: "Vàng",
+    PLATINUM: "Bạch Kim",
+    EMERALD: "Lục Bảo",
+    DIAMOND: "Kim Cương",
+    MASTER: "Cao Thủ",
+    GRANDMASTER: "Đại Cao Thủ",
+    CHALLENGER: "Thách Đấu",
+  };
+  const TANK_ITEM_HINTS = [
+    "warmog", "gargoyle", "bramble", "dragonclaw", "sunfire", "redemption",
+    "protectorsvow", "steadfast", "evenshroud", "ionic", "crownguard", "adaptivehelm",
+    "giáp", "thú tượng", "nỏ sét", "vuốt rồng", "dây chuyền",
+  ];
+
+  function profileIconUrlClient(iconId) {
+    const id = Number(iconId) > 0 ? Number(iconId) : 29;
+    return `https://cdn.metatft.com/file/metatft/profileicons/profileicon${id}.png`;
+  }
+
+  function rankIconUrlClient(tier) {
+    const t = String(tier || "").trim().toLowerCase();
+    return t ? `https://cdn.metatft.com/file/metatft/ranks/${encodeURIComponent(t)}.png` : "";
+  }
+
+  function formatTftRoundClient(lastRound) {
+    const r = Math.round(Number(lastRound) || 0);
+    if (r <= 0) return "—";
+    if (r <= 4) return `1-${r}`;
+    const rem = r - 4;
+    const stage = 2 + Math.floor((rem - 1) / 7);
+    const sub = ((rem - 1) % 7) + 1;
+    return `${stage}-${sub}`;
+  }
+
+  function scoreToRadarGradeClient(score) {
+    const s = Number(score) || 0;
+    if (s >= 92) return "S++";
+    if (s >= 85) return "S+";
+    if (s >= 78) return "S";
+    if (s >= 68) return "A";
+    if (s >= 56) return "B";
+    if (s >= 44) return "C";
+    return "D";
+  }
 
   function parseRiotIdClient(raw) {
     const cleaned = String(raw || "").trim();
-    if (!cleaned.includes("#")) {
-      throw new Error("Riot ID phải có định dạng Tên#Tag (ví dụ: baokho#2811).");
+    if (!cleaned) {
+      throw new Error("Vui lòng nhập tên người chơi (ví dụ: Iplay2134 hoặc baokho#2811).");
     }
-    const parts = cleaned.split("#");
-    if (parts.length !== 2) {
-      throw new Error("Riot ID chỉ được chứa duy nhất một dấu '#'.");
+    if (cleaned.includes("#")) {
+      const parts = cleaned.split("#");
+      if (parts.length !== 2) {
+        throw new Error("Riot ID chỉ được chứa duy nhất một dấu '#'.");
+      }
+      const name = parts[0].trim();
+      const tag = parts[1].trim();
+      if (!name || name.length > 32 || !tag || tag.length > 10 || /\s/.test(tag)) {
+        throw new Error("Riot ID không hợp lệ (ví dụ: Iplay2134 hoặc baokho#2811).");
+      }
+      return { name, tag };
     }
-    const name = parts[0].trim();
-    const tag = parts[1].trim();
-    if (!name || name.length > 32 || !tag || tag.length > 10 || /\s/.test(tag)) {
-      throw new Error("Riot ID không hợp lệ (ví dụ hợp lệ: baokho#2811).");
+    if (cleaned.length > 32) {
+      throw new Error("Tên người chơi quá dài (tối đa 32 ký tự).");
     }
-    return { name, tag };
+    return { name: cleaned, tag: "" };
+  }
+
+  function mapAndSortSearchCandidates(rows, query, region, limit = 8) {
+    const qBase = String(query || "").trim().toLowerCase().split("#")[0].trim();
+    const normReg = String(region || "vn").trim().toLowerCase();
+    const seen = new Set();
+    const items = [];
+    for (const row of rows || []) {
+      if (!row || typeof row !== "object") continue;
+      const rawId = String(row.riot_id || "").trim();
+      if (!rawId.includes("#")) continue;
+      const [gNameRaw, gTagRaw] = rawId.split("#", 2);
+      const gName = (gNameRaw || "").trim();
+      const gTag = (gTagRaw || "").trim();
+      if (!gName || !gTag) continue;
+      const rawReg = String(row.region || "").trim().toLowerCase();
+      const candReg = STATIC_MT_TO_REGION[rawReg] || (STATIC_REGION_TO_MT[rawReg] ? rawReg : rawReg.slice(0, 2) || "vn");
+      const dedup = `${candReg}:${gName.toLowerCase()}#${gTag.toLowerCase()}`;
+      if (seen.has(dedup)) continue;
+      seen.add(dedup);
+      const iconId = Number(row.profile_icon_id) || 29;
+      const games = Number(row.rating_num_played ?? row.games) || 0;
+      const ratingNum = Number(row.rating_numeric) || 0;
+      const cand = {
+        riot_id: `${gName}#${gTag}`,
+        game_name: gName,
+        tag_line: gTag,
+        region: candReg,
+        profile_icon_id: iconId,
+        profile_icon_url: row.profile_icon_url || profileIconUrlClient(iconId),
+        summoner_level: Number(row.summoner_level) || 1,
+        rating: String(row.rating || ""),
+        rating_numeric: ratingNum,
+        games,
+      };
+      const exactName = gName.toLowerCase() === qBase ? 0 : 1;
+      const sameReg = normReg === "auto" || candReg === normReg ? 0 : 1;
+      const prefixName = gName.toLowerCase().startsWith(qBase) ? 0 : 1;
+      items.push({
+        cand,
+        k0: exactName === 0 && sameReg === 0 ? 0 : 1,
+        k1: exactName,
+        k2: sameReg,
+        k3: prefixName,
+        k4: -games,
+        k5: -ratingNum,
+      });
+    }
+    items.sort((a, b) => a.k0 - b.k0 || a.k1 - b.k1 || a.k2 - b.k2 || a.k3 - b.k3 || a.k4 - b.k4 || a.k5 - b.k5);
+    return items.slice(0, limit).map((x) => x.cand);
+  }
+
+  async function searchPlayersClient(query, region = "vn", limit = 8) {
+    const q = String(query || "").trim();
+    if (!q) return [];
+    if (!state.staticMode) {
+      try {
+        const params = new URLSearchParams({ q, region, limit: String(limit) });
+        const data = await fetchJson(`/api/player/search?${params.toString()}`);
+        if (Array.isArray(data)) return data;
+      } catch {
+        // Fallback to direct public search index below
+      }
+    }
+    try {
+      const resp = await fetch(`https://api.metatft.com/public/search/${encodeURIComponent(q)}`);
+      if (!resp.ok) return [];
+      const payload = await resp.json();
+      return mapAndSortSearchCandidates(payload?.data || [], q, region, limit);
+    } catch {
+      return [];
+    }
   }
 
   async function fetchStaticPlayerFromMetaTFT(name, tag, region, forceRefresh = false) {
+    let targetName = name;
+    let targetTag = tag;
+    let targetRegion = region;
+    let searchAlts = [];
     const regionsToTry = region === "auto" ? ["vn", "sg", "kr", "na", "euw", "tw", "jp", "oce"] : [region];
-    const qName = encodeURIComponent(name);
-    const qTag = encodeURIComponent(tag);
 
-    for (const reg of regionsToTry) {
-      const server = STATIC_REGION_TO_MT[reg] || "VN2";
+    if (!targetTag) {
+      const candidates = await searchPlayersClient(name, region, 8);
+      if (candidates.length) {
+        const primary = candidates[0];
+        targetName = primary.game_name;
+        targetTag = primary.tag_line;
+        targetRegion = STATIC_REGION_TO_MT[primary.region] ? primary.region : regionsToTry[0];
+        searchAlts = candidates.slice(1, 7);
+      }
+    }
+
+    const attempts = [];
+    if (targetTag) {
+      const regs = targetRegion === "auto" ? regionsToTry : [targetRegion, ...regionsToTry.filter((r) => r !== targetRegion)];
+      for (const r of regs) attempts.push({ reg: r, n: targetName, t: targetTag });
+    } else {
+      for (const r of regionsToTry.slice(0, 3)) {
+        for (const defTag of STATIC_DEFAULT_TAGS[r] || ["VN2"]) {
+          attempts.push({ reg: r, n: targetName, t: defTag });
+        }
+      }
+    }
+
+    for (const att of attempts) {
+      const server = STATIC_REGION_TO_MT[att.reg] || "VN2";
+      const qName = encodeURIComponent(att.n);
+      const qTag = encodeURIComponent(att.t);
       const lookupUrl = `https://api.metatft.com/public/profile/lookup_by_riotid/${server}/${qName}/${qTag}?source=full_profile&tft_set=TFTSet19`;
       const refreshUrl = `https://api.metatft.com/public/profile/refresh_by_riotid/${server}/${qName}/${qTag}`;
       if (forceRefresh) {
         await fetch(refreshUrl).catch(() => null);
         await new Promise((res) => setTimeout(res, 1100));
       }
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (let retry = 0; retry < 2; retry += 1) {
         const resp = await fetch(lookupUrl);
         if (resp.ok) {
           const data = await resp.json();
           if (data && data.summoner) {
-            return buildStaticPlayerAnalysis(data, reg, name, tag);
+            return buildStaticPlayerAnalysis(data, att.reg, att.n, att.t, searchAlts);
           }
         }
-        if (resp.status === 404 && attempt === 0) {
+        if (resp.status === 404 && retry === 0 && targetTag) {
           await fetch(refreshUrl).catch(() => null);
-          await new Promise((res) => setTimeout(res, 1400));
+          await new Promise((res) => setTimeout(res, 1300));
           continue;
         }
         break;
       }
     }
-    throw new Error(`Không tìm thấy tài khoản Riot ID '${name}#${tag}'.`);
+    throw new Error(
+      targetTag
+        ? `Không tìm thấy tài khoản '${targetName}#${targetTag}'.`
+        : `Không tìm thấy tài khoản '${name}' ở khu vực '${region.toUpperCase()}'. Hãy thử chọn 'Tự động' hoặc thêm #Tag.`
+    );
   }
 
-  function buildStaticPlayerAnalysis(mtData, region, fallbackName, fallbackTag) {
+  function buildFlexPivotBranchesClient() {
+    const comps = (state.baseComps || []).slice().sort((a, b) => (a.avg_placement || 4.8) - (b.avg_placement || 4.8));
+    const apHints = ["shojin", "bluebuff", "jeweled", "rabadon", "morello", "archangel", "nashor", "voidstaff"];
+    const adHints = ["infinity", "lastwhisper", "guinsoo", "deathblade", "giant", "bloodthirster", "kraken", "redbuff", "runaan"];
+
+    function scoreBranch(comp, hints) {
+      let hits = 0;
+      for (const items of Object.values(comp.core_items || {})) {
+        for (const it of items || []) {
+          const low = String(it || "").toLowerCase();
+          if (hints.some((h) => low.includes(h))) hits += 1;
+        }
+      }
+      return hits;
+    }
+
+    const apComp = comps.find((c) => scoreBranch(c, apHints) >= 2) || comps[0] || null;
+    const adComp = comps.find((c) => c !== apComp && scoreBranch(c, adHints) >= 2) || comps[1] || comps[0] || null;
+    const embComp = comps.find((c) => c !== apComp && c !== adComp && (c.tier === "S+" || c.tier === "S")) || comps[2] || comps[0] || null;
+
+    function packBranch(key, title, triggerLabel, openerIds, targetComp, howToPivot, routeLink = "") {
+      const openerItems = openerIds.map((id) => {
+        const it = resolveItem(id);
+        return {
+          id: it ? it.id : id,
+          name: it ? itemDisplayName(it) : id,
+          icon_url: it ? it.icon_url : "",
+          online_icon_url: it ? it.online_icon_url || "" : buildMetaTftCdnUrl("items", id),
+        };
+      });
+      const units = targetComp
+        ? (targetComp.champions || []).slice(0, 6).map((cid) => {
+            const ch = resolveChamp(cid);
+            return {
+              id: ch ? ch.id : cid,
+              name: ch ? champDisplayName(ch) : cid,
+              cost: ch ? ch.cost : 3,
+              icon_url: ch ? ch.icon_url : "",
+              online_icon_url: ch ? ch.online_icon_url || "" : buildMetaTftCdnUrl("champions", cid),
+            };
+          })
+        : [];
+      return {
+        key,
+        title,
+        trigger_label: triggerLabel,
+        opener_items: openerItems,
+        target_comp_id: targetComp ? targetComp.id : "",
+        target_comp_name: targetComp ? targetComp.name : "Đội hình Meta",
+        target_comp_tier: targetComp ? targetComp.tier : "S",
+        target_units: units,
+        how_to_pivot: howToPivot,
+        route_link: routeLink,
+      };
+    }
+
+    return [
+      packBranch(
+        "ap",
+        "Nhánh Phép Thuật (AP Opener)",
+        "Mở đầu ra Gậy / Nước Mắt / Kiếm BF",
+        ["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_NashorsTooth"],
+        apComp,
+        "Ghép sớm Shojin hoặc Găng Bảo Thạch cho tướng phép 2★ giữ đồ ở Stage 2–3, tích 50 vàng lên cấp 8 vòng 4-2 rồi đổi đồ sang chủ lực chính."
+      ),
+      packBranch(
+        "ad",
+        "Nhánh Vật Lý / Tốc Đánh (AD Opener)",
+        "Mở đầu ra Cung / Kiếm BF / Găng Đấu Tập",
+        ["DA_GuinsoosRageblade", "DA_InfinityEdge", "DA_LastWhisper"],
+        adComp,
+        "Ghép sớm Cuồng Đao hoặc Vô Cực cho xạ thủ/đấu sĩ 2★ giữ máu. Nếu bị tranh bài ở vòng 4-1, xoay ngay sang chủ lực AD 4–5 vàng còn trống."
+      ),
+      packBranch(
+        "emblem",
+        "Nhánh Có Ấn Tộc/Hệ (Thuần Hệ)",
+        "Nhặt Ấn từ Lõi hoặc Xẻng / Chảo Vàng",
+        ["DA_Component_Spatula", "DA_Component_FryingPan", "DA_KDA19_Emblem"],
+        embComp,
+        "Khi có Ấn mạnh ở 2-1 hoặc 3-2, không cần ép flex nhiều hệ — ưu tiên đánh thẳng mốc cao thuần tộc/hệ tối ưu nhất trong mục Ấn Tộc/Hệ.",
+        "/emblems"
+      ),
+    ];
+  }
+
+  function buildStaticPlayerAnalysis(mtData, region, fallbackName, fallbackTag, searchAlts = []) {
     const summoner = mtData.summoner || {};
     const riotIdRaw = String(summoner.riot_id || `${fallbackName}#${fallbackTag}`);
     const [gName, gTag] = riotIdRaw.includes("#") ? riotIdRaw.split("#", 2) : [fallbackName, fallbackTag];
     const ranked = mtData.ranked || {};
     const seasonStats = (mtData.ranked_season_stats && mtData.ranked_season_stats["1100"]) || {};
-    const placements = Array.isArray(seasonStats.placements) && seasonStats.placements.length === 8 ? seasonStats.placements : [];
-    const totalGames = Number(seasonStats.total || ranked.num_games || 0);
+    const placementsRaw = Array.isArray(seasonStats.placements) && seasonStats.placements.length === 8 ? seasonStats.placements : [];
+    const totalGamesSeason = Number(seasonStats.total || ranked.num_games || 0);
+    const activePatch = getCurrentPatchLabel();
+
+    const champPerf = new Map();
+    const traitPerf = new Map();
+    const traitMaxCount = new Map();
+    const itemPerf = new Map();
+    const carryPerf = new Map();
+    const carryItemCounts = new Map();
+    const compFreq = new Map();
+    const compPlacements = new Map();
+    const bisScores = [];
+    let fullItemCarryGames = 0;
+    let contestedGames = 0;
 
     const matches = (mtData.matches || [])
       .filter((m) => !m.tft_set || m.tft_set === "TFTSet19")
-      .slice(0, 20)
+      .slice(0, 50)
       .map((m) => {
         const summary = m.summary || {};
+        const placement = Number(m.placement || 8);
+        let teamCost = 0;
+        let starSum = 0;
+        let maxItems = 0;
+        const unitItemsById = new Map();
+        const seenUnits = new Set();
+
         const units = (summary.units || []).map((u) => {
           const champ = resolveChamp(u.character_id);
+          const cid = champ ? champ.id : u.character_id;
+          const ccost = champ ? Number(champ.cost || 1) : 1;
+          const star = Math.min(3, Math.max(1, Number(u.tier || 1)));
+          teamCost += ccost * (star === 1 ? 1 : star === 2 ? 3 : 9);
+          starSum += star;
+
           const itemIds = [];
           const itemNames = [];
           const itemIcons = [];
           const itemOnlineIcons = [];
           for (const rawIt of u.itemNames || []) {
             const it = resolveItem(rawIt);
-            itemIds.push(it ? it.id : rawIt);
+            const iid = it ? it.id : rawIt;
+            itemIds.push(iid);
             itemNames.push(it ? itemDisplayName(it) : rawIt);
             itemIcons.push(it ? it.icon_url : "");
             itemOnlineIcons.push(it ? it.online_icon_url || "" : buildMetaTftCdnUrl("items", rawIt));
+            if (it) {
+              if (!itemPerf.has(it.id)) itemPerf.set(it.id, []);
+              itemPerf.get(it.id).push(placement);
+            }
+          }
+          if (!seenUnits.has(cid)) {
+            seenUnits.add(cid);
+            if (!champPerf.has(cid)) champPerf.set(cid, []);
+            champPerf.get(cid).push(placement);
+          }
+          if (itemIds.length) {
+            unitItemsById.set(cid, itemIds);
+            if (itemIds.length > maxItems) maxItems = itemIds.length;
+            if (itemIds.length >= 2) {
+              if (!carryPerf.has(cid)) carryPerf.set(cid, []);
+              carryPerf.get(cid).push(placement);
+              if (!carryItemCounts.has(cid)) carryItemCounts.set(cid, new Map());
+              const cMap = carryItemCounts.get(cid);
+              for (const iid of itemIds) cMap.set(iid, (cMap.get(iid) || 0) + 1);
+            }
           }
           return {
-            id: champ ? champ.id : u.character_id,
+            id: cid,
             name: champ ? champDisplayName(champ) : u.character_id,
-            cost: champ ? champ.cost : 1,
-            star: Math.min(3, Math.max(1, Number(u.tier || 1))),
+            cost: ccost,
+            star,
             icon_url: champ ? champ.icon_url : "",
             online_icon_url: champ ? champ.online_icon_url || "" : buildMetaTftCdnUrl("champions", u.character_id),
             items: itemIds,
@@ -8109,39 +8444,124 @@
             item_online_icons: itemOnlineIcons,
           };
         });
-        const unitSet = new Set(units.map((u) => u.id));
+
+        if (maxItems >= 3) fullItemCarryGames += 1;
+        const avgStar = units.length ? Math.round((starSum / units.length) * 100) / 100 : 1.0;
+
+        // Compute active traits from fielded units
+        const traitCounts = new Map();
+        for (const uid of seenUnits) {
+          const ch = resolveChamp(uid);
+          for (const tid of ch?.traits || []) {
+            traitCounts.set(tid, (traitCounts.get(tid) || 0) + 1);
+          }
+        }
+        const traitsOut = [];
+        for (const [tid, cnt] of traitCounts.entries()) {
+          const tr = resolveTrait(tid);
+          const bps = Array.isArray(tr?.breakpoints) ? tr.breakpoints : [];
+          let activeBp = null;
+          for (const bp of bps) {
+            if (cnt >= bp) activeBp = bp;
+          }
+          if (activeBp != null) {
+            const style = bps.length && activeBp >= bps[bps.length - 1] ? 3 : 2;
+            traitsOut.push({
+              id: tr ? tr.id : tid,
+              name: tr ? traitDisplayName(tr) : tid,
+              count: cnt,
+              style,
+              icon_url: tr ? tr.icon_url : "",
+              online_icon_url: tr ? tr.online_icon_url || "" : buildMetaTftCdnUrl("traits", tid),
+            });
+            if (!traitPerf.has(tid)) traitPerf.set(tid, []);
+            traitPerf.get(tid).push(placement);
+            traitMaxCount.set(tid, Math.max(traitMaxCount.get(tid) || 0, activeBp));
+          }
+        }
+        traitsOut.sort((a, b) => b.style - a.style || b.count - a.count);
+
+        // Match closest meta comp + BIS alignment
         let matchedComp = null;
-        let bestOverlap = 0;
-        for (const c of state.baseComps) {
+        let bestScore = 0;
+        for (const c of state.baseComps || []) {
           const cSet = new Set((c.champions || []).map((cid) => resolveChamp(cid)?.id || cid));
-          const hits = Array.from(unitSet).filter((id) => cSet.has(id)).length;
-          const jaccard = cSet.size ? hits / new Set([...unitSet, ...cSet]).size : 0;
-          if (jaccard > bestOverlap) {
-            bestOverlap = jaccard;
+          if (!cSet.size) continue;
+          let hits = 0;
+          for (const id of seenUnits) if (cSet.has(id)) hits += 1;
+          const jaccard = hits / new Set([...seenUnits, ...cSet]).size;
+          let coreHits = 0;
+          for (const cid of Object.keys(c.core_items || {})) if (seenUnits.has(cid)) coreHits += 1;
+          const sc = jaccard + 0.08 * coreHits;
+          if (sc > bestScore) {
+            bestScore = sc;
             matchedComp = c;
           }
         }
+        let bisAlign = null;
+        if (matchedComp && bestScore >= 0.35) {
+          compFreq.set(matchedComp.id, (compFreq.get(matchedComp.id) || 0) + 1);
+          if (!compPlacements.has(matchedComp.id)) compPlacements.set(matchedComp.id, []);
+          compPlacements.get(matchedComp.id).push(placement);
+          if ((matchedComp.pick_rate || 0) >= 0.45 || matchedComp.tier === "S+" || matchedComp.tier === "S") {
+            contestedGames += 1;
+          }
+          let totItems = 0;
+          let matchedItems = 0;
+          for (const [cid, recItems] of Object.entries(matchedComp.core_items || {})) {
+            const pItems = unitItemsById.get(cid);
+            if (!pItems || !pItems.length) continue;
+            const recSet = new Set((recItems || []).map((r) => resolveItem(r)?.id || r));
+            for (const pi of pItems) {
+              totItems += 1;
+              if (recSet.has(pi)) matchedItems += 1;
+            }
+          }
+          if (totItems > 0) {
+            bisAlign = Math.round((matchedItems / totItems) * 1000) / 10;
+            bisScores.push(bisAlign);
+          }
+        } else {
+          matchedComp = null;
+        }
+
         const rawAugs = (summary.augments || []).map((a) => String(a)).filter(Boolean);
+        const qId = Number(m.queue_id) || 1100;
+        const lastRound = Number(summary.last_round || 0);
         return {
           id: m.riot_match_id || String(m.match_timestamp || ""),
           played_at: m.match_timestamp ? new Date(m.match_timestamp).toISOString() : "",
-          placement: Number(m.placement || 8),
+          placement,
           level: Number(summary.level || 7),
-          last_round: Number(summary.last_round || 0),
+          last_round: lastRound,
+          round_label: formatTftRoundClient(lastRound),
           gold_left: 0,
           damage_dealt: Number(summary.total_damage_to_players || 0),
           duration_seconds: Math.round(Number(m.game_duration || summary.time_eliminated || 0)),
-          queue_name: m.queue_id === 1100 ? "Xếp hạng" : "Đấu thường",
-          patch: m.patch || getCurrentPatchLabel(),
-          matched_comp_id: bestOverlap >= 0.35 && matchedComp ? matchedComp.id : null,
-          matched_comp_name: bestOverlap >= 0.35 && matchedComp ? matchedComp.name : null,
-          bis_alignment: null,
+          queue_id: qId,
+          queue_name: PLAYER_QUEUE_LABELS[qId] || "Xếp hạng",
+          patch: m.patch || activePatch,
+          team_cost: teamCost,
+          avg_star: avgStar,
+          player_rating: String(summary.player_rating || ""),
+          player_rating_numeric: summary.player_rating_numeric != null ? Number(summary.player_rating_numeric) : null,
+          matched_comp_id: matchedComp ? matchedComp.id : null,
+          matched_comp_name: matchedComp ? matchedComp.name : null,
+          bis_alignment: bisAlign,
           units,
-          traits: [],
+          traits: traitsOut.slice(0, 6),
           augments: rawAugs.map((a) => augmentDisplayName(a)),
           augment_ids: rawAugs,
         };
       });
+
+    let totalGames = totalGamesSeason;
+    let placements = placementsRaw.slice();
+    if (totalGames === 0 && matches.length) {
+      totalGames = matches.length;
+      placements = [0, 0, 0, 0, 0, 0, 0, 0];
+      for (const m of matches) placements[Math.min(7, Math.max(0, m.placement - 1))] += 1;
+    }
 
     let winRate = 0;
     let top4Rate = 0;
@@ -8159,6 +8579,116 @@
       avgPlace = Math.round((matches.reduce((s, m) => s + m.placement, 0) / matches.length) * 100) / 100;
     }
 
+    const nRecent = matches.length;
+    const avgLevel = nRecent ? Math.round((matches.reduce((s, m) => s + m.level, 0) / nRecent) * 100) / 100 : 0;
+    const avgBis = bisScores.length ? Math.round((bisScores.reduce((a, b) => a + b, 0) / bisScores.length) * 10) / 10 : 0;
+    const validDmgs = matches.map((m) => m.damage_dealt).filter((v) => v > 0);
+    const avgDamage = validDmgs.length ? Math.round((validDmgs.reduce((a, b) => a + b, 0) / validDmgs.length) * 10) / 10 : 0;
+    const validRnds = matches.map((m) => m.last_round).filter((v) => v > 0);
+    const avgLastRound = validRnds.length ? Math.round((validRnds.reduce((a, b) => a + b, 0) / validRnds.length) * 10) / 10 : 0;
+    const avgEliminatedRound = avgLastRound > 0 ? formatTftRoundClient(avgLastRound) : "—";
+    const avgStarLevel = nRecent ? Math.round((matches.reduce((s, m) => s + m.avg_star, 0) / nRecent) * 100) / 100 : 0;
+    const validCosts = matches.map((m) => m.team_cost).filter((v) => v > 0);
+    const avgTeamCost = validCosts.length ? Math.round((validCosts.reduce((a, b) => a + b, 0) / validCosts.length) * 10) / 10 : 0;
+    const contestedRate = nRecent ? Math.round((contestedGames / nRecent) * 1000) / 10 : 0;
+
+    // Rating history aligned with ranked placements
+    const ratingHistory = (mtData.ranked_rating_changes || [])
+      .filter((rc) => rc && (!rc.tft_set_name || rc.tft_set_name === "TFTSet19") && rc.rating_numeric != null)
+      .map((rc) => ({
+        timestamp: rc.created_timestamp || "",
+        num_games: Number(rc.num_games) || 0,
+        rating_text: String(rc.rating_text || ""),
+        rating_numeric: Number(rc.rating_numeric) || 0,
+        queue_id: Number(rc.queue_id) || 1100,
+        placement: null,
+      }))
+      .sort((a, b) => a.num_games - b.num_games || String(a.timestamp).localeCompare(String(b.timestamp)))
+      .slice(-50);
+
+    const rankedAsc = matches.slice().reverse().filter((m) => m.queue_id === 1100);
+    if (ratingHistory.length && rankedAsc.length) {
+      const offset = Math.max(0, ratingHistory.length - rankedAsc.length);
+      rankedAsc.forEach((rm, idx) => {
+        const pIdx = offset + idx;
+        if (pIdx >= 0 && pIdx < ratingHistory.length) ratingHistory[pIdx].placement = rm.placement;
+      });
+    }
+    const recent20LpDelta =
+      ratingHistory.length >= 2
+        ? ratingHistory[ratingHistory.length - 1].rating_numeric -
+          ratingHistory[Math.max(0, ratingHistory.length - 20)].rating_numeric
+        : null;
+
+    const srObj = mtData.server_rank || {};
+    const serverRank = srObj.rank ? Number(srObj.rank) : null;
+    const serverTotal = srObj.total ? Number(srObj.total) : null;
+    const serverPercentile =
+      serverRank && serverTotal > 0 ? Math.round(Math.min(99.9, Math.max(0.01, (serverRank / serverTotal) * 100)) * 10) / 10 : null;
+
+    function buildMpEntry(id, name, kind, iconUrl, onlineUrl, plList, cost = 1, topTier = null) {
+      const g = plList.length;
+      return {
+        id,
+        name,
+        kind,
+        cost,
+        icon_url: iconUrl || "",
+        online_icon_url: onlineUrl || "",
+        games: g,
+        avg_placement: g ? Math.round((plList.reduce((a, b) => a + b, 0) / g) * 100) / 100 : 4.5,
+        top4_rate: g ? Math.round((plList.filter((p) => p <= 4).length / g) * 1000) / 10 : 0,
+        win_rate: g ? Math.round((plList.filter((p) => p === 1).length / g) * 1000) / 10 : 0,
+        top_tier_count: topTier,
+      };
+    }
+
+    const mpChamps = Array.from(champPerf.entries())
+      .sort((a, b) => b[1].length - a[1].length || a[1].reduce((x, y) => x + y, 0) / a[1].length - b[1].reduce((x, y) => x + y, 0) / b[1].length)
+      .slice(0, 7)
+      .map(([cid, pl]) => {
+        const ch = resolveChamp(cid);
+        return buildMpEntry(cid, ch ? champDisplayName(ch) : cid, "champion", ch?.icon_url, ch?.online_icon_url, pl, ch?.cost || 1);
+      });
+    const mpTraits = Array.from(traitPerf.entries())
+      .sort((a, b) => b[1].length - a[1].length || a[1].reduce((x, y) => x + y, 0) / a[1].length - b[1].reduce((x, y) => x + y, 0) / b[1].length)
+      .slice(0, 6)
+      .map(([tid, pl]) => {
+        const tr = resolveTrait(tid);
+        return buildMpEntry(tid, tr ? traitDisplayName(tr) : tid, "trait", tr?.icon_url, tr?.online_icon_url, pl, 1, traitMaxCount.get(tid) || null);
+      });
+    const mpItems = Array.from(itemPerf.entries())
+      .sort((a, b) => b[1].length - a[1].length || a[1].reduce((x, y) => x + y, 0) / a[1].length - b[1].reduce((x, y) => x + y, 0) / b[1].length)
+      .slice(0, 6)
+      .map(([iid, pl]) => {
+        const it = resolveItem(iid);
+        return buildMpEntry(iid, it ? itemDisplayName(it) : iid, "item", it?.icon_url, it?.online_icon_url, pl);
+      });
+
+    function isOffensiveCarry(cid) {
+      const cMap = carryItemCounts.get(cid);
+      if (!cMap) return false;
+      let off = 0;
+      let tot = 0;
+      for (const [iid, cnt] of cMap.entries()) {
+        const it = resolveItem(iid);
+        const txt = `${iid} ${it ? itemDisplayName(it) : ""}`.toLowerCase();
+        tot += cnt;
+        if (!TANK_ITEM_HINTS.some((h) => txt.includes(h))) off += cnt;
+      }
+      return tot > 0 && off / tot >= 0.45;
+    }
+
+    let topCarry = mpChamps[0] || null;
+    if (carryPerf.size) {
+      const offCarries = Array.from(carryPerf.entries()).filter(([cid]) => isOffensiveCarry(cid));
+      const pool = offCarries.length ? offCarries : Array.from(carryPerf.entries());
+      pool.sort((a, b) => b[1].length - a[1].length || a[1].reduce((x, y) => x + y, 0) / a[1].length - b[1].reduce((x, y) => x + y, 0) / b[1].length);
+      const [tcId, tcPl] = pool[0];
+      const ch = resolveChamp(tcId);
+      topCarry = buildMpEntry(tcId, ch ? champDisplayName(ch) : tcId, "champion", ch?.icon_url, ch?.online_icon_url, tcPl, ch?.cost || 4);
+    }
+
     const ranks = [];
     if (ranked.rating_text || totalGames > 0) {
       const rm = String(ranked.rating_text || "").match(/^([A-Z]+)(?:\s+(I|II|III|IV))?(?:\s+(-?\d+)\s*LP)?/);
@@ -8174,16 +8704,232 @@
         win_rate: winRate,
         top4_rate: top4Rate,
         avg_placement: avgPlace || null,
-        rank_position: null,
+        rank_position: serverRank,
         peak_rating: ranked.peak_rating || null,
       });
     }
 
-    const avgLevel = matches.length
-      ? Math.round((matches.reduce((s, m) => s + m.level, 0) / matches.length) * 10) / 10
-      : 0;
     const isFresh = totalGames === 0 && !matches.length;
-    const starterComps = state.baseComps
+    const distinctComps = compFreq.size;
+    const metaMatchPct = nRecent ? (matches.filter((m) => m.matched_comp_id).length / nRecent) * 100 : 50;
+    const fullItemRate = nRecent ? (fullItemCarryGames / nRecent) * 100 : 50;
+    const compScore = isFresh ? 55 : Math.round(Math.min(98, Math.max(22, metaMatchPct * 0.55 + Math.max(0, (5.5 - avgPlace) * 18) + (top4Rate - 45) * 0.45)) * 10) / 10;
+    const econScore = isFresh
+      ? 55
+      : Math.round(
+          Math.min(
+            98,
+            Math.max(
+              22,
+              Math.max(0, Math.min(42, (avgLevel - 6.2) * 19)) +
+                (avgTeamCost > 0 ? Math.max(0, Math.min(38, (avgTeamCost - 38) * 0.72)) : 24) +
+                (avgLastRound > 0 ? Math.max(0, Math.min(20, (avgLastRound - 22) * 1.8)) : 12)
+            )
+          ) * 10
+        ) / 10;
+    const flexScore = isFresh
+      ? 55
+      : Math.round(
+          Math.min(
+            98,
+            Math.max(24, Math.min(60, distinctComps * 13) + Math.min(24, carryPerf.size * 3.5) + Math.max(0, (100 - contestedRate) * 0.22))
+          ) * 10
+        ) / 10;
+    const execScore = isFresh
+      ? 55
+      : Math.round(
+          Math.min(
+            98,
+            Math.max(20, Math.max(0, (6.0 - avgPlace) * 26) + (top4Rate - 45) * 0.65 + (winRate - 10) * 0.8 + Math.max(0, (avgStarLevel - 1.65) * 18))
+          ) * 10
+        ) / 10;
+    const itemScore = isFresh
+      ? 55
+      : Math.round(Math.min(98, Math.max(25, (bisScores.length ? avgBis : 55) * 0.65 + fullItemRate * 0.35)) * 10) / 10;
+
+    const radarAxes = [
+      {
+        key: "compositions",
+        label: "Đội hình",
+        label_en: "Compositions",
+        score: compScore,
+        grade: scoreToRadarGradeClient(compScore),
+        current_metric: isFresh ? "0 trận Mùa 19" : `${Math.round(metaMatchPct)}% khớp Meta · ${distinctComps} bài`,
+        benchmark: "Khớp Meta ≥70%",
+        how_measured: "Đo tỷ lệ hoàn thiện khung đội hình meta chuẩn, kích đúng tộc/hệ chủ lực và chuyển hoá thành thứ hạng cao.",
+        diagnosis: compScore >= 75 ? "Bạn chọn và hoàn thiện khung bài meta tốt, ít bị kẹt bài nửa vời." : "Một số trận khung bài chưa đủ mốc tộc/hệ chủ chốt.",
+        action_plan: "Chốt hướng bài ở vòng 3-2 dựa trên mảnh đồ + tướng 2★, tránh đổi hướng đột ngột ở Stage 4 khi hết tiền.",
+      },
+      {
+        key: "econ",
+        label: "Kinh tế",
+        label_en: "Econ",
+        score: econScore,
+        grade: scoreToRadarGradeClient(econScore),
+        current_metric: isFresh ? "Chuẩn mốc 50g" : `Lv.${avgLevel.toFixed(2)} · Đội ${avgTeamCost.toFixed(1)}g · Vòng ${avgEliminatedRound}`,
+        benchmark: "Cấp TB ≥8.0 · Đội ≥80g",
+        how_measured: "Đo nhịp lên cấp (Cấp TB), tổng giá trị vàng đội hình cuối trận (1★/2★/3★) và vòng sống sót trung bình.",
+        diagnosis: econScore >= 75 ? `Nhịp kinh tế tốt (Cấp TB ${avgLevel.toFixed(2)}, giá trị đội ${avgTeamCost.toFixed(1)} vàng).` : `Giá trị đội (${avgTeamCost.toFixed(1)}g) và cấp độ cuối trận còn thấp.`,
+        action_plan: "Giữ kỷ luật 50 vàng ở Stage 3, chỉ roll nhẹ giữ máu ở 3-2 (Lv.6) rồi lên Lv.8 ở 4-2.",
+      },
+      {
+        key: "flexibility",
+        label: "Linh hoạt",
+        label_en: "Flexibility",
+        score: flexScore,
+        grade: scoreToRadarGradeClient(flexScore),
+        current_metric: isFresh ? "Chưa ghi nhận" : `${distinctComps} bài · ${carryPerf.size} chủ lực · Tranh ${Math.round(contestedRate)}%`,
+        benchmark: "Xoay 3–6 bài · Tranh <60%",
+        how_measured: "Đo độ đa dạng khung bài, số tướng chủ lực bạn biết cầm đồ và mức độ né các bài bị tranh nhiều trong lobby.",
+        diagnosis:
+          distinctComps >= 5
+            ? `Bạn chơi rất linh hoạt (${distinctComps} khung bài khác nhau), dễ thích nghi theo mảnh đồ.`
+            : distinctComps >= 3
+              ? `Bể bài cân bằng (${distinctComps} khung bài tủ), tối ưu giữa thuần thục và xoay bài.`
+              : `Đang đánh tập trung (${Math.max(1, distinctComps)} bài) — dễ bị hụt điểm nếu bị tranh tướng.`,
+        action_plan: "Luôn cầm sẵn 1 bài Phép (AP) + 1 bài Vật Lý (AD) để xoay tự nhiên theo mảnh đồ Stage 2; khi nhặt Ấn hãy đánh thẳng thuần hệ.",
+      },
+      {
+        key: "execution",
+        label: "Vận hành",
+        label_en: "Execution",
+        score: execScore,
+        grade: scoreToRadarGradeClient(execScore),
+        current_metric: isFresh ? "Mục tiêu Top 4 ≥50%" : `Hạng TB ${avgPlace.toFixed(2)} · Top 4 ${top4Rate}% · ${avgStarLevel.toFixed(2)}★`,
+        benchmark: "Hạng TB ≤4.30 · Top 4 ≥52%",
+        how_measured: "Đo khả năng giữ máu và chuyển hoá sức mạnh đội hình thành Top 4, tỷ lệ chốt Top 1 và độ nâng sao trung bình.",
+        diagnosis: execScore >= 72 ? `Vận hành ổn định với Top 4 ${top4Rate}% và hạng TB ${avgPlace.toFixed(2)}.` : `Hạng TB ${avgPlace.toFixed(2)} bị kéo xuống bởi các trận out-top sớm.`,
+        action_plan: "Soi nhà đối thủ (Scout) từ vòng 4-5 để đặt Carry lệch góc sát thủ/khống chế và nâng 2★ hàng Tank trước.",
+      },
+      {
+        key: "items",
+        label: "Trang bị",
+        label_en: "Items",
+        score: itemScore,
+        grade: scoreToRadarGradeClient(itemScore),
+        current_metric: isFresh ? "Mục tiêu BIS ≥65%" : `Khớp BIS ${Math.round(avgBis)}% · Đủ 3 đồ ${Math.round(fullItemRate)}%`,
+        benchmark: "BIS ≥65% · Đủ 3 đồ Carry",
+        how_measured: "Đo độ khớp trang bị chuẩn (BIS) của chủ lực so với bài meta và tỷ lệ trận ghép đủ 3 món cho Carry chính.",
+        diagnosis: itemScore >= 72 ? `Ghép đồ chuẩn xác (BIS ${Math.round(avgBis)}%, đủ 3 đồ ${Math.round(fullItemRate)}% số trận).` : `Độ khớp BIS còn thấp (${Math.round(avgBis)}%) khiến chủ lực thiếu sát thương cuối trận.`,
+        action_plan: "Ghép sớm 1 đồ Tank + 1 đồ Carry đa dụng (Shojin/Cuồng Đao/Giáp Máu), vòng đi chợ Stage 3–4 lấy mảnh còn thiếu cho Carry.",
+      },
+    ];
+
+    // Flex Profile (Archetype + Top Carry BIS + Pivot Branches + Best/Worst Match)
+    const archetype = distinctComps >= 5 ? "flexible" : distinctComps >= 3 ? "balanced" : "one_trick";
+    const archetypeLabel =
+      archetype === "flexible"
+        ? "Flex Linh Hoạt (Đa Khung Bài)"
+        : archetype === "balanced"
+          ? "Core Flex Cân Bằng (3–4 Bài Tủ)"
+          : "Chuyên Sâu / One-Trick (1–2 Bài)";
+    const archetypeSummary =
+      archetype === "flexible"
+        ? `Bạn xoay ${distinctComps} khung bài khác nhau trong ${nRecent} trận. Hãy giữ Top 3 bài có hạng TB tốt nhất làm bài chốt khi lobby mạnh.`
+        : archetype === "balanced"
+          ? `Bạn duy trì ${distinctComps} khung bài tủ — đây là điểm ngọt để leo rank ổn định nhất.`
+          : `Bạn đang tập trung ${Math.max(1, distinctComps)} bài chính. Hãy học thêm 1 nhánh bài khác mảnh đồ (AP ↔ AD) để xoay ngay khi bị tranh.`;
+
+    let topCarryBis = null;
+    if (topCarry) {
+      const pCounts = carryItemCounts.get(topCarry.id) || new Map();
+      const playerBuilt = Array.from(pCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([iid, count]) => {
+          const it = resolveItem(iid);
+          return {
+            id: iid,
+            name: it ? itemDisplayName(it) : iid,
+            icon_url: it ? it.icon_url : "",
+            online_icon_url: it ? it.online_icon_url || "" : buildMetaTftCdnUrl("items", iid),
+            count,
+          };
+        });
+      let metaBis = [];
+      let bisCompName = "";
+      for (const c of state.baseComps || []) {
+        if (c.core_items && c.core_items[topCarry.id]) {
+          bisCompName = c.name;
+          metaBis = c.core_items[topCarry.id].slice(0, 3).map((rawId) => {
+            const it = resolveItem(rawId);
+            return {
+              id: it ? it.id : rawId,
+              name: it ? itemDisplayName(it) : rawId,
+              icon_url: it ? it.icon_url : "",
+              online_icon_url: it ? it.online_icon_url || "" : buildMetaTftCdnUrl("items", rawId),
+            };
+          });
+          break;
+        }
+      }
+      topCarryBis = {
+        champion: topCarry,
+        comp_name: bisCompName,
+        player_items: playerBuilt,
+        meta_bis_items: metaBis,
+      };
+    }
+
+    const bestMatch = matches.length
+      ? matches.slice().sort((a, b) => a.placement - b.placement || b.team_cost - a.team_cost)[0]
+      : null;
+    const worstMatch = matches.length > 1
+      ? matches.slice().sort((a, b) => b.placement - a.placement || a.team_cost - b.team_cost)[0]
+      : null;
+
+    const flexProfile = {
+      archetype,
+      archetype_label: archetypeLabel,
+      archetype_summary: archetypeSummary,
+      flex_spectrum_pct: Math.min(96, Math.max(12, Math.round((distinctComps / 6) * 100))),
+      distinct_comps: distinctComps,
+      contested_rate: contestedRate,
+      top_comps: Array.from(compPlacements.entries())
+        .sort((a, b) => b[1].length - a[1].length)
+        .slice(0, 4)
+        .map(([cid, pl]) => {
+          const c = (state.baseComps || []).find((x) => x.id === cid);
+          return {
+            comp_id: cid,
+            name: c ? c.name : cid,
+            tier: c ? c.tier : "A",
+            games: pl.length,
+            avg_placement: Math.round((pl.reduce((x, y) => x + y, 0) / pl.length) * 100) / 100,
+            top4_rate: Math.round((pl.filter((p) => p <= 4).length / pl.length) * 1000) / 10,
+          };
+        }),
+      top_carry_bis: topCarryBis,
+      pivot_branches: buildFlexPivotBranchesClient(),
+      level_timeline: [
+        { stage: "2-1", target_lvl: 4, note: "Lên Lv.4 giữ chuỗi thắng, ghép 1 đồ đa dụng sớm" },
+        { stage: "3-2", target_lvl: 6, note: "Lên Lv.6 ổn định hàng thủ 2★, giữ lợi tức 50 vàng" },
+        { stage: "4-2", target_lvl: 8, note: "Xả vàng chốt Carry 4 vàng 2★ + Tank chính" },
+        { stage: "5-1+", target_lvl: 9, note: "Lên Lv.9 kẹp tướng 5 vàng / kích mốc cuối" },
+      ],
+      best_match: bestMatch
+        ? {
+            placement: bestMatch.placement,
+            level: bestMatch.level,
+            round_label: bestMatch.round_label,
+            team_cost: bestMatch.team_cost,
+            comp_name: bestMatch.matched_comp_name || "Đội hình Flex",
+            units: bestMatch.units.slice(0, 8),
+          }
+        : null,
+      worst_match: worstMatch
+        ? {
+            placement: worstMatch.placement,
+            level: worstMatch.level,
+            round_label: worstMatch.round_label,
+            team_cost: worstMatch.team_cost,
+            comp_name: worstMatch.matched_comp_name || "Đội hình chưa hoàn thiện",
+            units: worstMatch.units.slice(0, 8),
+          }
+        : null,
+    };
+
+    const starterComps = (state.baseComps || [])
       .slice()
       .sort((a, b) => (b.top4_rate || 50) - (a.top4_rate || 50) || b.win_rate - a.win_rate)
       .slice(0, 4)
@@ -8214,16 +8960,31 @@
         ]
       : [
           {
-            severity: top4Rate >= 50 ? "strength" : "warning",
+            severity: top4Rate >= 52 ? "strength" : "warning",
             category: "Ổn định Top 4",
-            title: top4Rate >= 50 ? "Tỷ lệ vào Top 4 tốt" : "Cần cải thiện giữ máu Stage 3–4",
+            title: top4Rate >= 52 ? "Khả năng giữ Top 4 rất ổn định" : "Cần cải thiện giữ máu Stage 3–4",
             metric: `Top 4 ${top4Rate}% · Hạng TB ${avgPlace}`,
-            advice: top4Rate >= 50
-              ? "Duy trì khả năng giữ máu và ưu tiên nâng cấp lên Level 8/9 để tăng tỷ lệ Top 1."
-              : "Chú ý roll nhẹ ở 3-2 (Lv 6) hoặc 4-1 (Lv 7) để ổn định hàng thủ 2 sao.",
+            advice: top4Rate >= 52
+              ? "Duy trì khả năng giữ máu và ưu tiên lên cấp 8/9 sớm để tăng tỷ lệ chốt Top 1."
+              : "Roll nhẹ ở 3-2 (Lv.6) hoặc 4-1 (Lv.7) để có hàng Tank 2★ trước khi tích tiền lên cấp 8.",
+          },
+          {
+            severity: avgBis >= 60 ? "strength" : "warning",
+            category: "Trang bị BIS",
+            title: avgBis >= 60 ? "Ghép đồ chuẩn cho chủ lực" : "Tối ưu lại trang bị chuẩn (BIS) cho Carry",
+            metric: `Khớp BIS ${Math.round(avgBis)}%`,
+            advice: "Ưu tiên ghép sớm 1 đồ hồi mana/tốc đánh + 1 đồ xuyên kháng cho chủ lực thay vì ghép đồ thừa cho tướng phụ.",
+          },
+          {
+            severity: distinctComps >= 3 ? "strength" : "info",
+            category: "Xoay bài Flex",
+            title: archetypeLabel,
+            metric: `${distinctComps} bài · Độ tranh ${Math.round(contestedRate)}%`,
+            advice: archetypeSummary,
           },
         ];
 
+    const topTier = ranks[0]?.tier || null;
     return {
       found: true,
       riot_id: `${gName}#${gTag}`,
@@ -8232,35 +8993,878 @@
       region,
       summoner_level: Number(summoner.summoner_level || 1),
       profile_icon_id: Number(summoner.profile_icon_id || 29),
+      profile_icon_url: profileIconUrlClient(summoner.profile_icon_id),
+      rank_icon_url: rankIconUrlClient(topTier),
+      server_rank: serverRank,
+      server_total: serverTotal,
+      server_percentile: serverPercentile,
+      top_carry: topCarry,
       updated_at: new Date().toISOString(),
-      sources_used: ["metatft"],
+      sources_used: ["live_profile"],
       ranks,
       previous_seasons: [],
       stats_summary: {
         games: totalGames,
-        recent_games_analyzed: matches.length,
+        recent_games_analyzed: nRecent,
         win_rate: winRate,
         top4_rate: top4Rate,
         bot2_rate: bot2Rate,
         avg_placement: avgPlace,
         avg_level: avgLevel,
-        avg_bis_alignment: 0,
+        avg_bis_alignment: avgBis,
+        avg_damage: avgDamage,
+        avg_last_round: avgLastRound,
+        avg_eliminated_round: avgEliminatedRound,
+        avg_star_level: avgStarLevel,
+        avg_team_cost: avgTeamCost,
+        contested_rate: contestedRate,
+        recent20_lp_delta: recent20LpDelta,
         placements,
       },
-      playstyle_tag: isFresh ? "Tài khoản mới / Chưa có trận Mùa 19" : avgLevel >= 8.2 ? "Fast 8/9 Linh Hoạt" : "Cân Bằng Đa Dạng",
+      rating_history: ratingHistory,
+      most_played: { champions: mpChamps, traits: mpTraits, items: mpItems },
+      radar_axes: radarAxes,
+      flex_profile: flexProfile,
+      search_alternatives: searchAlts,
+      playstyle_tag: isFresh ? "Tài khoản mới / Chưa có trận Mùa 19" : archetypeLabel,
       playstyle_summary: isFresh
         ? `Đã xác thực tài khoản ${gName}#${gTag} tại máy chủ ${region.toUpperCase()} (Cấp ${summoner.summoner_level || 1}). Tài khoản hiện chưa có trận Mùa 19.`
-        : `${gName}#${gTag} (${region.toUpperCase()}) có ${totalGames} trận Mùa 19 · Top 4 ${top4Rate}% · Win Rate ${winRate}%.`,
-      playstyle_metrics: [
-        { key: "win_conversion", label: "Chốt Top 1", score: isFresh ? 50 : Math.min(100, Math.round(winRate * 4.5)), benchmark: `${winRate}%`, summary: "" },
-        { key: "top4_stability", label: "Giữ Top 4", score: isFresh ? 50 : Math.min(100, Math.round(top4Rate * 1.3)), benchmark: `${top4Rate}%`, summary: "" },
-        { key: "econ_tempo", label: "Nhịp cấp độ", score: isFresh ? 50 : Math.min(100, Math.round(avgLevel * 10)), benchmark: `Lv ${avgLevel || "—"}`, summary: "" },
-      ],
+        : `${gName}#${gTag} (${region.toUpperCase()}) có ${totalGames} trận Mùa 19 · Hạng TB ${avgPlace} · Top 4 ${top4Rate}% · Win ${winRate}%.`,
+      playstyle_metrics: radarAxes.map((ax) => ({
+        key: ax.key,
+        label: ax.label,
+        score: ax.score,
+        benchmark: ax.benchmark,
+        summary: ax.diagnosis,
+      })),
       coaching_tips: tips,
       recommended_comps: starterComps,
       matches,
-      coach_method: "Phân tích định lượng Mùa 19",
+      coach_method: `AI Coach Phân Tích 5 Trục · Patch ${activePatch}`,
     };
+  }
+
+  function placementBadgeClass(placement) {
+    const p = Number(placement) || 8;
+    if (p === 1) return "is-p1";
+    if (p === 2) return "is-p2";
+    if (p === 3) return "is-p3";
+    if (p === 4) return "is-p4";
+    return "is-pbot";
+  }
+
+  function placementDotColor(placement) {
+    const p = Number(placement) || 8;
+    if (p === 1) return "#F59E0B";
+    if (p === 2) return "#E879F9";
+    if (p === 3) return "#38BDF8";
+    if (p === 4) return "#34D399";
+    return "#94A3B8";
+  }
+
+  function radarGradeClass(grade) {
+    const g = String(grade || "B").toUpperCase();
+    if (g === "S++") return "grade-spp";
+    if (g === "S+") return "grade-sp";
+    if (g === "S") return "grade-s";
+    if (g === "A") return "grade-a";
+    if (g === "B") return "grade-b";
+    if (g === "C") return "grade-c";
+    return "grade-d";
+  }
+
+  function formatRatingTick(num) {
+    const n = Number(num) || 0;
+    const tiers = ["I", "B", "S", "G", "P", "E", "D"];
+    const divs = ["IV", "III", "II", "I"];
+    if (n >= 2800) return `M ${n - 2800}`;
+    const clamped = Math.max(0, n);
+    const tIdx = Math.min(tiers.length - 1, Math.floor(clamped / 400));
+    const dIdx = Math.min(3, Math.floor((clamped % 400) / 100));
+    return `${tiers[tIdx]} ${divs[dIdx]}`;
+  }
+
+  function formatShortDate(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    return `${dd}/${mm}`;
+  }
+
+  function getFilteredPlayerView(p) {
+    const allMatches = Array.isArray(p.matches) ? p.matches : [];
+    const qFilter = state.playerQueueFilter || "all";
+    const filteredMatches =
+      qFilter === "all" ? allMatches : allMatches.filter((m) => String(m.queue_id || 1100) === qFilter);
+
+    const queueCounts = { all: allMatches.length, "1100": 0, "1160": 0, "1130": 0, "1090": 0 };
+    for (const m of allMatches) {
+      const qk = String(m.queue_id || 1100);
+      if (Object.prototype.hasOwnProperty.call(queueCounts, qk)) queueCounts[qk] += 1;
+    }
+
+    const sum = p.stats_summary || {};
+    const useSeasonSummary =
+      qFilter === "all" ||
+      (qFilter === "1100" && queueCounts["1100"] === allMatches.length);
+
+    let games = 0;
+    let placements = [0, 0, 0, 0, 0, 0, 0, 0];
+    let avgPlace = 0;
+    let top4Count = 0;
+    let winCount = 0;
+    let top4Rate = 0;
+    let winRate = 0;
+
+    if (useSeasonSummary && Number(sum.games || 0) > 0 && Array.isArray(sum.placements) && sum.placements.length === 8) {
+      games = Number(sum.games);
+      placements = sum.placements.map((v) => Number(v) || 0);
+      winCount = placements[0];
+      top4Count = placements[0] + placements[1] + placements[2] + placements[3];
+      avgPlace = Number(sum.avg_placement || 0);
+      top4Rate = Number(sum.top4_rate || 0);
+      winRate = Number(sum.win_rate || 0);
+    } else if (filteredMatches.length) {
+      games = filteredMatches.length;
+      for (const m of filteredMatches) {
+        const idx = Math.min(7, Math.max(0, Number(m.placement || 8) - 1));
+        placements[idx] += 1;
+      }
+      winCount = placements[0];
+      top4Count = placements[0] + placements[1] + placements[2] + placements[3];
+      avgPlace = Math.round((filteredMatches.reduce((s, m) => s + Number(m.placement || 8), 0) / games) * 100) / 100;
+      top4Rate = Math.round((top4Count / games) * 1000) / 10;
+      winRate = Math.round((winCount / games) * 1000) / 10;
+    }
+
+    const n = filteredMatches.length;
+    const avgLevel = n
+      ? Math.round((filteredMatches.reduce((s, m) => s + Number(m.level || 7), 0) / n) * 100) / 100
+      : Number(sum.avg_level || 0);
+    const dmgValid = filteredMatches.map((m) => Number(m.damage_dealt || 0)).filter((v) => v > 0);
+    const avgDamage = dmgValid.length
+      ? Math.round((dmgValid.reduce((a, b) => a + b, 0) / dmgValid.length) * 10) / 10
+      : useSeasonSummary
+        ? Number(sum.avg_damage || 0)
+        : 0;
+    const rndValid = filteredMatches.map((m) => Number(m.last_round || 0)).filter((v) => v > 0);
+    const avgLastRnd = rndValid.length
+      ? rndValid.reduce((a, b) => a + b, 0) / rndValid.length
+      : useSeasonSummary
+        ? Number(sum.avg_last_round || 0)
+        : 0;
+    const avgElimRound = avgLastRnd > 0 ? formatTftRoundClient(avgLastRnd) : sum.avg_eliminated_round || "—";
+    const avgStar = n
+      ? Math.round((filteredMatches.reduce((s, m) => s + Number(m.avg_star || 1), 0) / n) * 100) / 100
+      : Number(sum.avg_star_level || 0);
+    const costValid = filteredMatches.map((m) => Number(m.team_cost || 0)).filter((v) => v > 0);
+    const avgTeamCost = costValid.length
+      ? Math.round((costValid.reduce((a, b) => a + b, 0) / costValid.length) * 10) / 10
+      : useSeasonSummary
+        ? Number(sum.avg_team_cost || 0)
+        : 0;
+    const contestedRate = useSeasonSummary ? Number(sum.contested_rate || 0) : Number(sum.contested_rate || 0);
+
+    return {
+      queueFilter: qFilter,
+      queueCounts,
+      matches: filteredMatches,
+      games,
+      placements,
+      avgPlace,
+      top4Count,
+      winCount,
+      top4Rate,
+      winRate,
+      avgLevel,
+      avgDamage,
+      avgElimRound,
+      avgStar,
+      avgTeamCost,
+      contestedRate,
+      recent20LpDelta: sum.recent20_lp_delta ?? null,
+    };
+  }
+
+  function renderLpProgressionSvg(points, windowSize) {
+    const sliced = Array.isArray(points) ? points.slice(-windowSize) : [];
+    if (sliced.length < 2) {
+      return `
+        <div class="lp-empty-state">
+          <span>Chưa đủ dữ liệu biến động điểm LP Xếp hạng Mùa 19 để vẽ biểu đồ tiến trình.</span>
+        </div>
+      `;
+    }
+
+    const W = 580;
+    const H = 224;
+    const padL = 52;
+    const padR = 18;
+    const padT = 18;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const vals = sliced.map((pt) => Number(pt.rating_numeric) || 0);
+    const rawMin = Math.min(...vals);
+    const rawMax = Math.max(...vals);
+    const minY = Math.max(0, Math.floor((rawMin - 60) / 200) * 200);
+    let maxY = Math.ceil((rawMax + 60) / 200) * 200;
+    if (maxY <= minY) maxY = minY + 400;
+
+    const toX = (i) => padL + (sliced.length === 1 ? plotW / 2 : (i / (sliced.length - 1)) * plotW);
+    const toY = (v) => padT + plotH - ((v - minY) / (maxY - minY)) * plotH;
+
+    // Horizontal tier gridlines (every 200 LP -> S IV, S II, G IV, G II, P IV...)
+    const step = maxY - minY > 1200 ? 400 : 200;
+    const gridLines = [];
+    for (let v = minY; v <= maxY; v += step) {
+      const y = toY(v).toFixed(1);
+      gridLines.push(`
+        <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#27324A" stroke-dasharray="3 4" stroke-width="1"/>
+        <text x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end" fill="#AEBACD" font-size="11" font-weight="600">${escapeHtml(formatRatingTick(v))}</text>
+      `);
+    }
+
+    const coords = sliced.map((pt, i) => ({
+      x: toX(i),
+      y: toY(Number(pt.rating_numeric) || 0),
+      pt,
+    }));
+
+    const pathD = coords.map((c, idx) => `${idx === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    const areaD = `${pathD} L${coords[coords.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${coords[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+    const dotsHtml = coords
+      .map((c) => {
+        const fill = c.pt.placement != null ? placementDotColor(c.pt.placement) : "#9D8BFF";
+        const tip = [
+          c.pt.rating_text || formatRatingTick(c.pt.rating_numeric),
+          c.pt.placement != null ? `Hạng #${c.pt.placement}` : "",
+          formatShortDate(c.pt.timestamp),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return `
+          <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.2" fill="${fill}" stroke="#121722" stroke-width="1.6">
+            <title>${escapeHtml(tip)}</title>
+          </circle>
+        `;
+      })
+      .join("");
+
+    // X-axis date ticks (up to 5 evenly spaced)
+    const tickCount = Math.min(5, sliced.length);
+    const xTicks = [];
+    for (let t = 0; t < tickCount; t += 1) {
+      const idx = Math.round((t / Math.max(1, tickCount - 1)) * (sliced.length - 1));
+      const lbl = formatShortDate(sliced[idx].timestamp) || `#${sliced[idx].num_games || idx + 1}`;
+      xTicks.push(
+        `<text x="${coords[idx].x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#AEBACD" font-size="11">${escapeHtml(lbl)}</text>`
+      );
+    }
+
+    return `
+      <svg class="lp-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ tiến trình hạng và điểm LP theo ${sliced.length} trận gần nhất">
+        <defs>
+          <linearGradient id="lpAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#8B7BFF" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="#8B7BFF" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        ${gridLines.join("")}
+        <path d="${areaD}" fill="url(#lpAreaGrad)"/>
+        <path d="${pathD}" fill="none" stroke="#9D8BFF" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+        ${dotsHtml}
+        ${xTicks.join("")}
+      </svg>
+    `;
+  }
+
+  function renderRadarPentagonSvg(axes, selectedKey) {
+    const safeAxes = Array.isArray(axes) && axes.length === 5 ? axes : [];
+    if (!safeAxes.length) return "";
+
+    const cx = 190;
+    const cy = 158;
+    const R = 94;
+    const angles = safeAxes.map((_, i) => -Math.PI / 2 + (i * 2 * Math.PI) / 5);
+
+    function pt(radius, idx) {
+      const a = angles[idx];
+      return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)];
+    }
+
+    // Concentric pentagons at 25%, 50%, 75%, 100%
+    const webs = [0.25, 0.5, 0.75, 1.0]
+      .map((f) => {
+        const pts = angles.map((_, i) => pt(R * f, i).map((v) => v.toFixed(1)).join(",")).join(" ");
+        return `<polygon points="${pts}" fill="none" stroke="#2D3A54" stroke-width="${f === 1 ? 1.5 : 1}"/>`;
+      })
+      .join("");
+
+    const spokes = angles
+      .map((_, i) => {
+        const [x2, y2] = pt(R, i);
+        return `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#2D3A54" stroke-width="1"/>`;
+      })
+      .join("");
+
+    const dataCoords = safeAxes.map((ax, i) => {
+      const frac = Math.max(0.14, Math.min(1.0, (Number(ax.score) || 50) / 100));
+      return pt(R * frac, i);
+    });
+    const dataPoly = dataCoords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+
+    const vertexDots = dataCoords
+      .map(([x, y], i) => {
+        const ax = safeAxes[i];
+        const isSel = ax.key === selectedKey;
+        return `
+          <circle
+            cx="${x.toFixed(1)}"
+            cy="${y.toFixed(1)}"
+            r="${isSel ? 6 : 4.2}"
+            fill="${isSel ? "#FBBF24" : "#9D8BFF"}"
+            stroke="#121722"
+            stroke-width="2"
+            data-radar-axis="${escapeHtml(ax.key)}"
+            class="radar-vertex-dot"
+          >
+            <title>${escapeHtml(ax.label)}: ${escapeHtml(ax.grade)} (${Math.round(ax.score)}/100)</title>
+          </circle>
+        `;
+      })
+      .join("");
+
+    // Outer label + grade badge positions tuned for 5 vertices (Top, Right-Top, Right-Bot, Left-Bot, Left-Top)
+    const labelOffsets = [
+      { dx: 0, dy: -28, anchor: "middle" },
+      { dx: 42, dy: -4, anchor: "start" },
+      { dx: 30, dy: 24, anchor: "start" },
+      { dx: -30, dy: 24, anchor: "end" },
+      { dx: -42, dy: -4, anchor: "end" },
+    ];
+    const gradeFillMap = {
+      "S++": "#9D174D",
+      "S+": "#B91C1C",
+      S: "#92400E",
+      A: "#047857",
+      B: "#1D4ED8",
+      C: "#475569",
+      D: "#334155",
+    };
+
+    const outerLabels = safeAxes
+      .map((ax, i) => {
+        const [vx, vy] = pt(R + 10, i);
+        const off = labelOffsets[i];
+        const lx = vx + off.dx;
+        const ly = vy + off.dy;
+        const isSel = ax.key === selectedKey;
+        const gFill = gradeFillMap[ax.grade] || "#475569";
+        const badgeW = ax.grade.length >= 3 ? 34 : 26;
+        const bx = off.anchor === "middle" ? lx - badgeW / 2 : off.anchor === "start" ? lx : lx - badgeW;
+        const by = ly + 5;
+        return `
+          <g class="radar-axis-group ${isSel ? "is-selected" : ""}" data-radar-axis="${escapeHtml(ax.key)}" role="button" tabindex="0" aria-label="Xem giải thích AI Coach cho trục ${escapeHtml(ax.label)} bậc ${escapeHtml(ax.grade)}">
+            <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${off.anchor}" fill="${isSel ? "#FFFFFF" : "#D6E0EE"}" font-size="12" font-weight="700">${escapeHtml(ax.label)}</text>
+            <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${badgeW}" height="19" rx="9.5" fill="${gFill}" stroke="${isSel ? "#FBBF24" : "#0B0E14"}" stroke-width="${isSel ? 1.8 : 1}"/>
+            <text x="${(bx + badgeW / 2).toFixed(1)}" y="${(by + 13.5).toFixed(1)}" text-anchor="middle" fill="#FFFFFF" font-size="11" font-weight="800">${escapeHtml(ax.grade)}</text>
+          </g>
+        `;
+      })
+      .join("");
+
+    return `
+      <svg class="radar-pentagon-svg" viewBox="0 0 380 318" role="img" aria-label="Biểu đồ Radar 5 trục đánh giá Đội hình, Kinh tế, Linh hoạt, Vận hành và Trang bị">
+        ${webs}
+        ${spokes}
+        <polygon points="${dataPoly}" fill="rgba(139, 123, 255, 0.30)" stroke="#9D8BFF" stroke-width="2.4" stroke-linejoin="round"/>
+        ${vertexDots}
+        ${outerLabels}
+      </svg>
+    `;
+  }
+
+  function renderMostPlayedCard(p) {
+    if (!dom.playerMostPlayedCard) return;
+    const mp = p.most_played || { champions: [], traits: [], items: [] };
+    const champs = Array.isArray(mp.champions) ? mp.champions : [];
+    const traits = Array.isArray(mp.traits) ? mp.traits : [];
+    const items = Array.isArray(mp.items) ? mp.items : [];
+
+    // Resolve currently inspected entry
+    const sel = state.playerSelectedMostPlayed;
+    let activeEntry = null;
+    if (sel) {
+      const pool = sel.kind === "trait" ? traits : sel.kind === "item" ? items : champs;
+      activeEntry = pool.find((x) => x.id === sel.id) || null;
+    }
+    if (!activeEntry) activeEntry = champs[0] || traits[0] || items[0] || null;
+
+    const champRow = champs
+      .map((c) => {
+        const ch = resolveChamp(c.id);
+        const icons = getEntityIcons(
+          { id: c.id, icon_url: c.icon_url || ch?.icon_url, online_icon_url: c.online_icon_url || ch?.online_icon_url },
+          "champions",
+          c.id
+        );
+        const isSel = activeEntry && activeEntry.kind === "champion" && activeEntry.id === c.id;
+        return `
+          <button
+            type="button"
+            class="mp-icon-btn mp-champ-btn ${costClass(c.cost)} ${isSel ? "is-selected" : ""}"
+            data-mp-kind="champion"
+            data-mp-id="${escapeHtml(c.id)}"
+            title="${escapeHtml(c.name)} · ${c.games} trận · Hạng TB ${formatNumber(c.avg_placement, 2)}"
+            aria-label="Xem thông số tướng ${escapeHtml(c.name)}: ${c.games} trận, hạng trung bình ${formatNumber(c.avg_placement, 2)}"
+          >
+            <img
+              src="${escapeHtml(icons.src)}"
+              alt="${escapeHtml(c.name)}"
+              width="42"
+              height="42"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(icons)}
+            >
+            <span class="mp-count-pill">${escapeHtml(c.games)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    const traitRow = traits
+      .map((t) => {
+        const tr = resolveTrait(t.id);
+        const icons = getEntityIcons(
+          { id: t.id, icon_url: t.icon_url || tr?.icon_url, online_icon_url: t.online_icon_url || tr?.online_icon_url },
+          "traits",
+          t.id
+        );
+        const isSel = activeEntry && activeEntry.kind === "trait" && activeEntry.id === t.id;
+        return `
+          <button
+            type="button"
+            class="mp-icon-btn mp-trait-btn ${isSel ? "is-selected" : ""}"
+            data-mp-kind="trait"
+            data-mp-id="${escapeHtml(t.id)}"
+            title="${escapeHtml(t.name)} · ${t.games} trận · Hạng TB ${formatNumber(t.avg_placement, 2)}"
+            aria-label="Xem thông số tộc hệ ${escapeHtml(t.name)}: ${t.games} trận, hạng trung bình ${formatNumber(t.avg_placement, 2)}"
+          >
+            <img
+              src="${escapeHtml(icons.src)}"
+              alt="${escapeHtml(t.name)}"
+              width="24"
+              height="24"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(icons)}
+            >
+            ${t.top_tier_count ? `<span class="mp-tier-badge">${escapeHtml(t.top_tier_count)}</span>` : ""}
+          </button>
+        `;
+      })
+      .join("");
+
+    const itemRow = items
+      .map((it) => {
+        const meta = resolveItem(it.id);
+        const icons = getEntityIcons(
+          { id: it.id, icon_url: it.icon_url || meta?.icon_url, online_icon_url: it.online_icon_url || meta?.online_icon_url },
+          "items",
+          it.id
+        );
+        const isSel = activeEntry && activeEntry.kind === "item" && activeEntry.id === it.id;
+        return `
+          <button
+            type="button"
+            class="mp-icon-btn mp-item-btn ${isSel ? "is-selected" : ""}"
+            data-mp-kind="item"
+            data-mp-id="${escapeHtml(it.id)}"
+            title="${escapeHtml(it.name)} · ${it.games} trận · Hạng TB ${formatNumber(it.avg_placement, 2)}"
+            aria-label="Xem thông số trang bị ${escapeHtml(it.name)}: ${it.games} trận, hạng trung bình ${formatNumber(it.avg_placement, 2)}"
+          >
+            <img
+              src="${escapeHtml(icons.src)}"
+              alt="${escapeHtml(it.name)}"
+              width="34"
+              height="34"
+              loading="lazy"
+              draggable="false"
+              ${onlineAttrs(icons)}
+            >
+          </button>
+        `;
+      })
+      .join("");
+
+    let inspectorHtml = "";
+    if (activeEntry) {
+      const kindLbl = activeEntry.kind === "trait" ? "Tộc/Hệ" : activeEntry.kind === "item" ? "Trang bị" : "Tướng";
+      const kName = activeEntry.kind === "trait" ? "traits" : activeEntry.kind === "item" ? "items" : "champions";
+      const icons = getEntityIcons(activeEntry, kName, activeEntry.id);
+      inspectorHtml = `
+        <div class="mp-inspector" role="region" aria-label="Chi tiết mục chơi nhiều nhất đang chọn">
+          <div class="mp-inspector-head">
+            ${
+              icons.src
+                ? `<img class="mp-inspector-img" src="${escapeHtml(icons.src)}" alt="${escapeHtml(activeEntry.name)}" width="32" height="32" loading="lazy" draggable="false" ${onlineAttrs(icons)}>`
+                : ""
+            }
+            <div>
+              <div class="mp-inspector-name">${escapeHtml(activeEntry.name)} <span class="mp-kind-pill">${kindLbl}</span></div>
+              <div class="mp-inspector-sub">${escapeHtml(activeEntry.games)} trận gần đây</div>
+            </div>
+          </div>
+          <div class="mp-inspector-stats">
+            <div class="mp-stat"><span class="mp-stat-lbl">Hạng TB</span><strong>${formatNumber(activeEntry.avg_placement, 2)}</strong></div>
+            <div class="mp-stat"><span class="mp-stat-lbl">Top 4</span><strong>${formatPercent(activeEntry.top4_rate, 1)}</strong></div>
+            <div class="mp-stat"><span class="mp-stat-lbl">Top 1</span><strong>${formatPercent(activeEntry.win_rate, 1)}</strong></div>
+          </div>
+        </div>
+      `;
+    }
+
+    dom.playerMostPlayedCard.innerHTML = `
+      <h3 class="coach-card-title">
+        <span>Chơi nhiều nhất (Most Played)</span>
+        <span class="panel-meta">Nhấn để xem chi tiết</span>
+      </h3>
+      ${
+        champs.length || traits.length || items.length
+          ? `
+        <div class="mp-group">
+          <span class="mp-group-label">Tướng tủ</span>
+          <div class="mp-strip">${champRow || '<span class="panel-meta">Chưa có dữ liệu</span>'}</div>
+        </div>
+        <div class="mp-group">
+          <span class="mp-group-label">Tộc / Hệ hay kích</span>
+          <div class="mp-strip">${traitRow || '<span class="panel-meta">Chưa có dữ liệu</span>'}</div>
+        </div>
+        <div class="mp-group">
+          <span class="mp-group-label">Trang bị ưa dùng</span>
+          <div class="mp-strip">${itemRow || '<span class="panel-meta">Chưa có dữ liệu</span>'}</div>
+        </div>
+        ${inspectorHtml}
+      `
+          : `<div class="empty-state"><span>Chưa có dữ liệu tướng/tộc/trang bị Mùa 19.</span></div>`
+      }
+    `;
+  }
+
+  function renderAiPlaybookCard(p, view) {
+    if (!dom.playerAiPlaybookCard) return;
+    const axes = Array.isArray(p.radar_axes) ? p.radar_axes : [];
+    const flex = p.flex_profile || {};
+    const activeAxis = axes.find((a) => a.key === state.playerSelectedRadarAxis) || axes[0] || null;
+
+    // 1. Interactive 5-Axis "How AI Coaches You" tabs + breakdown
+    const axisTabsHtml = axes
+      .map((ax) => {
+        const isSel = activeAxis && ax.key === activeAxis.key;
+        return `
+          <button
+            type="button"
+            class="ai-axis-tab ${isSel ? "is-active" : ""}"
+            data-radar-axis="${escapeHtml(ax.key)}"
+            aria-pressed="${isSel ? "true" : "false"}"
+            aria-label="Xem giải thích AI chấm trục ${escapeHtml(ax.label)} bậc ${escapeHtml(ax.grade)}"
+          >
+            <span>${escapeHtml(ax.label)}</span>
+            <span class="radar-grade-pill ${radarGradeClass(ax.grade)}">${escapeHtml(ax.grade)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    const axisDetailHtml = activeAxis
+      ? `
+        <div class="ai-axis-detail-box">
+          <div class="ai-axis-detail-top">
+            <div class="ai-axis-title-row">
+              <span class="radar-grade-pill radar-grade-lg ${radarGradeClass(activeAxis.grade)}">${escapeHtml(activeAxis.grade)}</span>
+              <div>
+                <h4 class="ai-sub-title">${escapeHtml(activeAxis.label)} (${escapeHtml(activeAxis.label_en)}) — ${Math.round(activeAxis.score)}/100</h4>
+                <p class="ai-axis-metrics-line">
+                  <span>Hiện tại: <strong>${escapeHtml(activeAxis.current_metric)}</strong></span>
+                  <span aria-hidden="true">·</span>
+                  <span>Mục tiêu chuẩn: <strong>${escapeHtml(activeAxis.benchmark)}</strong></span>
+                </p>
+              </div>
+            </div>
+            <div class="ai-score-bar-wrap" aria-label="Điểm trục ${escapeHtml(activeAxis.label)} ${Math.round(activeAxis.score)} trên 100">
+              <div class="ai-score-bar-track"><div class="ai-score-bar-fill" style="width:${Math.min(100, Math.max(4, Math.round(activeAxis.score)))}%"></div></div>
+            </div>
+          </div>
+          <div class="ai-axis-3col">
+            <div class="ai-step-card">
+              <span class="ai-step-tag">1. AI chấm như thế nào?</span>
+              <p>${escapeHtml(activeAxis.how_measured)}</p>
+            </div>
+            <div class="ai-step-card">
+              <span class="ai-step-tag">2. Chẩn đoán thực tế</span>
+              <p>${escapeHtml(activeAxis.diagnosis)}</p>
+            </div>
+            <div class="ai-step-card is-action">
+              <span class="ai-step-tag">3. Cách khắc phục ngay</span>
+              <p>${escapeHtml(activeAxis.action_plan)}</p>
+            </div>
+          </div>
+        </div>
+      `
+      : "";
+
+    // 2. Flex Spectrum + Top Carry BIS comparison
+    const spectrumPct = Math.min(96, Math.max(6, Number(flex.flex_spectrum_pct ?? 50)));
+    const topCompsHtml = (flex.top_comps || [])
+      .map(
+        (tc) => `
+          <div class="flex-topcomp-pill">
+            <span class="tier-badge ${tierClass(tc.tier)}">${escapeHtml(tc.tier)}</span>
+            <span class="flex-topcomp-name">${escapeHtml(tc.name)}</span>
+            <span class="flex-topcomp-stat">${escapeHtml(tc.games)} trận · TB ${formatNumber(tc.avg_placement, 2)}</span>
+          </div>
+        `
+      )
+      .join("");
+
+    let bisCardHtml = "";
+    const bis = flex.top_carry_bis;
+    if (bis && bis.champion) {
+      const ch = bis.champion;
+      const chMeta = resolveChamp(ch.id);
+      const chIcons = getEntityIcons(
+        { id: ch.id, icon_url: ch.icon_url || chMeta?.icon_url, online_icon_url: ch.online_icon_url || chMeta?.online_icon_url },
+        "champions",
+        ch.id
+      );
+      const metaBisIds = new Set((bis.meta_bis_items || []).map((x) => x.id));
+      const playerBuiltHtml = (bis.player_items || [])
+        .map((it) => {
+          const itMeta = resolveItem(it.id);
+          const ic = getEntityIcons({ id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", it.id);
+          const matched = metaBisIds.has(it.id);
+          return `
+            <div class="bis-item-chip ${matched ? "is-matched" : ""}" title="${escapeHtml(it.name)} (${it.count} lần)">
+              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
+              <span>${escapeHtml(it.name)}</span>
+              <span class="bis-count">×${escapeHtml(it.count)}</span>
+            </div>
+          `;
+        })
+        .join("");
+
+      const metaBisHtml = (bis.meta_bis_items || [])
+        .map((it) => {
+          const itMeta = resolveItem(it.id);
+          const ic = getEntityIcons({ id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", it.id);
+          return `
+            <div class="bis-item-chip is-bis" title="Đồ chuẩn BIS: ${escapeHtml(it.name)}">
+              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
+              <span>${escapeHtml(it.name)}</span>
+            </div>
+          `;
+        })
+        .join("");
+
+      bisCardHtml = `
+        <div class="ai-bis-card">
+          <div class="ai-bis-head">
+            <div class="ai-bis-carry-id">
+              <img class="ai-bis-carry-img ${costClass(ch.cost)}" src="${escapeHtml(chIcons.src)}" alt="${escapeHtml(ch.name)}" width="44" height="44" loading="lazy" draggable="false" ${onlineAttrs(chIcons)}>
+              <div>
+                <h4 class="ai-sub-title">So sánh Trang bị Chủ lực: ${escapeHtml(ch.name)}</h4>
+                <p class="panel-meta">${escapeHtml(ch.games)} trận · Hạng TB ${formatNumber(ch.avg_placement, 2)} · Top 4 ${formatPercent(ch.top4_rate, 1)}</p>
+              </div>
+            </div>
+          </div>
+          <div class="ai-bis-compare-grid">
+            <div class="ai-bis-col">
+              <span class="ai-bis-col-lbl">Bạn thường ghép</span>
+              <div class="bis-items-wrap">${playerBuiltHtml || '<span class="panel-meta">Chưa đủ dữ liệu</span>'}</div>
+            </div>
+            <div class="ai-bis-arrow" aria-hidden="true">→</div>
+            <div class="ai-bis-col">
+              <span class="ai-bis-col-lbl">Đồ chuẩn Meta (BIS)${bis.comp_name ? ` · ${escapeHtml(bis.comp_name)}` : ""}</span>
+              <div class="bis-items-wrap">${metaBisHtml || '<span class="panel-meta">Linh hoạt theo mảnh đồ</span>'}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // 3. Illustrated Flex Decision Tree (AP Opener / AD Opener / Emblem Vertical)
+    const branchesHtml = (flex.pivot_branches || [])
+      .map((br) => {
+        const openers = (br.opener_items || [])
+          .map((it) => {
+            const itMeta = resolveItem(it.id);
+            const ic = getEntityIcons({ id: it.id, icon_url: it.icon_url || itMeta?.icon_url, online_icon_url: it.online_icon_url || itMeta?.online_icon_url }, "items", it.id);
+            return `<img class="flex-opener-icon" src="${escapeHtml(ic.src)}" alt="${escapeHtml(it.name)}" title="${escapeHtml(it.name)}" width="28" height="28" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
+          })
+          .join("");
+        const units = (br.target_units || [])
+          .map((u) => {
+            const ch = resolveChamp(u.id);
+            const ic = getEntityIcons({ id: u.id, icon_url: u.icon_url || ch?.icon_url, online_icon_url: u.online_icon_url || ch?.online_icon_url }, "champions", u.id);
+            return `<img class="flex-unit-icon ${costClass(u.cost)}" src="${escapeHtml(ic.src)}" alt="${escapeHtml(u.name)}" title="${escapeHtml(u.name)}" width="32" height="32" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
+          })
+          .join("");
+
+        const actionBtn = br.route_link
+          ? `<a href="${escapeHtml(routeHref(br.route_link))}" data-route="${escapeHtml(br.route_link)}" class="btn btn-sm btn-primary" aria-label="Mở trang Tư vấn 1 đến 5 Ấn Tộc Hệ">Mở Tư Vấn 1–5 Ấn →</a>`
+          : br.target_comp_id
+            ? `<button type="button" class="btn btn-sm" data-coach-preview="${escapeHtml(br.target_comp_id)}" aria-label="Lắp thử đội hình ${escapeHtml(br.target_comp_name)} lên bàn cờ">Lắp thử lên bàn cờ</button>`
+            : "";
+
+        return `
+          <div class="flex-branch-card branch-${escapeHtml(br.key)}">
+            <div class="flex-branch-head">
+              <strong>${escapeHtml(br.title)}</strong>
+              <span class="tier-badge ${tierClass(br.target_comp_tier || "S")}">${escapeHtml(br.target_comp_tier || "S")}</span>
+            </div>
+            <p class="flex-branch-trigger">${escapeHtml(br.trigger_label)}</p>
+            <div class="flex-branch-flow">
+              <div class="flex-branch-items" aria-label="Trang bị kích hoạt nhánh xoay bài">${openers}</div>
+              <span class="flex-branch-arrow" aria-hidden="true">→</span>
+              <div class="flex-branch-units" aria-label="Tướng khung bài mục tiêu">${units}</div>
+            </div>
+            <div class="flex-branch-target">Chốt bài: <strong>${escapeHtml(br.target_comp_name)}</strong></div>
+            <p class="flex-branch-guide">${escapeHtml(br.how_to_pivot)}</p>
+            <div class="flex-branch-actions">${actionBtn}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    // 4. Level Timeline (Stage 2-1 -> 5-1+) & Best vs Worst Match Diagnosis
+    const timelineHtml = (flex.level_timeline || [])
+      .map(
+        (step) => `
+          <div class="level-node">
+            <span class="level-stage-pill">Vòng ${escapeHtml(step.stage)}</span>
+            <strong class="level-target">Lv.${escapeHtml(step.target_lvl)}</strong>
+            <p class="level-note">${escapeHtml(step.note)}</p>
+          </div>
+        `
+      )
+      .join("");
+
+    function renderMiniMatchBox(matchObj, title, badgeCls, takeaway) {
+      if (!matchObj) return "";
+      const uHtml = (matchObj.units || [])
+        .slice(0, 8)
+        .map((u) => {
+          const ch = resolveChamp(u.id);
+          const ic = getEntityIcons({ id: u.id, icon_url: u.icon_url || ch?.icon_url, online_icon_url: u.online_icon_url || ch?.online_icon_url }, "champions", u.id);
+          return `
+            <div class="mini-unit-pill ${costClass(u.cost)}" title="${escapeHtml(u.name)} (${u.star}★)">
+              <img src="${escapeHtml(ic.src)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" draggable="false" ${onlineAttrs(ic)}>
+              <span>${escapeHtml(u.star)}★</span>
+            </div>
+          `;
+        })
+        .join("");
+      return `
+        <div class="match-diag-box ${badgeCls}">
+          <div class="match-diag-head">
+            <strong>${escapeHtml(title)}</strong>
+            <span class="match-place-pill ${placementBadgeClass(matchObj.placement)}">Top #${escapeHtml(matchObj.placement)}</span>
+          </div>
+          <div class="match-diag-meta">
+            <span>${escapeHtml(matchObj.comp_name || "Đội hình")}</span> ·
+            <span>Lv.${escapeHtml(matchObj.level)}</span> ·
+            <span>Vòng ${escapeHtml(matchObj.round_label || "—")}</span> ·
+            <span>Giá trị ${escapeHtml(matchObj.team_cost || 0)}g</span>
+          </div>
+          <div class="match-diag-units">${uHtml}</div>
+          <p class="match-diag-lesson">${escapeHtml(takeaway)}</p>
+        </div>
+      `;
+    }
+
+    const bestWorstHtml =
+      flex.best_match || flex.worst_match
+        ? `
+          <div class="ai-diag-grid">
+            ${renderMiniMatchBox(
+              flex.best_match,
+              "Trận đánh mẫu mực nhất",
+              "is-best",
+              "Đội hình hoàn chỉnh, giá trị vàng cao và sống sót sâu tới Stage cuối — hãy lặp lại nhịp kinh tế & cách chọn khung bài này."
+            )}
+            ${renderMiniMatchBox(
+              flex.worst_match,
+              "Trận cần rút kinh nghiệm",
+              "is-worst",
+              "Bị hụt máu sớm hoặc chưa kịp nâng 2★ hàng Tank/Carry trước Stage 4 — cần roll ổn định sớm hơn ở 3-2 hoặc xoay bài ít bị tranh."
+            )}
+          </div>
+        `
+        : "";
+
+    dom.playerAiPlaybookCard.innerHTML = `
+      <div class="ai-playbook-header">
+        <div>
+          <h3 class="coach-card-title">
+            <span>Giáo Án AI Coaching &amp; Minh Hoạ Cách Chơi / Xoay Bài (Flex)</span>
+            <span class="panel-meta">${escapeHtml(p.coach_method || "AI Coach 5 Trục")}</span>
+          </h3>
+          <p class="ai-playbook-intro">Giải thích minh bạch cách AI chấm 5 trục trên biểu đồ Radar, phân tích phổ lối chơi Flex của bạn và sơ đồ quyết định xoay bài trực quan theo đồ &amp; Ấn.</p>
+        </div>
+      </div>
+
+      <div class="ai-block">
+        <div class="ai-axis-tabs" role="group" aria-label="Chọn 1 trong 5 trục để xem cách AI Coach chấm điểm">${axisTabsHtml}</div>
+        ${axisDetailHtml}
+      </div>
+
+      <div class="ai-block ai-flex-bis-grid">
+        <div class="ai-flex-spectrum-card">
+          <div class="ai-flex-head">
+            <h4 class="ai-sub-title">Bản Đồ Lối Chơi Flex của bạn</h4>
+            <span class="player-tag-pill">${escapeHtml(flex.archetype_label || p.playstyle_tag)}</span>
+          </div>
+          <p class="ai-flex-summary">${escapeHtml(flex.archetype_summary || p.playstyle_summary)}</p>
+          <div class="flex-spectrum-bar" aria-label="Vị trí lối chơi trên phổ One-Trick đến Flex Linh Hoạt: ${spectrumPct}%">
+            <div class="flex-spectrum-track">
+              <div class="flex-spectrum-pin" style="left:${spectrumPct}%"></div>
+            </div>
+            <div class="flex-spectrum-labels">
+              <span>One-Trick (1–2 bài)</span>
+              <span>Core Flex (3–4 bài · Tối ưu)</span>
+              <span>Flex Rộng (5+ bài)</span>
+            </div>
+          </div>
+          ${
+            topCompsHtml
+              ? `<div class="flex-topcomps-box"><span class="ai-bis-col-lbl">Khung bài hay chốt nhất:</span><div class="flex-topcomps-list">${topCompsHtml}</div></div>`
+              : ""
+          }
+        </div>
+        ${bisCardHtml}
+      </div>
+
+      <div class="ai-block">
+        <h4 class="ai-sub-title">Sơ Đồ Quyết Định Xoay Bài (Flex Decision Tree — AP / AD / Ấn)</h4>
+        <p class="panel-meta">Đừng cố ép 1 bài khi đồ xấu — nhìn 3 mảnh đồ đầu tiên ở Stage 2-1 để rẽ đúng nhánh:</p>
+        <div class="flex-branches-grid">${branchesHtml}</div>
+      </div>
+
+      <div class="ai-block">
+        <div class="ai-timeline-head">
+          <h4 class="ai-sub-title">Lộ Trình Lên Cấp &amp; Giữ Máu Chuẩn Set 19</h4>
+          <span class="player-tag-pill">Hiện tại của bạn: Cấp TB ${view.avgLevel ? formatNumber(view.avgLevel, 2) : "—"} · Vòng dừng TB ${escapeHtml(view.avgElimRound)}</span>
+        </div>
+        <div class="level-timeline-grid">${timelineHtml}</div>
+        ${bestWorstHtml}
+      </div>
+    `;
   }
 
   function renderPlayerCoach() {
@@ -8281,11 +9885,11 @@
         <div class="player-avatar-badge">…</div>
         <div>
           <h2 class="player-id-title">Đang phân tích ${escapeHtml(state.lastSearchedRiotId)}…</h2>
-          <p class="player-id-sub">Đang đối chiếu hồ sơ &amp; lịch sử đấu Mùa 19…</p>
+          <p class="player-id-sub">Đang tự động định danh tài khoản, tổng hợp 50 trận gần nhất &amp; chạy AI Coach 5 trục…</p>
         </div>
       `;
       dom.playerCoachStatus.className = "player-coach-status";
-      dom.playerCoachStatus.textContent = "Đang tải dữ liệu tài khoản và tính toán gợi ý cải thiện…";
+      dom.playerCoachStatus.textContent = "Đang tải dữ liệu tài khoản, biểu đồ LP và giáo án AI Coaching…";
       dom.playerCoachStatus.hidden = false;
       dom.playerCoachBody.hidden = true;
       return;
@@ -8295,8 +9899,8 @@
       dom.playerIdentity.innerHTML = `
         <div class="player-avatar-badge">!</div>
         <div>
-          <h2 class="player-id-title">Không thể tra cứu ${escapeHtml(state.lastSearchedRiotId || "Riot ID")}</h2>
-          <p class="player-id-sub">Kiểm tra lại định dạng Tên#Tag (vd: baokho#2811) hoặc thử chọn khu vực Tự động.</p>
+          <h2 class="player-id-title">Không thể tra cứu ${escapeHtml(state.lastSearchedRiotId || "tài khoản")}</h2>
+          <p class="player-id-sub">Hãy kiểm tra lại tên người chơi, thử chọn máy chủ Tự động hoặc thêm #Tag (vd: Iplay2134#1737).</p>
         </div>
       `;
       dom.playerCoachStatus.className = "player-coach-status is-error";
@@ -8312,88 +9916,287 @@
     dom.playerCoachStatus.hidden = true;
     dom.playerCoachBody.hidden = false;
 
-    const initials = (p.game_name || "TT").slice(0, 2).toUpperCase();
+    const view = getFilteredPlayerView(p);
+    const primaryRank = (p.ranks || [])[0] || null;
+    const profUrl = p.profile_icon_url || profileIconUrlClient(p.profile_icon_id);
+    const rankUrl = p.rank_icon_url || rankIconUrlClient(primaryRank?.tier);
+
+    // Header Identity
     dom.playerIdentity.innerHTML = `
-      <div class="player-avatar-badge" aria-hidden="true">${escapeHtml(initials)}</div>
+      <img
+        class="player-avatar-img"
+        src="${escapeHtml(profUrl)}"
+        alt="Ảnh đại diện ${escapeHtml(p.game_name)}"
+        width="48"
+        height="48"
+        loading="lazy"
+        draggable="false"
+      >
       <div>
         <h2 class="player-id-title">
-          <span>${escapeHtml(p.riot_id)}</span>
+          <span>${escapeHtml(p.game_name)}</span>
+          <span class="player-tagline-muted">#${escapeHtml(p.tag_line)}</span>
           <span class="player-tag-pill">${escapeHtml(p.region.toUpperCase())} · Lv.${escapeHtml(p.summoner_level)}</span>
-          <span class="player-tag-pill">${escapeHtml(p.playstyle_tag)}</span>
+          <span class="player-tag-pill is-accent">${escapeHtml(p.playstyle_tag)}</span>
         </h2>
         <p class="player-id-sub">${escapeHtml(p.playstyle_summary)}</p>
       </div>
     `;
 
-    // 1. Ranks & Placement Distribution
-    const primaryRank = (p.ranks || [])[0] || null;
-    const sum = p.stats_summary || {};
-    const placements = Array.isArray(sum.placements) && sum.placements.length === 8 ? sum.placements : [0, 0, 0, 0, 0, 0, 0, 0];
-    const maxHist = Math.max(1, ...placements);
-    const rankTitle = primaryRank && primaryRank.tier
-      ? `${primaryRank.tier}${primaryRank.division ? " " + primaryRank.division : ""} · ${primaryRank.lp} LP`
-      : "Chưa xếp hạng (Unranked)";
-    const rankMeta = primaryRank && primaryRank.games > 0
-      ? `${primaryRank.games} trận · Top 4 ${formatPercent(primaryRank.top4_rate, 1)} · Win ${formatPercent(primaryRank.win_rate, 1)}`
-      : `0 trận Xếp hạng Mùa 19`;
-
-    const histHtml = placements
-      .map((cnt, idx) => {
-        const pct = Math.round((cnt / maxHist) * 100);
-        const cls = idx === 0 ? "hist-col is-win" : idx < 4 ? "hist-col is-top4" : "hist-col";
-        return `
-          <div class="${cls}" title="Hạng ${idx + 1}: ${cnt} trận">
-            <span>${cnt}</span>
-            <div class="hist-bar-track"><div class="hist-bar-fill" style="height:${pct}%"></div></div>
-            <span>#${idx + 1}</span>
+    // Alternatives bar (if multiple accounts matched name-only search)
+    const alts = Array.isArray(p.search_alternatives) ? p.search_alternatives : [];
+    if (dom.playerAlternativesBar) {
+      if (alts.length) {
+        dom.playerAlternativesBar.hidden = false;
+        dom.playerAlternativesBar.innerHTML = `
+          <span class="player-alts-label">Tài khoản khác trùng tên:</span>
+          <div class="player-alts-chips">
+            ${alts
+              .map(
+                (a) => `
+                  <button
+                    type="button"
+                    class="chip-btn player-alt-chip"
+                    data-switch-player="${escapeHtml(a.riot_id)}"
+                    data-switch-region="${escapeHtml(a.region)}"
+                    aria-label="Chuyển sang tài khoản ${escapeHtml(a.riot_id)} máy chủ ${escapeHtml(a.region.toUpperCase())}"
+                  >
+                    <strong>${escapeHtml(a.riot_id)}</strong>
+                    <span>${escapeHtml(a.region.toUpperCase())}${a.rating ? ` · ${escapeHtml(a.rating)}` : ""}</span>
+                  </button>
+                `
+              )
+              .join("")}
           </div>
         `;
-      })
-      .join("");
+      } else {
+        dom.playerAlternativesBar.hidden = true;
+        dom.playerAlternativesBar.innerHTML = "";
+      }
+    }
 
-    dom.playerRanksCard.innerHTML = `
-      <h3 class="coach-card-title">
-        <span>Hạng &amp; Thống kê Mùa 19</span>
-        <span class="panel-meta">${escapeHtml(sum.games || 0)} trận</span>
-      </h3>
-      <div class="rank-summary-box">
-        <div>
-          <div class="rank-tier-main">${escapeHtml(rankTitle)}</div>
-          <div class="rank-sub-meta">${escapeHtml(rankMeta)}</div>
-        </div>
-        ${primaryRank?.rank_position ? `<span class="player-tag-pill">Top #${escapeHtml(primaryRank.rank_position)}</span>` : ""}
-      </div>
-      <div class="comp-stats">
-        <div class="stat-cell"><span class="stat-label">Win Rate</span><span class="stat-value is-winrate">${formatPercent(sum.win_rate, 1)}</span></div>
-        <div class="stat-cell"><span class="stat-label">Top 4</span><span class="stat-value">${formatPercent(sum.top4_rate, 1)}</span></div>
-        <div class="stat-cell"><span class="stat-label">Hạng TB</span><span class="stat-value">${sum.games ? formatNumber(sum.avg_placement, 2) : "—"}</span></div>
-        <div class="stat-cell"><span class="stat-label">Cấp TB</span><span class="stat-value">${sum.avg_level ? formatNumber(sum.avg_level, 1) : "—"}</span></div>
-      </div>
-      <div class="placement-hist" aria-label="Biểu đồ phân bố thứ hạng từ 1 đến 8">${histHtml}</div>
-    `;
+    // Queue Filter Tabs (Tactics.tools top strip: ALL / RANKED / DOUBLE UP / HYPERROLL / NORMAL)
+    if (dom.playerQueueTabs) {
+      const tabs = [
+        { key: "all", label: "Tất cả", count: view.queueCounts.all },
+        { key: "1100", label: "Xếp hạng", count: view.queueCounts["1100"] },
+        { key: "1160", label: "Cặp Đôi", count: view.queueCounts["1160"] },
+        { key: "1130", label: "Siêu Tốc", count: view.queueCounts["1130"] },
+        { key: "1090", label: "Đấu Thường", count: view.queueCounts["1090"] },
+      ];
+      dom.playerQueueTabs.innerHTML = tabs
+        .map((t) => {
+          const isSel = view.queueFilter === t.key;
+          return `
+            <button
+              type="button"
+              role="tab"
+              class="queue-tab-btn ${isSel ? "is-active" : ""}"
+              data-queue-filter="${escapeHtml(t.key)}"
+              aria-selected="${isSel ? "true" : "false"}"
+              aria-label="Lọc theo chế độ ${escapeHtml(t.label)} (${t.count} trận)"
+            >
+              <span>${escapeHtml(t.label)}</span>
+              <span class="queue-tab-count">${escapeHtml(t.count)}</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
 
-    // 2. 5-axis Playstyle Metrics
-    const metricsHtml = (p.playstyle_metrics || [])
-      .map((m) => {
-        const sc = Math.max(0, Math.min(100, Number(m.score) || 0));
-        const cls = sc >= 65 ? "is-high" : sc >= 45 ? "is-mid" : "is-low";
-        return `
-          <div class="metric-row" title="${escapeHtml(m.summary || "")}">
-            <div class="metric-row-head">
-              <strong>${escapeHtml(m.label)} (${Math.round(sc)}/100)</strong>
-              <span>${escapeHtml(m.benchmark)}</span>
+    // Band 1A: Hero Rank Crest Card + 2x3 KPIs + Top Carry Banner
+    if (dom.playerHeroRankCard) {
+      const tierEn = primaryRank?.tier ? String(primaryRank.tier).toUpperCase() : "";
+      const tierVi = TIER_VI_MAP[tierEn] || tierEn || "Chưa xếp hạng";
+      const rankLine = primaryRank?.tier
+        ? `${tierVi}${primaryRank.division ? " " + primaryRank.division : ""} · ${primaryRank.lp} LP`
+        : "Chưa xếp hạng (Unranked)";
+      const pctBadge =
+        p.server_percentile != null
+          ? `<span class="player-percentile-pill">Top ${formatNumber(p.server_percentile, 1)}% ${escapeHtml(p.region.toUpperCase())}</span>`
+          : "";
+      const peakBadge = primaryRank?.peak_rating
+        ? `<span class="player-peak-text">Đỉnh: ${escapeHtml(primaryRank.peak_rating)}</span>`
+        : "";
+
+      let topCarryHtml = "";
+      if (p.top_carry) {
+        const tc = p.top_carry;
+        const chMeta = resolveChamp(tc.id);
+        const tcIcons = getEntityIcons(
+          { id: tc.id, icon_url: tc.icon_url || chMeta?.icon_url, online_icon_url: tc.online_icon_url || chMeta?.online_icon_url },
+          "champions",
+          tc.id
+        );
+        topCarryHtml = `
+          <div class="hero-top-carry">
+            <img class="hero-top-carry-img ${costClass(tc.cost)}" src="${escapeHtml(tcIcons.src)}" alt="Chủ lực tủ ${escapeHtml(tc.name)}" width="46" height="46" loading="lazy" draggable="false" ${onlineAttrs(tcIcons)}>
+            <div class="hero-top-carry-info">
+              <span class="hero-top-carry-tag">Chủ lực tủ (Top Carry)</span>
+              <strong>${escapeHtml(tc.name)}</strong>
+              <span class="panel-meta">${escapeHtml(tc.games)} trận · Hạng TB ${formatNumber(tc.avg_placement, 2)} · Top 4 ${formatPercent(tc.top4_rate, 1)}</span>
             </div>
-            <div class="metric-bar-track"><div class="metric-bar-fill ${cls}" style="width:${sc}%"></div></div>
           </div>
         `;
-      })
-      .join("");
-    dom.playerMetricsCard.innerHTML = `
-      <h3 class="coach-card-title"><span>Chỉ số Lối chơi (AI Coach)</span></h3>
-      ${metricsHtml}
-    `;
+      }
 
-    // 3. Coaching Tips
+      dom.playerHeroRankCard.innerHTML = `
+        <div class="hero-crest-row">
+          <div class="hero-crest-left">
+            ${
+              rankUrl
+                ? `<img class="hero-rank-emblem" src="${escapeHtml(rankUrl)}" alt="Huy hiệu hạng ${escapeHtml(rankLine)}" width="68" height="68" loading="lazy" draggable="false">`
+                : `<div class="hero-rank-emblem-fallback" aria-hidden="true">TFT</div>`
+            }
+            <div>
+              <div class="hero-rank-title">${escapeHtml(rankLine)}</div>
+              <div class="hero-rank-sub">
+                ${pctBadge}
+                ${peakBadge}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="hero-kpi-grid">
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Số trận</span><strong class="hero-kpi-val">${escapeHtml(view.games)}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Hạng TB</span><strong class="hero-kpi-val">${view.games ? formatNumber(view.avgPlace, 2) : "—"}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Top 4</span><strong class="hero-kpi-val">${escapeHtml(view.top4Count)}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Top 4%</span><strong class="hero-kpi-val">${formatPercent(view.top4Rate, 1)}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Thắng (#1)</span><strong class="hero-kpi-val">${escapeHtml(view.winCount)}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Tỉ lệ Thắng</span><strong class="hero-kpi-val">${formatPercent(view.winRate, 1)}</strong></div>
+        </div>
+        ${topCarryHtml}
+      `;
+    }
+
+    // Band 1B: Recent 20 Matches (2x10 Color-Coded Squares + 4 KPI Tiles)
+    if (dom.playerRecent20Card) {
+      const r20 = view.matches.slice(0, 20);
+      const r20Avg = r20.length ? Math.round((r20.reduce((s, m) => s + Number(m.placement || 8), 0) / r20.length) * 100) / 100 : 0;
+      const r20Top4 = r20.filter((m) => m.placement <= 4).length;
+      const r20Won = r20.filter((m) => m.placement === 1).length;
+      const lpDelta = view.recent20LpDelta;
+      const lpText = lpDelta == null ? "—" : `${lpDelta >= 0 ? "+" : ""}${lpDelta} LP`;
+      const lpCls = lpDelta == null ? "" : lpDelta >= 0 ? "is-pos" : "is-neg";
+
+      const squaresHtml = r20
+        .map(
+          (m) => `
+            <button
+              type="button"
+              class="recent20-sq ${placementBadgeClass(m.placement)}"
+              data-jump-match="${escapeHtml(m.id)}"
+              title="Top #${m.placement} · Lv.${m.level} · ${m.matched_comp_name || m.queue_name}"
+              aria-label="Trận hạng ${m.placement}, nhấn để xem chi tiết trong lịch sử đấu"
+            >
+              ${escapeHtml(m.placement)}
+            </button>
+          `
+        )
+        .join("");
+
+      dom.playerRecent20Card.innerHTML = `
+        <h3 class="coach-card-title">
+          <span>20 Trận Gần Nhất</span>
+          <span class="panel-meta">${r20.length} trận · Nhấn ô để xem trận</span>
+        </h3>
+        ${
+          r20.length
+            ? `<div class="recent20-grid" role="group" aria-label="Lưới kết quả 20 trận gần nhất">${squaresHtml}</div>`
+            : `<div class="empty-state"><span>Chưa có trận nào ở chế độ này.</span></div>`
+        }
+        <div class="recent20-summary-grid">
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Hạng TB</span><strong class="hero-kpi-val">${r20.length ? formatNumber(r20Avg, 2) : "—"}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Top 4</span><strong class="hero-kpi-val">${escapeHtml(r20Top4)}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Thắng</span><strong class="hero-kpi-val">${escapeHtml(r20Won)}</strong></div>
+          <div class="hero-kpi-cell"><span class="hero-kpi-lbl">Biến động LP</span><strong class="hero-kpi-val ${lpCls}">${escapeHtml(lpText)}</strong></div>
+        </div>
+      `;
+    }
+
+    // Band 2A: LP Progression Line Chart
+    if (dom.playerLpChartCard) {
+      const w = state.playerLpWindow || 50;
+      const pts = Array.isArray(p.rating_history) ? p.rating_history : [];
+      dom.playerLpChartCard.innerHTML = `
+        <div class="lp-card-head">
+          <h3 class="coach-card-title">
+            <span>Tiến Trình Rank &amp; Điểm LP</span>
+          </h3>
+          <div class="lp-window-group" role="group" aria-label="Chọn số trận hiển thị trên biểu đồ LP">
+            <button type="button" class="chip-btn" data-lp-window="20" aria-pressed="${w === 20 ? "true" : "false"}" aria-label="Xem tiến trình 20 trận gần nhất">20 trận</button>
+            <button type="button" class="chip-btn" data-lp-window="50" aria-pressed="${w === 50 ? "true" : "false"}" aria-label="Xem tiến trình 50 trận gần nhất">50 trận</button>
+          </div>
+        </div>
+        <div class="lp-chart-wrap">${renderLpProgressionSvg(pts, w)}</div>
+      `;
+    }
+
+    // Band 2B: Most Played Interactive Strip
+    renderMostPlayedCard(p);
+
+    // Band 3A: Pentagonal 5-Axis Radar Chart
+    if (dom.playerRadarCard) {
+      const axes = Array.isArray(p.radar_axes) ? p.radar_axes : [];
+      dom.playerRadarCard.innerHTML = `
+        <h3 class="coach-card-title">
+          <span>Radar 5 Trục Lối Chơi (AI Coach)</span>
+          <span class="panel-meta">Nhấn trục để xem giải thích</span>
+        </h3>
+        <div class="radar-wrap">${renderRadarPentagonSvg(axes, state.playerSelectedRadarAxis)}</div>
+      `;
+    }
+
+    // Band 3B: 10-Metric Detailed Stats Table + 8-Bar Color-Coded Histogram
+    if (dom.playerDetailStatsCard) {
+      const maxH = Math.max(1, ...view.placements);
+      const histHtml = view.placements
+        .map((cnt, idx) => {
+          const pct = Math.round((cnt / maxH) * 100);
+          const pCls = placementBadgeClass(idx + 1);
+          return `
+            <div class="hist-col ${pCls}" title="Hạng #${idx + 1}: ${cnt} trận">
+              <span class="hist-val">${escapeHtml(cnt)}</span>
+              <div class="hist-bar-track"><div class="hist-bar-fill ${pCls}" style="height:${pct}%"></div></div>
+              <span class="hist-lbl">#${idx + 1}</span>
+            </div>
+          `;
+        })
+        .join("");
+
+      const dmgStr = view.avgDamage > 0 ? formatNumber(view.avgDamage, 1) : "—";
+      const costStr = view.avgTeamCost > 0 ? `${formatNumber(view.avgTeamCost, 1)}g` : "—";
+      const starStr = view.avgStar > 0 ? `${formatNumber(view.avgStar, 2)}★` : "—";
+      const lvlStr = view.avgLevel > 0 ? formatNumber(view.avgLevel, 2) : "—";
+
+      dom.playerDetailStatsCard.innerHTML = `
+        <h3 class="coach-card-title">
+          <span>Thông Số Chi Tiết &amp; Phân Bố Hạng</span>
+          <span class="panel-meta">${escapeHtml(view.games)} trận</span>
+        </h3>
+        <div class="detail-metrics-grid">
+          <div class="detail-metric-row"><span>Số trận</span><strong>${escapeHtml(view.games)}</strong></div>
+          <div class="detail-metric-row"><span>Sát thương TB</span><strong title="Sát thương trung bình gây lên người chơi mỗi trận">${escapeHtml(dmgStr)}</strong></div>
+          <div class="detail-metric-row"><span>Hạng TB</span><strong>${view.games ? formatNumber(view.avgPlace, 2) : "—"}</strong></div>
+          <div class="detail-metric-row"><span>Vòng dừng TB</span><strong>${escapeHtml(view.avgElimRound)}</strong></div>
+          <div class="detail-metric-row"><span>Top 4</span><strong>${formatPercent(view.top4Rate, 1)}</strong></div>
+          <div class="detail-metric-row"><span>Sao trung bình</span><strong>${escapeHtml(starStr)}</strong></div>
+          <div class="detail-metric-row"><span>Thắng (#1)</span><strong>${formatPercent(view.winRate, 1)}</strong></div>
+          <div class="detail-metric-row"><span>Giá trị đội TB</span><strong>${escapeHtml(costStr)}</strong></div>
+          <div class="detail-metric-row"><span>Cấp trung bình</span><strong>${escapeHtml(lvlStr)}</strong></div>
+          <div class="detail-metric-row">
+            <span title="Tỷ lệ trận bạn chơi các khung bài meta có tỷ lệ chọn cao / dễ bị tranh trong lobby">Độ tranh bài (?)</span>
+            <strong>${formatPercent(view.contestedRate, 1)}</strong>
+          </div>
+        </div>
+        <div class="placement-hist placement-hist-colored" aria-label="Biểu đồ phân bố thứ hạng từ 1 đến 8">${histHtml}</div>
+      `;
+    }
+
+    // Band 4: Illustrated AI Coaching & Flex Playbook
+    renderAiPlaybookCard(p, view);
+
+    // Band 5A: Coaching Tips
     const tipsHtml = (p.coaching_tips || [])
       .map(
         (tip) => `
@@ -8409,17 +10212,26 @@
       .join("");
     dom.playerTipsCard.innerHTML = `
       <h3 class="coach-card-title">
-        <span>Gợi ý cải thiện cụ thể</span>
+        <span>Nhận Xét &amp; Hành Động Cải Thiện</span>
         <span class="panel-meta">${(p.coaching_tips || []).length} nhận xét</span>
       </h3>
       ${tipsHtml}
     `;
 
-    // 4. Personalized Comps Recommendations
+    // Band 5B: Personalized Comps Recommendations
     const recsHtml = (p.recommended_comps || [])
       .map((rec) => {
         const comp = rec.comp;
         const compRoute = `/comp/${encodeURIComponent(comp.id)}`;
+        const miniUnits = (comp.champions || [])
+          .slice(0, 6)
+          .map((cid) => {
+            const ch = resolveChamp(cid);
+            if (!ch) return "";
+            const ic = getEntityIcons(ch, "champions", ch.id);
+            return `<img class="rec-mini-avatar ${costClass(ch.cost)}" src="${escapeHtml(ic.src)}" alt="${escapeHtml(champDisplayName(ch))}" title="${escapeHtml(champDisplayName(ch))}" width="26" height="26" loading="lazy" draggable="false" ${onlineAttrs(ic)}>`;
+          })
+          .join("");
         return `
           <div class="player-rec-item">
             <div class="player-rec-top">
@@ -8429,6 +10241,7 @@
               </div>
               <span class="rec-cat-pill">${escapeHtml(rec.category_label)} · ${Math.round(rec.fit_score)}%</span>
             </div>
+            ${miniUnits ? `<div class="rec-mini-strip">${miniUnits}</div>` : ""}
             <p class="rec-rationale">${escapeHtml(rec.rationale)}</p>
             <div class="comp-actions">
               <button
@@ -8453,16 +10266,22 @@
       })
       .join("");
     dom.playerRecsCard.innerHTML = `
-      <h3 class="coach-card-title"><span>Đội hình phù hợp nhất</span></h3>
+      <h3 class="coach-card-title"><span>Đội Hình Phù Hợp Lối Chơi Của Bạn</span></h3>
       ${recsHtml || '<div class="empty-state"><span>Chưa có đề xuất đội hình.</span></div>'}
     `;
 
-    // 5. Match History
-    const matches = p.matches || [];
-    const matchesHtml = matches.length
-      ? matches
-          .map((m, idx) => {
-            const pCls = m.placement === 1 ? "is-win" : m.placement <= 4 ? "is-top4" : "";
+    // Band 6: Full Match History (filtered by Queue Tab + Load More)
+    const filteredMatches = view.matches;
+    const visLimit = state.playerMatchesVisible || 15;
+    const shownMatches = filteredMatches.slice(0, visLimit);
+    const allMatchesRef = p.matches || [];
+
+    const matchesHtml = shownMatches.length
+      ? shownMatches
+          .map((m) => {
+            const origIdx = allMatchesRef.indexOf(m);
+            const pCls = placementBadgeClass(m.placement);
+            const isHighlighted = state.playerHighlightedMatchId && state.playerHighlightedMatchId === m.id;
             const augIds = Array.isArray(m.augment_ids) ? m.augment_ids : [];
             const augLabels = Array.isArray(m.augments) ? m.augments : [];
             const augCount = Math.max(augIds.length, augLabels.length);
@@ -8551,8 +10370,8 @@
                       <img
                         src="${escapeHtml(cIcons.src)}"
                         alt="${escapeHtml(u.name)}"
-                        width="34"
-                        height="34"
+                        width="36"
+                        height="36"
                         loading="lazy"
                         draggable="false"
                         ${onlineAttrs(cIcons)}
@@ -8565,19 +10384,30 @@
               })
               .join("");
 
+            const metaBits = [
+              `Lv.${m.level}`,
+              m.round_label ? `Vòng ${m.round_label}` : "",
+              m.team_cost ? `${m.team_cost}g` : "",
+              m.avg_star ? `${formatNumber(m.avg_star, 1)}★` : "",
+              m.queue_name,
+              formatShortDate(m.played_at),
+            ]
+              .filter(Boolean)
+              .join(" · ");
+
             return `
-              <div class="match-row">
+              <div class="match-row ${isHighlighted ? "is-highlighted" : ""}" data-match-id="${escapeHtml(m.id)}">
                 <div class="match-row-head">
                   <div class="comp-title-wrap">
                     <span class="match-place-pill ${pCls}">Top #${escapeHtml(m.placement)}</span>
-                    <span class="match-meta-text">Lv.${escapeHtml(m.level)} · ${escapeHtml(m.queue_name)}</span>
+                    <span class="match-meta-text">${escapeHtml(metaBits)}</span>
                     ${m.matched_comp_name ? `<span class="patch-pill">${escapeHtml(m.matched_comp_name)}</span>` : ""}
                     ${m.bis_alignment != null ? `<span class="match-meta-text">BIS ${Math.round(m.bis_alignment)}%</span>` : ""}
                   </div>
                   <button
                     type="button"
                     class="btn btn-sm"
-                    data-load-match="${idx}"
+                    data-load-match="${origIdx >= 0 ? origIdx : 0}"
                     aria-label="Đưa đội hình trận hạng ${escapeHtml(m.placement)} lên bàn cờ 4x7"
                   >
                     Đưa lên bàn cờ
@@ -8589,18 +10419,144 @@
             `;
           })
           .join("")
-      : `<div class="empty-state"><span>Tài khoản ${escapeHtml(p.riot_id)} chưa có trận Đấu Trường Chân Lý Mùa 19 nào. Hãy chọn một đội hình ở cột giữa để Lắp thử lên bàn cờ 4×7!</span></div>`;
+      : `<div class="empty-state"><span>Không có trận nào trong chế độ này. Hãy chuyển tab chế độ hoặc thử chọn một đội hình gợi ý ở trên!</span></div>`;
+
+    const remaining = filteredMatches.length - shownMatches.length;
+    const loadMoreHtml =
+      remaining > 0
+        ? `
+          <div class="matches-load-more">
+            <button type="button" class="btn btn-sm" id="loadMoreMatchesBtn" data-load-more-matches="1" aria-label="Xem thêm ${remaining} trận đấu cũ hơn">
+              Xem thêm ${remaining} trận (${shownMatches.length}/${filteredMatches.length})
+            </button>
+          </div>
+        `
+        : "";
 
     dom.playerMatchesCard.innerHTML = `
       <h3 class="coach-card-title">
-        <span>Lịch sử đấu Mùa 19</span>
-        <span class="panel-meta">${matches.length} trận gần nhất</span>
+        <span>Lịch Sử Đấu Chi Tiết Mùa 19</span>
+        <span class="panel-meta">Hiển thị ${shownMatches.length} / ${filteredMatches.length} trận</span>
       </h3>
       <div class="player-matches-list">${matchesHtml}</div>
+      ${loadMoreHtml}
     `;
   }
 
+  function hideAllPlayerSuggests() {
+    if (dom.headerPlayerSuggest) {
+      dom.headerPlayerSuggest.hidden = true;
+      dom.headerPlayerSuggest.innerHTML = "";
+    }
+    if (dom.pagePlayerSuggest) {
+      dom.pagePlayerSuggest.hidden = true;
+      dom.pagePlayerSuggest.innerHTML = "";
+    }
+  }
+
+  function renderPlayerSuggestBox(boxEl, candidates) {
+    if (!boxEl) return;
+    if (!candidates || !candidates.length) {
+      boxEl.hidden = true;
+      boxEl.innerHTML = "";
+      return;
+    }
+    boxEl.innerHTML = candidates
+      .map(
+        (c, idx) => `
+          <button
+            type="button"
+            role="option"
+            class="player-suggest-item ${idx === 0 ? "is-first" : ""}"
+            data-suggest-riot="${escapeHtml(c.riot_id)}"
+            data-suggest-region="${escapeHtml(c.region)}"
+            aria-label="Chọn tài khoản ${escapeHtml(c.riot_id)} máy chủ ${escapeHtml(c.region.toUpperCase())}"
+          >
+            <img
+              class="player-suggest-icon"
+              src="${escapeHtml(c.profile_icon_url || profileIconUrlClient(c.profile_icon_id))}"
+              alt="${escapeHtml(c.game_name)}"
+              width="28"
+              height="28"
+              loading="lazy"
+              draggable="false"
+            >
+            <span class="player-suggest-main">
+              <strong>${escapeHtml(c.game_name)}</strong><span class="player-suggest-tag">#${escapeHtml(c.tag_line)}</span>
+            </span>
+            <span class="player-suggest-meta">
+              <span class="player-suggest-reg">${escapeHtml(c.region.toUpperCase())}</span>
+              ${c.rating ? `<span class="player-suggest-rank">${escapeHtml(c.rating)}</span>` : ""}
+              ${c.games ? `<span class="player-suggest-games">${escapeHtml(c.games)} trận</span>` : ""}
+            </span>
+          </button>
+        `
+      )
+      .join("");
+    boxEl.hidden = false;
+  }
+
+  function attachPlayerAutocomplete(inputEl, regionEl, boxEl) {
+    if (!inputEl || !boxEl) return;
+
+    inputEl.addEventListener("input", () => {
+      const q = inputEl.value.trim();
+      if (playerSuggestTimer) clearTimeout(playerSuggestTimer);
+      if (q.length < 2) {
+        boxEl.hidden = true;
+        boxEl.innerHTML = "";
+        return;
+      }
+      const reqId = ++playerSuggestReqSeq;
+      playerSuggestTimer = setTimeout(async () => {
+        const reg = regionEl ? regionEl.value : "vn";
+        const cands = await searchPlayersClient(q, reg, 7);
+        if (reqId !== playerSuggestReqSeq) return;
+        if (document.activeElement !== inputEl) return;
+        renderPlayerSuggestBox(boxEl, cands);
+      }, 210);
+    });
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (boxEl.hidden) return;
+      const items = Array.from(boxEl.querySelectorAll(".player-suggest-item"));
+      if (!items.length) return;
+      const activeIdx = items.findIndex((el) => el.classList.contains("is-focused"));
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        const next = (activeIdx + 1) % items.length;
+        items.forEach((el, i) => el.classList.toggle("is-focused", i === next));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        const prev = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
+        items.forEach((el, i) => el.classList.toggle("is-focused", i === prev));
+      } else if (e.key === "Enter" && activeIdx >= 0) {
+        e.preventDefault();
+        const picked = items[activeIdx];
+        hideAllPlayerSuggests();
+        handlePlayerLookup(false, {
+          rawId: picked.dataset.suggestRiot,
+          region: picked.dataset.suggestRegion || (regionEl ? regionEl.value : "vn"),
+        });
+      } else if (e.key === "Escape") {
+        hideAllPlayerSuggests();
+      }
+    });
+
+    boxEl.addEventListener("mousedown", (e) => {
+      const item = e.target.closest("[data-suggest-riot]");
+      if (!item) return;
+      e.preventDefault();
+      hideAllPlayerSuggests();
+      handlePlayerLookup(false, {
+        rawId: item.dataset.suggestRiot,
+        region: item.dataset.suggestRegion || (regionEl ? regionEl.value : "vn"),
+      });
+    });
+  }
+
   async function handlePlayerLookup(forceRefresh = false, opts = {}) {
+    hideAllPlayerSuggests();
     const rawId = opts.rawId != null ? opts.rawId : dom.riotIdInput ? dom.riotIdInput.value : "";
     const region = opts.region != null ? opts.region : dom.playerRegion ? dom.playerRegion.value : "vn";
 
@@ -8624,17 +10580,21 @@
       return;
     }
 
-    const formattedId = `${parsed.name}#${parsed.tag}`;
-    state.lastSearchedRiotId = formattedId;
+    const queryId = parsed.tag ? `${parsed.name}#${parsed.tag}` : parsed.name;
+    state.lastSearchedRiotId = queryId;
     state.lastSearchedRegion = region;
     state.isPlayerLoading = true;
     state.playerError = null;
+    state.playerQueueFilter = "all";
+    state.playerSelectedMostPlayed = null;
+    state.playerMatchesVisible = 15;
+    state.playerHighlightedMatchId = null;
     if (dom.analyzePlayerBtn) dom.analyzePlayerBtn.disabled = true;
     if (dom.playerPageSubmitBtn) dom.playerPageSubmitBtn.disabled = true;
     if (dom.refreshPlayerBtn) dom.refreshPlayerBtn.disabled = true;
 
     if (!opts.skipNav) {
-      const targetRoute = buildPlayerRoute(region, formattedId);
+      const targetRoute = buildPlayerRoute(region, queryId);
       const targetHref = routeHref(targetRoute);
       if (!IS_FILE_PROTOCOL) {
         try {
@@ -8667,14 +10627,44 @@
         result = await fetchStaticPlayerFromMetaTFT(parsed.name, parsed.tag, region, forceRefresh);
       } else {
         const params = new URLSearchParams({
-          riot_id: formattedId,
+          riot_id: queryId,
           region,
           refresh: forceRefresh ? "true" : "false",
         });
-        result = await fetchJson(`/api/player?${params.toString()}`);
+        try {
+          result = await fetchJson(`/api/player?${params.toString()}`);
+        } catch (apiErr) {
+          if (apiErr && (apiErr.status === 404 || apiErr.status === 422)) {
+            throw apiErr;
+          }
+          result = await fetchStaticPlayerFromMetaTFT(parsed.name, parsed.tag, region, forceRefresh);
+        }
       }
       state.playerAnalysis = result;
       state.playerError = null;
+      if (result && result.riot_id) {
+        state.lastSearchedRiotId = result.riot_id;
+        state.lastSearchedRegion = result.region || region;
+        if (dom.riotIdInput) dom.riotIdInput.value = result.riot_id;
+        if (dom.playerPageRiotInput) dom.playerPageRiotInput.value = result.riot_id;
+        if (dom.playerRegion && result.region) dom.playerRegion.value = result.region;
+        if (dom.playerPageRegion && result.region) dom.playerPageRegion.value = result.region;
+        // Canonicalize address bar to resolved Name~Tag URL
+        const resolvedRoute = buildPlayerRoute(result.region || region, result.riot_id);
+        const resolvedHref = routeHref(resolvedRoute);
+        if (!IS_FILE_PROTOCOL) {
+          try {
+            window.history.replaceState({ route: resolvedRoute }, "", resolvedHref);
+          } catch {
+            // Ignore replaceState restrictions
+          }
+        }
+      }
+      // Auto-select lowest-scoring axis so user immediately sees highest-impact AI Coach insight
+      if (Array.isArray(result?.radar_axes) && result.radar_axes.length) {
+        const lowest = result.radar_axes.slice().sort((a, b) => (a.score || 0) - (b.score || 0))[0];
+        state.playerSelectedRadarAxis = lowest ? lowest.key : "flexibility";
+      }
     } catch (err) {
       state.playerError = err.message || "Không thể tra cứu thông số tài khoản.";
     } finally {
@@ -8810,7 +10800,13 @@
     });
   }
 
-  // Boot
+  // Boot & Player Analytics Event Bindings
+  attachPlayerAutocomplete(dom.riotIdInput, dom.playerRegion, dom.headerPlayerSuggest);
+  attachPlayerAutocomplete(dom.playerPageRiotInput, dom.playerPageRegion, dom.pagePlayerSuggest);
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".player-input-wrap")) hideAllPlayerSuggests();
+  });
+
   if (dom.playerSearchForm) {
     dom.playerSearchForm.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -8827,6 +10823,101 @@
         rawId: dom.playerPageRiotInput ? dom.playerPageRiotInput.value : "",
         region: dom.playerPageRegion ? dom.playerPageRegion.value : "vn",
       });
+    });
+  }
+  if (dom.playerQuickExamples) {
+    dom.playerQuickExamples.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-player-sample]");
+      if (!btn) return;
+      handlePlayerLookup(false, {
+        rawId: btn.dataset.playerSample || "",
+        region: btn.dataset.playerRegion || "vn",
+      });
+    });
+  }
+  if (dom.playerAlternativesBar) {
+    dom.playerAlternativesBar.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-switch-player]");
+      if (!btn) return;
+      handlePlayerLookup(false, {
+        rawId: btn.dataset.switchPlayer || "",
+        region: btn.dataset.switchRegion || "vn",
+      });
+    });
+  }
+  if (dom.playerQueueTabs) {
+    dom.playerQueueTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-queue-filter]");
+      if (!btn) return;
+      state.playerQueueFilter = btn.dataset.queueFilter || "all";
+      state.playerMatchesVisible = 15;
+      state.playerHighlightedMatchId = null;
+      renderPlayerCoach();
+    });
+  }
+  if (dom.playerRecent20Card) {
+    dom.playerRecent20Card.addEventListener("click", (e) => {
+      const sq = e.target.closest("[data-jump-match]");
+      if (!sq) return;
+      const mid = sq.dataset.jumpMatch || "";
+      state.playerHighlightedMatchId = mid;
+      state.playerMatchesVisible = Math.max(state.playerMatchesVisible, 25);
+      renderPlayerCoach();
+      const targetRow = dom.playerMatchesCard?.querySelector(`[data-match-id="${CSS.escape(mid)}"]`);
+      if (targetRow) {
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }
+  if (dom.playerLpChartCard) {
+    dom.playerLpChartCard.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-lp-window]");
+      if (!btn) return;
+      state.playerLpWindow = Number(btn.dataset.lpWindow) === 20 ? 20 : 50;
+      renderPlayerCoach();
+    });
+  }
+  if (dom.playerMostPlayedCard) {
+    dom.playerMostPlayedCard.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-mp-kind]");
+      if (!btn) return;
+      state.playerSelectedMostPlayed = { kind: btn.dataset.mpKind, id: btn.dataset.mpId };
+      if (state.playerAnalysis) renderMostPlayedCard(state.playerAnalysis);
+    });
+  }
+  function selectPlayerRadarAxis(axisKey, shouldScrollPlaybook = false) {
+    if (!axisKey || !state.playerAnalysis) return;
+    state.playerSelectedRadarAxis = axisKey;
+    renderPlayerCoach();
+    if (shouldScrollPlaybook && dom.playerAiPlaybookCard) {
+      dom.playerAiPlaybookCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+  if (dom.playerRadarCard) {
+    dom.playerRadarCard.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-radar-axis]");
+      if (el) selectPlayerRadarAxis(el.dataset.radarAxis, true);
+    });
+    dom.playerRadarCard.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const el = e.target.closest("[data-radar-axis]");
+      if (el) {
+        e.preventDefault();
+        selectPlayerRadarAxis(el.dataset.radarAxis, true);
+      }
+    });
+  }
+  if (dom.playerAiPlaybookCard) {
+    dom.playerAiPlaybookCard.addEventListener("click", (e) => {
+      const axBtn = e.target.closest("[data-radar-axis]");
+      if (axBtn) {
+        selectPlayerRadarAxis(axBtn.dataset.radarAxis, false);
+        return;
+      }
+      const prevBtn = e.target.closest("[data-coach-preview]");
+      if (prevBtn) {
+        togglePreviewComp(prevBtn.dataset.coachPreview, { jumpToBuilder: true });
+      }
     });
   }
   if (dom.copyPlayerLinkBtn) {
@@ -8865,6 +10956,12 @@
       const loadBtn = e.target.closest("[data-load-match]");
       if (loadBtn) {
         loadMatchOntoBoard(loadBtn.dataset.loadMatch);
+        return;
+      }
+      const moreBtn = e.target.closest("[data-load-more-matches]");
+      if (moreBtn) {
+        state.playerMatchesVisible = (state.playerMatchesVisible || 15) + 20;
+        renderPlayerCoach();
       }
     });
   }

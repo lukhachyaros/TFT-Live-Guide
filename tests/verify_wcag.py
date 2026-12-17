@@ -25,6 +25,7 @@ EXTERNAL_URL_RE = re.compile(r"""https?://[^\s"'`<>)]+""", re.IGNORECASE)
 SVG_NS_URL = "http://www.w3.org/2000/svg"
 ALLOWED_JS_API_PREFIXES = (
     "https://api.metatft.com/public/profile/",
+    "https://api.metatft.com/public/search/",
     "https://ddragon.leagueoflegends.com/",
     "https://data.metatft.com/",
     "https://cdn.metatft.com/",

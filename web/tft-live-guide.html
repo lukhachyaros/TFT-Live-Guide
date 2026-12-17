@@ -39,7 +39,7 @@
       </div>
     </a>
 
-    <form class="player-search-form" id="playerSearchForm" role="search" aria-label="Tra cứu hồ sơ người chơi theo Riot ID">
+    <form class="player-search-form" id="playerSearchForm" role="search" aria-label="Tra cứu hồ sơ người chơi theo tên hoặc Riot ID">
       <label for="playerRegion" class="sr-only">Chọn máy chủ</label>
       <select id="playerRegion" class="player-region-select" aria-label="Chọn máy chủ Riot">
         <option value="vn" selected>VN</option>
@@ -52,15 +52,26 @@
         <option value="jp">JP</option>
         <option value="oce">OCE</option>
       </select>
-      <label for="riotIdInput" class="sr-only">Nhập Riot ID dạng Tên#Tag</label>
-      <input
-        type="search"
-        id="riotIdInput"
-        class="player-riot-input"
-        placeholder="Check acc Riot#ID (vd: baokho#2811)…"
-        aria-label="Nhập Riot ID định dạng Tên#Tag"
-        autocomplete="off"
-      >
+      <div class="player-input-wrap">
+        <label for="riotIdInput" class="sr-only">Nhập tên người chơi hoặc Riot ID, không bắt buộc có #Tag</label>
+        <input
+          type="search"
+          id="riotIdInput"
+          class="player-riot-input"
+          placeholder="Tìm tên acc (vd: Iplay2134, không cần #Tag)…"
+          aria-label="Nhập tên người chơi hoặc Riot ID, không bắt buộc có dấu #Tag"
+          aria-autocomplete="list"
+          aria-controls="headerPlayerSuggest"
+          autocomplete="off"
+        >
+        <div
+          id="headerPlayerSuggest"
+          class="player-suggest-dropdown"
+          role="listbox"
+          aria-label="Gợi ý tài khoản người chơi"
+          hidden
+        ></div>
+      </div>
       <button
         type="submit"
         class="btn btn-sm btn-primary"
@@ -898,19 +909,19 @@
       ></div>
     </section>
 
-    <!-- Routes /player & /player/<region>/<name>-<tag>: Player Profile & AI Coach -->
+    <!-- Routes /player & /player/<region>/<name>[~<tag>]: Player Profile & AI Coach -->
     <section
       id="panelPlayer"
       class="panel panel-player"
-      aria-label="Tra cứu tài khoản Riot ID, lịch sử đấu và phân tích AI Coach"
+      aria-label="Tra cứu tài khoản người chơi, phân tích thông số chi tiết và AI Coach"
       hidden
     >
       <div id="playerLandingCard" class="player-landing-card">
         <div class="player-landing-head">
-          <h2 class="tier-list-title">Tra Cứu Hồ Sơ Riot#ID &amp; AI Coach</h2>
-          <p class="tier-list-subtitle">Nhập Riot ID để xem hạng hiện tại, phân bố thứ hạng, lịch sử đấu kèm lõi công nghệ, và đề xuất đội hình phù hợp lối chơi.</p>
+          <h2 class="tier-list-title">Tra Cứu Người Chơi &amp; AI Coach Chuyên Sâu</h2>
+          <p class="tier-list-subtitle">Chỉ cần nhập tên người chơi (không bắt buộc <strong>#Tag</strong> phía sau) — xem Rank, 20 trận gần nhất, biểu đồ tiến trình LP, Radar 5 trục, chỉ số chi tiết và giáo án AI Coaching + cách xoay bài Flex.</p>
         </div>
-        <form class="player-page-form" id="playerPageSearchForm" role="search" aria-label="Tra cứu hồ sơ Riot ID trên trang Tra Cứu Acc">
+        <form class="player-page-form" id="playerPageSearchForm" role="search" aria-label="Tra cứu hồ sơ người chơi trên trang Tra Cứu Acc">
           <label for="playerPageRegion" class="sr-only">Chọn khu vực máy chủ</label>
           <select id="playerPageRegion" class="player-region-select" aria-label="Chọn khu vực máy chủ">
             <option value="vn" selected>VN</option>
@@ -923,15 +934,26 @@
             <option value="jp">JP</option>
             <option value="oce">OCE</option>
           </select>
-          <label for="playerPageRiotInput" class="sr-only">Nhập Riot ID dạng Tên#Tag</label>
-          <input
-            type="search"
-            id="playerPageRiotInput"
-            class="search-input"
-            placeholder="Nhập Riot ID (vd: baokho#2811)…"
-            aria-label="Nhập Riot ID định dạng Tên#Tag"
-            autocomplete="off"
-          >
+          <div class="player-input-wrap player-input-wrap-lg">
+            <label for="playerPageRiotInput" class="sr-only">Nhập tên người chơi hoặc Riot ID, không bắt buộc có #Tag</label>
+            <input
+              type="search"
+              id="playerPageRiotInput"
+              class="search-input"
+              placeholder="Nhập tên người chơi (vd: Iplay2134 hoặc baokho#2811)…"
+              aria-label="Nhập tên người chơi hoặc Riot ID, không bắt buộc có dấu #Tag"
+              aria-autocomplete="list"
+              aria-controls="pagePlayerSuggest"
+              autocomplete="off"
+            >
+            <div
+              id="pagePlayerSuggest"
+              class="player-suggest-dropdown"
+              role="listbox"
+              aria-label="Gợi ý tài khoản người chơi"
+              hidden
+            ></div>
+          </div>
           <button
             type="submit"
             class="btn btn-primary"
@@ -941,12 +963,21 @@
             Phân tích ngay
           </button>
         </form>
+        <div class="player-quick-examples" id="playerQuickExamples" aria-label="Thử nhanh một số tài khoản mẫu">
+          <span class="player-quick-label">Thử nhanh (không cần #Tag):</span>
+          <button type="button" class="chip-btn" data-player-sample="Iplay2134" data-player-region="vn" aria-label="Tra cứu nhanh tài khoản Iplay2134 máy chủ VN">
+            Iplay2134 (VN)
+          </button>
+          <button type="button" class="chip-btn" data-player-sample="baokho#2811" data-player-region="vn" aria-label="Tra cứu nhanh tài khoản baokho#2811 máy chủ VN">
+            baokho#2811 (VN)
+          </button>
+        </div>
       </div>
 
       <section
         id="playerCoachSection"
         class="player-coach-section"
-        aria-label="Kết quả phân tích thông số tài khoản, lịch sử đấu và gợi ý cải thiện"
+        aria-label="Kết quả phân tích thông số tài khoản, lịch sử đấu và giáo án AI Coach"
         hidden
       >
         <div class="player-coach-header">
@@ -981,18 +1012,34 @@
 
         <div id="playerCoachStatus" class="player-coach-status" role="status" aria-live="polite" hidden></div>
 
-        <div class="player-coach-grid" id="playerCoachBody">
-          <div class="coach-col">
-            <div class="coach-card" id="playerRanksCard"></div>
-            <div class="coach-card" id="playerMetricsCard"></div>
+        <div class="player-dashboard-stack" id="playerCoachBody">
+          <div id="playerAlternativesBar" class="player-alternatives-bar" role="region" aria-label="Các tài khoản khác trùng tên" hidden></div>
+
+          <div id="playerQueueTabs" class="player-queue-tabs" role="tablist" aria-label="Lọc thống kê theo chế độ chơi"></div>
+
+          <div class="player-band player-band-top">
+            <div class="coach-card player-hero-card" id="playerHeroRankCard"></div>
+            <div class="coach-card player-recent20-card" id="playerRecent20Card"></div>
           </div>
-          <div class="coach-col">
+
+          <div class="player-band player-band-progress">
+            <div class="coach-card player-lp-card" id="playerLpChartCard"></div>
+            <div class="coach-card player-mostplayed-card" id="playerMostPlayedCard"></div>
+          </div>
+
+          <div class="player-band player-band-radar">
+            <div class="coach-card player-radar-card" id="playerRadarCard"></div>
+            <div class="coach-card player-detail-stats-card" id="playerDetailStatsCard"></div>
+          </div>
+
+          <div class="coach-card player-ai-playbook-card" id="playerAiPlaybookCard"></div>
+
+          <div class="player-band player-band-tips">
             <div class="coach-card" id="playerTipsCard"></div>
             <div class="coach-card" id="playerRecsCard"></div>
           </div>
-          <div class="coach-col coach-col-matches">
-            <div class="coach-card" id="playerMatchesCard"></div>
-          </div>
+
+          <div class="coach-card player-matches-full" id="playerMatchesCard"></div>
         </div>
       </section>
     </section>

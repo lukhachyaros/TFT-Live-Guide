@@ -21,17 +21,22 @@ from .schemas import (
     Comp,
     MatchTrait,
     MatchUnit,
+    MostPlayedEntry,
     PlayerAnalysisResponse,
     PlayerCompRecommendation,
     PlayerMatch,
     PlayerRankInfo,
+    PlayerSearchCandidate,
     PlaystyleMetric,
+    RadarAxisGrade,
+    RatingPoint,
 )
 from .static_data import StaticCatalog
 
 log = logging.getLogger("tft.player")
 
 _NEXT_F_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
+_NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
 _TRAILING_TIER_RE = re.compile(r"_(\d+)$")
 
 REGION_MAP: dict[str, tuple[str, str]] = {
@@ -70,6 +75,24 @@ REGION_MAP: dict[str, tuple[str, str]] = {
     "me1": ("me", "ME1"),
 }
 
+_DEFAULT_TAGS_BY_REGION: dict[str, tuple[str, ...]] = {
+    "vn": ("VN2", "VN", "0000"),
+    "sg": ("SG2", "SG", "SEA"),
+    "tw": ("TW2", "TW"),
+    "kr": ("KR1", "KR"),
+    "na": ("NA1", "NA"),
+    "euw": ("EUW", "EUW1"),
+    "eune": ("EUNE", "EUN1"),
+    "jp": ("JP1", "JP"),
+    "oce": ("OCE", "OC1"),
+    "br": ("BR1",),
+    "lan": ("LAN", "LA1"),
+    "las": ("LAS", "LA2"),
+    "tr": ("TR1",),
+    "ru": ("RU1",),
+    "me": ("ME1",),
+}
+
 AUTO_REGION_ORDER: tuple[str, ...] = ("vn", "sg", "kr", "na", "euw", "tw", "jp", "oce")
 
 _QUEUE_LABELS: dict[str, str] = {
@@ -77,6 +100,13 @@ _QUEUE_LABELS: dict[str, str] = {
     "RANKED_TFT_DOUBLE_UP": "Cặp Đôi Hoàn Hảo",
     "RANKED_TFT_TURBO": "Xúc Xắc Siêu Tốc",
     "NORMAL_TFT": "Đấu Thường",
+}
+
+_QUEUE_ID_LABELS: dict[int, str] = {
+    1100: "Xếp hạng",
+    1160: "Cặp Đôi",
+    1130: "Siêu Tốc",
+    1090: "Đấu Thường",
 }
 
 _TIER_TIERS_VI: dict[str, str] = {
@@ -107,21 +137,84 @@ _TIER_SCORE_MAP: dict[str, int] = {
 
 # In-memory TTL cache keyed by (opgg_region, name_lower, tag_lower)
 _PLAYER_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_SEARCH_CACHE: dict[tuple[str, str], tuple[float, list[PlayerSearchCandidate]]] = {}
 
 
 class PlayerNotFoundError(LookupError):
-    """Raised when a Riot#ID is not found across player profile sources."""
+    """Raised when a player name or Riot#ID is not found across player profile sources."""
 
 
 class PlayerLookupUnavailableError(RuntimeError):
     """Raised when all upstream player sources fail due to network/anti-bot errors."""
 
 
+def _profile_icon_url(icon_id: int | None) -> str:
+    cid = int(icon_id) if icon_id and int(icon_id) > 0 else 29
+    return f"https://cdn.metatft.com/file/metatft/profileicons/profileicon{cid}.png"
+
+
+def _rank_icon_url(tier: str | None) -> str:
+    t = str(tier or "").strip().lower()
+    if t in {"iron", "bronze", "silver", "gold", "platinum", "emerald", "diamond", "master", "grandmaster", "challenger"}:
+        return f"https://cdn.metatft.com/file/metatft/ranks/{t}.png"
+    return ""
+
+
+def _format_tft_round(raw_round: int | float | None) -> str:
+    """Convert raw TFT round integer (e.g. 32) into Stage-Round label (e.g. '5-7')."""
+    if not raw_round:
+        return ""
+    r = max(1, int(round(float(raw_round))))
+    if r <= 4:
+        return f"1-{r}"
+    adj = r - 5
+    stage = 2 + (adj // 7)
+    sub = (adj % 7) + 1
+    return f"{stage}-{sub}"
+
+
+def _score_to_grade(score: float) -> str:
+    if score >= 92.0:
+        return "S++"
+    if score >= 85.0:
+        return "S+"
+    if score >= 77.0:
+        return "S"
+    if score >= 66.0:
+        return "A"
+    if score >= 53.0:
+        return "B"
+    if score >= 40.0:
+        return "C"
+    return "D"
+
+
+def _queue_id_from_name(queue_name: str, fallback: int = 1100) -> int:
+    low = (queue_name or "").lower()
+    if "đôi" in low or "double" in low:
+        return 1160
+    if "siêu tốc" in low or "turbo" in low or "hyper" in low:
+        return 1130
+    if "thường" in low or "normal" in low:
+        return 1090
+    if "xếp hạng" in low or "ranked" in low:
+        return 1100
+    return fallback
+
+
 def parse_riot_id(raw: str) -> tuple[str, str]:
-    """Validate and split a Riot ID string formatted as `GameName#TagLine`."""
+    """Validate and split a player query (`GameName` or `GameName#TagLine`).
+
+    Tag is optional: when omitted, returns `(name, "")` so callers can resolve
+    matching accounts automatically without requiring `#Tag`.
+    """
     cleaned = (raw or "").strip()
+    if not cleaned:
+        raise ValueError("Hãy nhập tên người chơi hoặc Riot ID (ví dụ: Iplay2134 hoặc baokho#2811).")
     if "#" not in cleaned:
-        raise ValueError("Riot ID phải có định dạng Tên#Tag (ví dụ: baokho#2811).")
+        if not (1 <= len(cleaned) <= 32):
+            raise ValueError("Tên người chơi phải dài từ 1 đến 32 ký tự.")
+        return cleaned, ""
     parts = cleaned.split("#")
     if len(parts) != 2:
         raise ValueError("Riot ID chỉ được chứa duy nhất một dấu '#'.")
@@ -155,6 +248,136 @@ def _timestamp_to_iso(raw_ts: Any) -> str:
         sec = float(raw_ts) / 1000.0 if raw_ts > 1e11 else float(raw_ts)
         return datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return _utc_iso_now()
+
+
+async def _search_candidates_with_client(
+    client: PoliteHttpClient,
+    query: str,
+    region: str = "vn",
+    limit: int = 8,
+) -> list[PlayerSearchCandidate]:
+    """Query public player search index by player name (without requiring #Tag)."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    norm_reg = normalize_region(region)
+    cache_key = (norm_reg, q.lower())
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and (time.monotonic() - cached[0]) < 120.0:
+        return cached[1][:limit]
+
+    url = f"https://api.metatft.com/public/search/{quote(q, safe='')}"
+    try:
+        payload = await client.get_json(url)
+    except Exception as exc:
+        log.info("player name search error", extra={"query": q, "error": str(exc)})
+        return []
+
+    rows = payload.get("data") if isinstance(payload, dict) else []
+    if not isinstance(rows, list):
+        return []
+
+    q_low = q.lower()
+    q_base = q_low.split("#", 1)[0].strip()
+    parsed_items: list[tuple[tuple[int, int, int, int, int], PlayerSearchCandidate]] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_riot_id = str(row.get("riot_id") or "").strip()
+        if "#" not in raw_riot_id:
+            continue
+        g_name, g_tag = raw_riot_id.split("#", 1)
+        g_name = g_name.strip()
+        g_tag = g_tag.strip()
+        if not g_name or not g_tag:
+            continue
+        raw_reg = str(row.get("region") or "").strip().lower()
+        cand_reg = REGION_MAP[raw_reg][0] if raw_reg in REGION_MAP else (raw_reg[:2] or "vn")
+        dedup = (cand_reg, f"{g_name.lower()}#{g_tag.lower()}")
+        if dedup in seen_keys:
+            continue
+        seen_keys.add(dedup)
+
+        icon_id = int(row.get("profile_icon_id") or 29)
+        games = int(row.get("rating_num_played") or 0)
+        rating_num = int(row.get("rating_numeric") or 0)
+        cand = PlayerSearchCandidate(
+            riot_id=f"{g_name}#{g_tag}",
+            game_name=g_name,
+            tag_line=g_tag,
+            region=cand_reg,
+            profile_icon_id=icon_id,
+            profile_icon_url=_profile_icon_url(icon_id),
+            summoner_level=int(row.get("summoner_level") or 1),
+            rating=str(row.get("rating") or ""),
+            rating_numeric=rating_num,
+            games=games,
+        )
+
+        exact_name = 0 if g_name.lower() == q_base else 1
+        same_reg = 0 if (norm_reg == "auto" or cand_reg == norm_reg) else 1
+        prefix_name = 0 if g_name.lower().startswith(q_base) else 1
+        rank_key = (
+            0 if (exact_name == 0 and same_reg == 0) else 1,
+            exact_name,
+            same_reg,
+            prefix_name,
+            -games,
+            -rating_num,
+        )
+        parsed_items.append((rank_key, cand))
+
+    parsed_items.sort(key=lambda pair: pair[0])
+    out = [cand for _, cand in parsed_items]
+    _SEARCH_CACHE[cache_key] = (time.monotonic(), out)
+    return out[:limit]
+
+
+async def search_players_by_name(
+    query: str,
+    region: str = "vn",
+    *,
+    limit: int = 8,
+    settings: Settings | None = None,
+) -> list[PlayerSearchCandidate]:
+    """Search TFT accounts by player name without requiring #Tag."""
+    cfg = settings or get_settings()
+    async with PoliteHttpClient(
+        user_agent=cfg.user_agent,
+        min_interval=min(0.3, cfg.rate_limit_seconds),
+        timeout=min(8.0, cfg.source_timeout_seconds),
+        max_retries=1,
+    ) as client:
+        return await _search_candidates_with_client(client, query, region=region, limit=limit)
+
+
+async def _resolve_tag_via_tactics_tools(
+    client: PoliteHttpClient,
+    name: str,
+    region_code: str,
+) -> tuple[str, str] | None:
+    """Fallback tag resolver for name-only lookup when search index hasn't cached the player yet."""
+    url = f"https://tactics.tools/player/{quote(region_code, safe='')}/{quote(name, safe='')}"
+    try:
+        html = await client.get_text(url)
+    except Exception:
+        return None
+    m = _NEXT_DATA_RE.search(html)
+    if not m:
+        return None
+    try:
+        nd = json.loads(m.group(1))
+        pinfo = ((nd.get("props") or {}).get("pageProps") or {}).get("initialData") or {}
+        pi = pinfo.get("playerInfo") or {}
+        r_name = str(pi.get("name") or "").strip()
+        r_tag = str(pi.get("tag") or "").strip()
+        if r_name and r_tag:
+            return r_name, r_tag
+    except Exception:
+        return None
+    return None
 
 
 def _extract_opgg_summoner_data(html: str) -> dict[str, Any] | None:
@@ -397,7 +620,7 @@ def _normalize_raw_matches_and_ranks(
             )
             if ranked_mt.get("peak_rating"):
                 entry["peak_rating"] = str(ranked_mt["peak_rating"])
-            if not entry["tier"] and tier_mt:
+            if tier_mt and (not entry["tier"] or mt_total >= entry["games"]):
                 entry["tier"] = tier_mt
                 entry["division"] = div_mt
                 entry["lp"] = lp_mt
@@ -406,13 +629,14 @@ def _normalize_raw_matches_and_ranks(
                 wins = int(mt_placements[0])
                 top4s = sum(int(x) for x in mt_placements[:4])
                 avg_p = sum((idx + 1) * int(cnt) for idx, cnt in enumerate(mt_placements)) / total_g
-                entry["games"] = max(entry["games"], total_g)
-                entry["win_count"] = wins
-                entry["top4_count"] = max(entry["top4_count"], top4s)
-                entry["win_rate"] = round(wins / total_g * 100.0, 1)
-                entry["top4_rate"] = round(top4s / total_g * 100.0, 1)
-                entry["avg_placement"] = round(avg_p, 2)
-                if not season_summary.get("games"):
+                if total_g >= entry["games"]:
+                    entry["games"] = total_g
+                    entry["win_count"] = wins
+                    entry["top4_count"] = top4s
+                    entry["win_rate"] = round(wins / total_g * 100.0, 1)
+                    entry["top4_rate"] = round(top4s / total_g * 100.0, 1)
+                    entry["avg_placement"] = round(avg_p, 2)
+                if total_g >= int(season_summary.get("games") or 0):
                     season_summary = {
                         "games": total_g,
                         "placements": [int(x) for x in mt_placements],
@@ -478,6 +702,8 @@ def _normalize_raw_matches_and_ranks(
                 for tr in m.get("traits") or []
                 if isinstance(tr, dict) and int(tr.get("count") or 0) > 0
             ]
+            q_name = str(m.get("queueName") or "Xếp hạng")
+            q_id = int(m.get("queueId") or _queue_id_from_name(q_name, 1100))
             matches_by_id[mid] = {
                 "id": mid,
                 "played_at": _timestamp_to_iso(m.get("playedAt") or m.get("startedAt")),
@@ -487,14 +713,47 @@ def _normalize_raw_matches_and_ranks(
                 "gold_left": int(m.get("goldLeft") or 0),
                 "damage_dealt": int(m.get("damage") or 0),
                 "duration_seconds": int(round(float(m.get("durationSeconds") or 0))),
-                "queue_name": str(m.get("queueName") or "Xếp hạng"),
+                "queue_id": q_id,
+                "queue_name": _QUEUE_ID_LABELS.get(q_id, q_name),
                 "patch": str(m.get("version") or ""),
+                "player_rating": "",
+                "player_rating_numeric": None,
                 "units": units_parsed,
                 "traits": traits_parsed,
                 "augments": [str(a) for a in (m.get("augments") or []) if a],
             }
 
+    server_rank_num: int | None = None
+    server_total_num: int | None = None
+    rating_history_raw: list[dict[str, Any]] = []
+
     if metatft_data:
+        sr_obj = metatft_data.get("server_rank")
+        if isinstance(sr_obj, dict):
+            if sr_obj.get("rank"):
+                server_rank_num = int(sr_obj["rank"])
+            if sr_obj.get("total"):
+                server_total_num = int(sr_obj["total"])
+
+        for rc in metatft_data.get("ranked_rating_changes") or []:
+            if not isinstance(rc, dict):
+                continue
+            if rc.get("tft_set_name") not in ("TFTSet19", None):
+                continue
+            r_num = rc.get("rating_numeric")
+            if r_num is None:
+                continue
+            rating_history_raw.append(
+                {
+                    "timestamp": _timestamp_to_iso(rc.get("created_timestamp")),
+                    "num_games": int(rc.get("num_games") or 0),
+                    "rating_text": str(rc.get("rating_text") or ""),
+                    "rating_numeric": int(r_num),
+                    "queue_id": int(rc.get("queue_id") or 1100),
+                }
+            )
+        rating_history_raw.sort(key=lambda pt: (pt["num_games"], pt["timestamp"]))
+
         for m in metatft_data.get("matches") or []:
             if not isinstance(m, dict):
                 continue
@@ -524,8 +783,21 @@ def _normalize_raw_matches_and_ranks(
                     mt_traits.append({"key": base_tid, "name": base_tid, "count": style, "style": style})
 
             mt_augs = [str(a) for a in (summary.get("augments") or []) if a]
+            q_id = int(m.get("queue_id") or 1100)
+            p_rating = str(summary.get("player_rating") or "")
+            p_rating_num = (
+                int(summary["player_rating_numeric"])
+                if summary.get("player_rating_numeric") is not None
+                else None
+            )
             if mid in matches_by_id:
                 existing = matches_by_id[mid]
+                existing["queue_id"] = q_id
+                existing["queue_name"] = _QUEUE_ID_LABELS.get(q_id, existing["queue_name"])
+                if p_rating:
+                    existing["player_rating"] = p_rating
+                if p_rating_num is not None:
+                    existing["player_rating_numeric"] = p_rating_num
                 if mt_units:
                     # MetaTFT reliably gives exact unit star tiers (1..3)
                     mt_star_by_key = {}
@@ -547,14 +819,26 @@ def _normalize_raw_matches_and_ranks(
                     "gold_left": 0,
                     "damage_dealt": int(summary.get("total_damage_to_players") or 0),
                     "duration_seconds": int(round(float(m.get("game_duration") or summary.get("time_eliminated") or 0))),
-                    "queue_name": "Xếp hạng" if m.get("queue_id") == 1100 else "Đấu thường",
+                    "queue_id": q_id,
+                    "queue_name": _QUEUE_ID_LABELS.get(q_id, "Xếp hạng"),
                     "patch": str(m.get("patch") or ""),
+                    "player_rating": p_rating,
+                    "player_rating_numeric": p_rating_num,
                     "units": mt_units,
                     "traits": mt_traits,
                     "augments": mt_augs,
                 }
 
-    sorted_matches = sorted(matches_by_id.values(), key=lambda x: x["played_at"], reverse=True)[:20]
+    sorted_matches = sorted(matches_by_id.values(), key=lambda x: x["played_at"], reverse=True)[:50]
+
+    # Attach approximate match placement to rating_history points by chronological alignment
+    ranked_matches_asc = [m for m in reversed(sorted_matches) if m.get("queue_id") == 1100]
+    if rating_history_raw and ranked_matches_asc:
+        offset = max(0, len(rating_history_raw) - len(ranked_matches_asc))
+        for idx_m, rm in enumerate(ranked_matches_asc):
+            pt_idx = offset + idx_m
+            if 0 <= pt_idx < len(rating_history_raw):
+                rating_history_raw[pt_idx]["placement"] = rm["placement"]
 
     return {
         "riot_id": f"{game_name}#{tag_line}",
@@ -563,12 +847,16 @@ def _normalize_raw_matches_and_ranks(
         "region": region_code,
         "summoner_level": summoner_level,
         "profile_icon_id": profile_icon_id,
+        "server_rank": server_rank_num,
+        "server_total": server_total_num,
+        "rating_history": rating_history_raw[-50:],
         "updated_at": updated_at,
         "sources_used": sources_used,
         "ranks": list(ranks_by_queue.values()),
         "previous_seasons": previous_seasons[:4],
         "season_summary": season_summary,
         "matches": sorted_matches,
+        "search_alternatives": [],
     }
 
 
@@ -614,7 +902,7 @@ async def fetch_player_raw(
     refresh: bool = False,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Fetch and cache multi-source Riot#ID player profile & Set 19 match history."""
+    """Fetch and cache player profile & Set 19 match history (with or without #Tag)."""
     cfg = settings or get_settings()
     name, tag = parse_riot_id(riot_id)
     norm_reg = normalize_region(region)
@@ -629,12 +917,58 @@ async def fetch_player_raw(
             return cached[1]
 
     all_errors: list[Exception] = []
+    search_alts: list[dict[str, Any]] = []
+
     async with PoliteHttpClient(
         user_agent=cfg.user_agent,
         min_interval=min(0.6, cfg.rate_limit_seconds),
         timeout=cfg.source_timeout_seconds,
         max_retries=2,
     ) as client:
+        # When user omits #Tag, resolve real Name#Tag automatically via search index + fallback resolvers
+        if not tag:
+            candidates = await _search_candidates_with_client(client, name, region=norm_reg, limit=8)
+            if candidates:
+                primary = candidates[0]
+                search_alts = [c.model_dump() for c in candidates[1:7]]
+                resolved_reg = primary.region if primary.region in REGION_MAP else regions_to_probe[0]
+                bundle, errs = await _fetch_for_single_region(
+                    client, primary.game_name, primary.tag_line, resolved_reg, refresh
+                )
+                all_errors.extend(errs)
+                if bundle is not None:
+                    bundle["search_alternatives"] = search_alts
+                    _PLAYER_CACHE[cache_key] = (time.monotonic(), bundle)
+                    _PLAYER_CACHE[(resolved_reg, primary.game_name.lower(), primary.tag_line.lower())] = (
+                        time.monotonic(),
+                        bundle,
+                    )
+                    return bundle
+
+            # Secondary fallback: tactics.tools name resolver & common default regional tags
+            for reg_code in regions_to_probe[:3]:
+                tt_hit = await _resolve_tag_via_tactics_tools(client, name, reg_code)
+                if tt_hit:
+                    r_name, r_tag = tt_hit
+                    bundle, errs = await _fetch_for_single_region(client, r_name, r_tag, reg_code, refresh)
+                    all_errors.extend(errs)
+                    if bundle is not None:
+                        bundle["search_alternatives"] = search_alts
+                        _PLAYER_CACHE[cache_key] = (time.monotonic(), bundle)
+                        return bundle
+                for def_tag in _DEFAULT_TAGS_BY_REGION.get(reg_code, ()):
+                    bundle, errs = await _fetch_for_single_region(client, name, def_tag, reg_code, refresh)
+                    all_errors.extend(errs)
+                    if bundle is not None:
+                        bundle["search_alternatives"] = search_alts
+                        _PLAYER_CACHE[cache_key] = (time.monotonic(), bundle)
+                        return bundle
+
+            raise PlayerNotFoundError(
+                f"Không tìm thấy tài khoản '{name}' ở khu vực '{norm_reg.upper()}'. "
+                f"Hãy thử chọn khu vực 'Tự động' hoặc thêm #Tag (vd: {name}#VN2)."
+            )
+
         for reg_code in regions_to_probe:
             bundle, errs = await _fetch_for_single_region(client, name, tag, reg_code, refresh)
             all_errors.extend(errs)
@@ -644,10 +978,10 @@ async def fetch_player_raw(
 
     if all_errors and len(all_errors) >= 2 * len(regions_to_probe):
         raise PlayerLookupUnavailableError(
-            f"Không thể kết nối tới OP.GG / MetaTFT để tra cứu {name}#{tag}: {all_errors[0]}"
+            f"Không thể kết nối tới máy chủ tra cứu cho {name}#{tag}: {all_errors[0]}"
         )
     raise PlayerNotFoundError(
-        f"Không tìm thấy tài khoản Riot ID '{name}#{tag}' ở khu vực '{norm_reg.upper()}'."
+        f"Không tìm thấy tài khoản '{name}#{tag}' ở khu vực '{norm_reg.upper()}'."
     )
 
 
@@ -812,6 +1146,117 @@ async def _polish_summary_with_gemini(
         return None
 
 
+def _build_flex_pivot_branches(comps: list[Comp], catalog: StaticCatalog) -> list[dict[str, Any]]:
+    """Build 3 illustrated Patch 19.2 Flex Decision Branches (AP, AD, Emblem) with authentic icons."""
+    ap_comps: list[Comp] = []
+    ad_comps: list[Comp] = []
+
+    sorted_comps = sorted(comps, key=lambda c: (0 if c.tier in {"S+", "S"} else 1, c.avg_placement))
+    for comp in sorted_comps:
+        core_roles = [
+            (catalog.champions[cid].role or "").lower()
+            for cid in comp.core_items
+            if cid in catalog.champions
+        ]
+        if any("magic" in r or "caster" in r for r in core_roles) and len(ap_comps) < 2:
+            ap_comps.append(comp)
+        elif any("attack" in r or "marksman" in r or "fighter" in r for r in core_roles) and len(ad_comps) < 2:
+            ad_comps.append(comp)
+        if len(ap_comps) >= 2 and len(ad_comps) >= 2:
+            break
+
+    def _comp_card_mini(comp: Comp) -> dict[str, Any]:
+        top_units = []
+        ordered = list(comp.core_items.keys()) + [c for c in comp.champions if c not in comp.core_items]
+        for cid in ordered[:4]:
+            ch = catalog.champions.get(cid)
+            if ch:
+                top_units.append(
+                    {
+                        "id": ch.id,
+                        "name": ch.name,
+                        "cost": ch.cost,
+                        "icon_url": ch.icon_url,
+                        "online_icon_url": ch.online_icon_url,
+                    }
+                )
+        return {
+            "id": comp.id,
+            "name": comp.name,
+            "tier": comp.tier,
+            "avg_placement": comp.avg_placement,
+            "units": top_units,
+        }
+
+    def _resolve_item_icons(item_refs: list[str]) -> list[dict[str, Any]]:
+        out = []
+        for ref in item_refs:
+            it = catalog.resolve_item(ref)
+            if it:
+                out.append(
+                    {
+                        "id": it.id,
+                        "name": it.name,
+                        "icon_url": it.icon_url,
+                        "online_icon_url": it.online_icon_url,
+                    }
+                )
+        return out
+
+    branches: list[dict[str, Any]] = []
+    if ap_comps:
+        ap_primary = ap_comps[0]
+        ap_mini = _comp_card_mini(ap_primary)
+        branches.append(
+            {
+                "key": "ap",
+                "title": "Nhánh Flex Phép (AP Opener)",
+                "trigger_label": "Mở mảnh Nước Mắt / Gậy Quá Khổ → ghép sớm Shojin hoặc Găng Bảo Thạch cho tướng giữ đồ 2★",
+                "opener_items": _resolve_item_icons(["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_NashorsTooth"]),
+                "target_comp_id": ap_mini["id"],
+                "target_comp_name": ap_mini["name"],
+                "target_comp_tier": ap_mini["tier"],
+                "target_units": ap_mini["units"],
+                "how_to_pivot": "Tới vòng 4-1 / 4-2: scout lobby, nhà nào tranh bài 1 thì xoay thẳng sang bài phép khác dùng chung đúng bộ đồ AP!",
+                "route_link": "",
+            }
+        )
+    if ad_comps:
+        ad_primary = ad_comps[0]
+        ad_mini = _comp_card_mini(ad_primary)
+        branches.append(
+            {
+                "key": "ad",
+                "title": "Nhánh Flex Vật Lý / Đấu Sĩ (AD Opener)",
+                "trigger_label": "Mở mảnh Kiếm BF / Cung Gỗ → ghép sớm Cuồng Đao, Vô Cực hoặc Cung Xanh giữ chuỗi",
+                "opener_items": _resolve_item_icons(["DA_GuinsoosRageblade", "DA_InfinityEdge", "DA_LastWhisper"]),
+                "target_comp_id": ad_mini["id"],
+                "target_comp_name": ad_mini["name"],
+                "target_comp_tier": ad_mini["tier"],
+                "target_units": ad_mini["units"],
+                "how_to_pivot": "Linh hoạt chốt Xạ thủ tuyến sau hoặc Đấu sĩ tuyến trước tùy tướng 4 vàng ra trước khi xả vàng ở 4-2.",
+                "route_link": "",
+            }
+        )
+    emb_comp = next((c for c in sorted_comps if c.tier in ("S+", "S")), sorted_comps[0] if sorted_comps else None)
+    emb_mini = _comp_card_mini(emb_comp) if emb_comp else {"id": "", "name": "Đội hình Thuần Hệ", "tier": "S", "units": []}
+    branches.append(
+        {
+            "key": "emblem",
+            "title": "Nhánh Đánh Sâu Khi Có Ấn (Không Cần Flex)",
+            "trigger_label": "Nhận 1–5 Ấn Tộc/Hệ từ Lõi, Xẻng hoặc Chảo Vàng",
+            "opener_items": _resolve_item_icons(["DA_Component_Spatula", "DA_Component_FryingPan", "DA_KDA19_Emblem"]),
+            "target_comp_id": emb_mini["id"],
+            "target_comp_name": emb_mini["name"],
+            "target_comp_tier": emb_mini["tier"],
+            "target_units": emb_mini["units"],
+            "how_to_pivot": "Đừng cố flex dàn trải nhiều hệ lẻ — hãy đánh thẳng mốc tối đa (6/7/10) và cắt tướng 1 vàng thay bằng tướng 4–5 vàng cầm Ấn!",
+            "route_link": "/emblems",
+        }
+    )
+    return branches
+
+
 async def build_player_analysis(
     raw_bundle: dict[str, Any],
     comps: list[Comp],
@@ -819,20 +1264,33 @@ async def build_player_analysis(
     *,
     gemini_api_key: str | None = None,
 ) -> PlayerAnalysisResponse:
-    """Resolve entities to authentic assets, run quantitative diagnosis, and recommend comps."""
+    """Resolve entities to authentic assets, run Tactics.tools-grade diagnosis, and build AI Coach playbook."""
     active_patch = catalog.patch or (comps[0].patch if comps and comps[0].patch else "") or "Set 19"
     ranks = [PlayerRankInfo(**r) for r in raw_bundle.get("ranks") or []]
     resolved_matches: list[PlayerMatch] = []
 
+    comp_by_id = {c.id: c for c in comps}
     comp_freq: Counter[str] = Counter()
+    comp_placements: dict[str, list[int]] = {}
     trait_freq: Counter[str] = Counter()
+    champ_perf: dict[str, list[int]] = {}
+    trait_perf: dict[str, list[int]] = {}
+    trait_max_count: dict[str, int] = {}
+    item_perf: dict[str, list[int]] = {}
     carry_perf: dict[str, list[int]] = {}
+    carry_item_counts: dict[str, Counter[str]] = {}
     bis_scores: list[float] = []
+    full_item_carry_games = 0
+    contested_games = 0
 
     for rm in raw_bundle.get("matches") or []:
         units_out: list[MatchUnit] = []
         unit_ids: list[str] = []
         unit_items_by_id: dict[str, list[str]] = {}
+        placement = int(rm["placement"])
+        team_cost = 0
+        star_sum = 0
+        max_items_on_unit = 0
 
         for ru in rm.get("units") or []:
             champ = catalog.resolve_champion(str(ru.get("key") or "")) or (
@@ -843,6 +1301,10 @@ async def build_player_analysis(
             ccost = champ.cost if champ else int(ru.get("cost") or 1)
             cicon = champ.icon_url if champ else ""
             conline = champ.online_icon_url if champ else ""
+            star = max(1, min(3, int(ru.get("star") or 1)))
+            mult = 1 if star == 1 else (3 if star == 2 else 9)
+            team_cost += ccost * mult
+            star_sum += star
 
             item_ids: list[str] = []
             item_names: list[str] = []
@@ -855,6 +1317,7 @@ async def build_player_analysis(
                     item_names.append(it.name)
                     item_icons.append(it.icon_url)
                     item_online_icons.append(it.online_icon_url)
+                    item_perf.setdefault(it.id, []).append(placement)
                 else:
                     item_ids.append(str(raw_item))
                     item_names.append(str(raw_item))
@@ -863,16 +1326,22 @@ async def build_player_analysis(
 
             if cid not in unit_ids:
                 unit_ids.append(cid)
+                champ_perf.setdefault(cid, []).append(placement)
             if item_ids:
                 unit_items_by_id[cid] = item_ids
-                carry_perf.setdefault(cid, []).append(int(rm["placement"]))
+                max_items_on_unit = max(max_items_on_unit, len(item_ids))
+                if len(item_ids) >= 2:
+                    carry_perf.setdefault(cid, []).append(placement)
+                    carry_counter = carry_item_counts.setdefault(cid, Counter())
+                    for iid in item_ids:
+                        carry_counter[iid] += 1
 
             units_out.append(
                 MatchUnit(
                     id=cid,
                     name=cname,
                     cost=ccost,
-                    star=int(ru.get("star") or 1),
+                    star=star,
                     icon_url=cicon,
                     online_icon_url=conline,
                     items=item_ids,
@@ -882,13 +1351,21 @@ async def build_player_analysis(
                 )
             )
 
+        if max_items_on_unit >= 3:
+            full_item_carry_games += 1
+        avg_star_match = round(star_sum / len(units_out), 2) if units_out else 1.0
+
         # Compute traits cleanly via StaticCatalog when available, falling back to match traits
         computed_traits = catalog.compute_traits(unit_ids)
         traits_out: list[MatchTrait] = []
         if computed_traits:
             for tr in computed_traits:
                 if tr.active_breakpoint is not None or len(traits_out) < 5:
-                    style = 3 if tr.active_breakpoint and tr.breakpoints and tr.active_breakpoint >= tr.breakpoints[-1] else (2 if tr.active_breakpoint else 0)
+                    style = (
+                        3
+                        if tr.active_breakpoint and tr.breakpoints and tr.active_breakpoint >= tr.breakpoints[-1]
+                        else (2 if tr.active_breakpoint else 0)
+                    )
                     traits_out.append(
                         MatchTrait(
                             id=tr.id,
@@ -901,23 +1378,35 @@ async def build_player_analysis(
                     )
                     if tr.active_breakpoint is not None:
                         trait_freq[tr.id] += 1
+                        trait_perf.setdefault(tr.id, []).append(placement)
+                        trait_max_count[tr.id] = max(trait_max_count.get(tr.id, 0), tr.active_breakpoint)
         else:
             for rtr in rm.get("traits") or []:
-                t_obj = catalog.resolve_trait(str(rtr.get("key") or "")) or catalog.resolve_trait(str(rtr.get("name") or ""))
+                t_obj = catalog.resolve_trait(str(rtr.get("key") or "")) or catalog.resolve_trait(
+                    str(rtr.get("name") or "")
+                )
+                tid_out = t_obj.id if t_obj else str(rtr.get("key") or "")
+                cnt_out = int(rtr.get("count") or 1)
                 traits_out.append(
                     MatchTrait(
-                        id=t_obj.id if t_obj else str(rtr.get("key") or ""),
+                        id=tid_out,
                         name=t_obj.name if t_obj else str(rtr.get("name") or ""),
-                        count=int(rtr.get("count") or 1),
+                        count=cnt_out,
                         style=int(rtr.get("style") or 1),
                         icon_url=t_obj.icon_url if t_obj else "",
                         online_icon_url=t_obj.online_icon_url if t_obj else "",
                     )
                 )
+                if tid_out:
+                    trait_perf.setdefault(tid_out, []).append(placement)
+                    trait_max_count[tid_out] = max(trait_max_count.get(tid_out, 0), cnt_out)
 
         matched_comp, bis_align = _match_game_to_comp(unit_ids, unit_items_by_id, comps, catalog)
         if matched_comp is not None:
             comp_freq[matched_comp.id] += 1
+            comp_placements.setdefault(matched_comp.id, []).append(placement)
+            if (matched_comp.pick_rate or 0.0) >= 0.45 or matched_comp.tier in ("S+", "S"):
+                contested_games += 1
         if bis_align is not None:
             bis_scores.append(bis_align)
 
@@ -932,18 +1421,28 @@ async def build_player_analysis(
                 augments_resolved.append(catalog.resolve_augment(str(raw_aug)))
                 augment_ids_resolved.append(str(raw_aug))
 
+        q_id = int(rm.get("queue_id") or _queue_id_from_name(str(rm.get("queue_name") or ""), 1100))
+        q_name = str(rm.get("queue_name") or _QUEUE_ID_LABELS.get(q_id, "Xếp hạng"))
+        last_rnd = int(rm.get("last_round") or 0)
+
         resolved_matches.append(
             PlayerMatch(
                 id=str(rm["id"]),
                 played_at=str(rm["played_at"]),
-                placement=int(rm["placement"]),
+                placement=placement,
                 level=int(rm["level"]),
-                last_round=int(rm.get("last_round") or 0),
+                last_round=last_rnd,
+                round_label=_format_tft_round(last_rnd),
                 gold_left=int(rm.get("gold_left") or 0),
                 damage_dealt=int(rm.get("damage_dealt") or 0),
-                duration_seconds=int(rm.get("duration_seconds") or 0),
-                queue_name=str(rm.get("queue_name") or "Xếp hạng"),
+                duration_seconds=int(round(float(rm.get("duration_seconds") or 0))),
+                queue_id=q_id,
+                queue_name=q_name,
                 patch=str(rm.get("patch") or active_patch),
+                team_cost=team_cost,
+                avg_star=avg_star_match,
+                player_rating=str(rm.get("player_rating") or ""),
+                player_rating_numeric=rm.get("player_rating_numeric"),
                 matched_comp_id=matched_comp.id if matched_comp else None,
                 matched_comp_name=matched_comp.name if matched_comp else None,
                 bis_alignment=bis_align,
@@ -954,10 +1453,14 @@ async def build_player_analysis(
             )
         )
 
-    # Aggregate stats across season + recent matches
+    # Aggregate season + recent matches stats
     season_sum = raw_bundle.get("season_summary") or {}
     total_games = int(season_sum.get("games") or 0)
-    placements_hist = [int(x) for x in (season_sum.get("placements") or [])] if len(season_sum.get("placements") or []) == 8 else []
+    placements_hist = (
+        [int(x) for x in (season_sum.get("placements") or [])]
+        if len(season_sum.get("placements") or []) == 8
+        else []
+    )
 
     if total_games == 0 and resolved_matches:
         total_games = len(resolved_matches)
@@ -983,32 +1486,184 @@ async def build_player_analysis(
         bot2_rate = 0.0
         avg_place = 0.0
 
-    avg_level = (
-        round(sum(m.level for m in resolved_matches) / len(resolved_matches), 1)
-        if resolved_matches
-        else 0.0
-    )
+    n_recent = len(resolved_matches)
+    avg_level = round(sum(m.level for m in resolved_matches) / n_recent, 2) if n_recent else 0.0
     avg_bis = round(sum(bis_scores) / len(bis_scores), 1) if bis_scores else 0.0
+    damages_valid = [m.damage_dealt for m in resolved_matches if m.damage_dealt > 0]
+    avg_damage = round(sum(damages_valid) / len(damages_valid), 1) if damages_valid else 0.0
+    rounds_valid = [m.last_round for m in resolved_matches if m.last_round > 0]
+    avg_last_round = round(sum(rounds_valid) / len(rounds_valid), 1) if rounds_valid else 0.0
+    avg_eliminated_round = _format_tft_round(avg_last_round) if avg_last_round > 0 else "—"
+    avg_star_level = round(sum(m.avg_star for m in resolved_matches) / n_recent, 2) if n_recent else 0.0
+    costs_valid = [m.team_cost for m in resolved_matches if m.team_cost > 0]
+    avg_team_cost = round(sum(costs_valid) / len(costs_valid), 1) if costs_valid else 0.0
+    contested_rate = round((contested_games / n_recent) * 100.0, 1) if n_recent else 0.0
+
     bot4_matches = [m for m in resolved_matches if m.placement >= 5]
     bot4_high_gold = [m for m in bot4_matches if m.gold_left >= 20]
 
+    # Build LP rating history & recent 20 LP delta
+    rating_history = [RatingPoint(**pt) for pt in (raw_bundle.get("rating_history") or [])]
+    recent20_lp_delta: int | None = None
+    if len(rating_history) >= 2:
+        newest_pt = rating_history[-1]
+        base_idx = max(0, len(rating_history) - 20)
+        recent20_lp_delta = newest_pt.rating_numeric - rating_history[base_idx].rating_numeric
+
+    # Server rank percentile
+    server_rank = raw_bundle.get("server_rank")
+    server_total = raw_bundle.get("server_total")
+    server_percentile: float | None = None
+    if server_rank and server_total and int(server_total) > 0:
+        server_percentile = round(min(99.9, max(0.01, (int(server_rank) / int(server_total)) * 100.0)), 1)
+
+    # Most Played Champions (7), Traits (6), Items (6) & Top Carry
+    def _build_mp_entry(
+        eid: str,
+        name: str,
+        kind: str,
+        icon_url: str,
+        online_url: str,
+        places: list[int],
+        cost: int = 1,
+        top_tier_count: int | None = None,
+    ) -> MostPlayedEntry:
+        g = len(places)
+        return MostPlayedEntry(
+            id=eid,
+            name=name,
+            kind=kind,  # type: ignore[arg-type]
+            cost=cost,
+            icon_url=icon_url,
+            online_icon_url=online_url,
+            games=g,
+            avg_placement=round(sum(places) / g, 2) if g else 4.5,
+            top4_rate=round(sum(1 for p in places if p <= 4) / g * 100.0, 1) if g else 0.0,
+            win_rate=round(sum(1 for p in places if p == 1) / g * 100.0, 1) if g else 0.0,
+            top_tier_count=top_tier_count,
+        )
+
+    mp_champs: list[MostPlayedEntry] = []
+    for cid, places in sorted(champ_perf.items(), key=lambda x: (-len(x[1]), sum(x[1]) / len(x[1])))[:7]:
+        ch = catalog.champions.get(cid)
+        mp_champs.append(
+            _build_mp_entry(
+                cid,
+                ch.name if ch else cid,
+                "champion",
+                ch.icon_url if ch else "",
+                ch.online_icon_url if ch else "",
+                places,
+                cost=ch.cost if ch else 1,
+            )
+        )
+
+    mp_traits: list[MostPlayedEntry] = []
+    for tid, places in sorted(trait_perf.items(), key=lambda x: (-len(x[1]), sum(x[1]) / len(x[1])))[:6]:
+        tr = catalog.traits.get(tid)
+        mp_traits.append(
+            _build_mp_entry(
+                tid,
+                tr.name if tr else tid,
+                "trait",
+                tr.icon_url if tr else "",
+                tr.online_icon_url if tr else "",
+                places,
+                top_tier_count=trait_max_count.get(tid),
+            )
+        )
+
+    mp_items: list[MostPlayedEntry] = []
+    for iid, places in sorted(item_perf.items(), key=lambda x: (-len(x[1]), sum(x[1]) / len(x[1])))[:6]:
+        it = catalog.items.get(iid)
+        mp_items.append(
+            _build_mp_entry(
+                iid,
+                it.name if it else iid,
+                "item",
+                it.icon_url if it else "",
+                it.online_icon_url if it else "",
+                places,
+            )
+        )
+
+    _tank_item_hints = (
+        "warmog", "gargoyle", "bramble", "dragonclaw", "sunfire", "redemption",
+        "protectorsvow", "steadfast", "evenshroud", "ionic", "crownguard", "adaptivehelm",
+        "giáp", "thú tượng", "nỏ sét", "vuốt rồng", "dây chuyền",
+    )
+
+    def _is_offensive_carry(cid: str) -> bool:
+        cnts = carry_item_counts.get(cid)
+        if not cnts:
+            return False
+        off = 0
+        tot = 0
+        for iid, c_val in cnts.items():
+            it_obj = catalog.items.get(iid)
+            txt = f"{iid} {it_obj.name if it_obj else ''}".lower()
+            tot += c_val
+            if not any(h in txt for h in _tank_item_hints):
+                off += c_val
+        return tot > 0 and (off / tot) >= 0.45
+
+    top_carry: MostPlayedEntry | None = None
+    if carry_perf:
+        offensive_carries = [(cid, pl) for cid, pl in carry_perf.items() if _is_offensive_carry(cid)]
+        pool = offensive_carries if offensive_carries else list(carry_perf.items())
+        tc_id, tc_places = sorted(
+            pool,
+            key=lambda x: (-len(x[1]), sum(x[1]) / len(x[1])),
+        )[0]
+        ch = catalog.champions.get(tc_id)
+        top_carry = _build_mp_entry(
+            tc_id,
+            ch.name if ch else tc_id,
+            "champion",
+            ch.icon_url if ch else "",
+            ch.online_icon_url if ch else "",
+            tc_places,
+            cost=ch.cost if ch else 4,
+        )
+    elif mp_champs:
+        top_carry = mp_champs[0]
+
+    most_played = {
+        "champions": mp_champs,
+        "traits": mp_traits,
+        "items": mp_items,
+    }
+
     stats_summary: dict[str, Any] = {
         "games": total_games,
-        "recent_games_analyzed": len(resolved_matches),
+        "recent_games_analyzed": n_recent,
         "win_rate": win_rate,
         "top4_rate": top4_rate,
         "bot2_rate": bot2_rate,
         "avg_placement": avg_place,
         "avg_level": avg_level,
         "avg_bis_alignment": avg_bis,
+        "avg_damage": avg_damage,
+        "avg_last_round": avg_last_round,
+        "avg_eliminated_round": avg_eliminated_round,
+        "avg_star_level": avg_star_level,
+        "avg_team_cost": avg_team_cost,
+        "contested_rate": contested_rate,
+        "recent20_lp_delta": recent20_lp_delta,
         "placements": placements_hist,
     }
 
-    # Build Diagnosis, Tips & Recommendations
+    top_rank = ranks[0] if ranks else None
+    profile_icon_url = _profile_icon_url(raw_bundle.get("profile_icon_id"))
+    rank_icon_url = _rank_icon_url(top_rank.tier if top_rank else None)
+
     tips: list[CoachingTip] = []
     metrics: list[PlaystyleMetric] = []
+    radar_axes: list[RadarAxisGrade] = []
     recs: list[PlayerCompRecommendation] = []
-    coach_method = f"Phân tích định lượng đa nguồn (OP.GG + MetaTFT) & Đối sánh Meta Patch {active_patch}"
+    flex_profile: dict[str, Any] = {}
+    coach_method = f"AI Coach Phân Tích 5 Trục & Đối Sánh Meta Patch {active_patch}"
+    pivot_branches = _build_flex_pivot_branches(comps, catalog)
 
     if total_games == 0 and not resolved_matches:
         primary_reg = raw_bundle["region"].upper()
@@ -1020,7 +1675,7 @@ async def build_player_analysis(
         playstyle_tag = "Tài khoản mới / Chưa có trận Mùa 19"
         playstyle_summary = (
             f"Đã xác thực tài khoản {raw_bundle['riot_id']} tại máy chủ {primary_reg} (Cấp {raw_bundle['summoner_level']}). "
-            f"Tài khoản hiện có 0 trận Đấu Trường Chân Lý Mùa 19 (Prismatic Tour) trên OP.GG & MetaTFT.{prev_desc} "
+            f"Tài khoản hiện có 0 trận Đấu Trường Chân Lý Mùa 19 (Prismatic Tour).{prev_desc} "
             f"Dưới đây là lộ trình khởi đầu chuẩn Patch {active_patch} và 4 đội hình ổn định nhất để bắt đầu leo rank."
         )
         metrics = [
@@ -1030,6 +1685,62 @@ async def build_player_analysis(
             PlaystyleMetric(key="item_efficiency", label="Ghép đồ chuẩn", score=50.0, benchmark="Mục tiêu >=65%", summary="Ghép sớm 1 đồ Tank + 1 đồ Carry giữ chuỗi thắng."),
             PlaystyleMetric(key="flexibility", label="Xoay bài Mùa 19", score=50.0, benchmark="2–3 khung bài", summary="Làm quen trước 2 đội hình ít tướng Mở khóa."),
         ]
+        radar_axes = [
+            RadarAxisGrade(
+                key="compositions", label="Đội hình", label_en="Compositions", score=55.0, grade="B",
+                current_metric="0 trận Mùa 19", benchmark="Khớp Meta ≥70%",
+                how_measured="Đo mức độ hoàn thiện khung đội hình meta, kích đủ tộc/hệ chủ lực và chọn bài phù hợp lobby.",
+                diagnosis="Chưa có trận Mùa 19 nào — hãy bắt đầu với 2 bài S/A ổn định bên dưới.",
+                action_plan="Học kỹ 1 bài AP + 1 bài AD từ Tier List để không bị động khi đi chợ.",
+            ),
+            RadarAxisGrade(
+                key="econ", label="Kinh tế", label_en="Econ", score=55.0, grade="B",
+                current_metric="Chuẩn mốc 50g", benchmark="Cấp TB ≥8.0 · Đội ≥80g",
+                how_measured="Đo nhịp lên cấp (Cấp TB), tổng giá trị vàng đội hình cuối trận và khả năng tránh chết ôm vàng.",
+                diagnosis="Giữ kỷ luật lợi tức 50 vàng ở Stage 3 và lên cấp 8 ở vòng 4-2.",
+                action_plan="Theo đúng lộ trình 2-1 (Lv.4) → 3-2 (Lv.6) → 4-2 (Lv.8).",
+            ),
+            RadarAxisGrade(
+                key="flexibility", label="Linh hoạt", label_en="Flexibility", score=55.0, grade="B",
+                current_metric="Chưa ghi nhận", benchmark="Xoay 3–5 bài",
+                how_measured="Đo độ đa dạng đội hình, bể tướng chủ lực và khả năng xoay bài mượt theo mảnh đồ & ấn đầu trận.",
+                diagnosis="Khởi đầu nên luyện 2 khung bài khác mảnh đồ (1 AP + 1 AD) trước khi flex rộng.",
+                action_plan="Mở đồ AP → đi nhánh Phép; mở đồ AD → đi nhánh Xạ thủ/Đấu sĩ; có Ấn → đánh thuần hệ.",
+            ),
+            RadarAxisGrade(
+                key="execution", label="Vận hành", label_en="Execution", score=55.0, grade="B",
+                current_metric="Top 4 mục tiêu ≥50%", benchmark="Hạng TB ≤4.30",
+                how_measured="Đo hiệu quả chuyển hóa sức mạnh bàn cờ thành Top 4, Top 1, số sao trung bình và tránh out-top sớm.",
+                diagnosis="Ưu tiên giữ máu đầu trận bằng tướng 2★ và xếp tank hàng 1 bảo vệ chủ lực góc hàng 4.",
+                action_plan="Dùng bàn cờ 4×7 để luyện vị trí xếp bài trước khi vào trận xếp hạng.",
+            ),
+            RadarAxisGrade(
+                key="items", label="Trang bị", label_en="Items", score=55.0, grade="B",
+                current_metric="Mục tiêu BIS ≥65%", benchmark="3 đồ Carry + 3 đồ Tank",
+                how_measured="Đo tỷ lệ khớp trang bị chuẩn (BIS) trên chủ lực và thói quen ghép đủ 3 món cho Carry/Tank chính.",
+                diagnosis="Ghép đồ đa dụng sớm ở Stage 2 thay vì ôm 5–6 mảnh đến tận Stage 4.",
+                action_plan="Luôn ưu tiên 1 món hồi năng lượng/tốc đánh (Shojin/Cuồng Đao) + 1 món Tank (Giáp Máu/Thú Tượng).",
+            ),
+        ]
+        flex_profile = {
+            "archetype": "balanced",
+            "archetype_label": "Khởi đầu chuẩn Meta (2 Khung AP/AD)",
+            "archetype_summary": "Chưa có trận Mùa 19 — khuyến nghị làm quen 1 bài Phép + 1 bài Vật Lý để flex tự nhiên theo đồ nhặt được.",
+            "flex_spectrum_pct": 50,
+            "distinct_comps": 0,
+            "contested_rate": 0.0,
+            "top_comps": [],
+            "top_carry_bis": None,
+            "pivot_branches": pivot_branches,
+            "level_timeline": [
+                {"stage": "2-1", "target_lvl": 4, "note": "Lên Lv.4 giữ chuỗi thắng, ghép 1 đồ đa dụng sớm"},
+                {"stage": "3-2", "target_lvl": 6, "note": "Lên Lv.6 ổn định hàng thủ 2★, giữ mốc 50 vàng"},
+                {"stage": "4-2", "target_lvl": 8, "note": "Xả vàng chốt khung Carry 4 vàng 2★ + Tank chính"},
+                {"stage": "5-1+", "target_lvl": 9, "note": "Lên Lv.9 kẹp tướng 5 vàng / hoàn thiện mốc cuối"},
+            ],
+            "best_match": None,
+            "worst_match": None,
+        }
         tips = [
             CoachingTip(
                 severity="info",
@@ -1062,44 +1773,325 @@ async def build_player_analysis(
         ]
         recs = _build_starter_recommendations(comps, catalog)
     else:
-        # Quantitative 5-axis scoring
+        # 5-Axis Quantitative Scoring (Tactics.tools-inspired S++..D radar + backward-compatible metrics)
         top4_cnt = max(1, round(total_games * (top4_rate / 100.0)))
         win_cnt = round(total_games * (win_rate / 100.0))
         conv_ratio = win_cnt / top4_cnt
 
-        win_conv_score = round(min(100.0, max(10.0, (win_rate / 16.0) * 65.0 + conv_ratio * 35.0)), 1)
-        stability_score = round(min(100.0, max(10.0, top4_rate * 1.25 - bot2_rate * 0.45)), 1)
-
-        if resolved_matches:
-            high_gold_penalty = (len(bot4_high_gold) / len(resolved_matches)) * 45.0
-            econ_base = 75.0 + max(-15.0, min(20.0, (avg_level - 7.5) * 12.0)) - high_gold_penalty
-        else:
-            econ_base = 55.0 + (top4_rate - 45.0) * 0.5
-        econ_score = round(min(100.0, max(15.0, econ_base)), 1)
-
-        item_score = (
-            round(min(100.0, max(20.0, avg_bis * 0.9 + 15.0)), 1)
-            if bis_scores
-            else round(min(85.0, max(40.0, top4_rate * 1.1)), 1)
+        # 1) Compositions Axis
+        meta_matched_cnt = sum(1 for m in resolved_matches if m.matched_comp_id)
+        meta_match_pct = (meta_matched_cnt / n_recent * 100.0) if n_recent else 50.0
+        comp_score = round(
+            min(
+                98.0,
+                max(
+                    22.0,
+                    meta_match_pct * 0.55 + max(0.0, (5.5 - avg_place) * 18.0) + (top4_rate - 45.0) * 0.45,
+                ),
+            ),
+            1,
         )
 
+        # 2) Econ Axis (Level + Team Gold Cost + Survival Round - Unspent Gold Dying)
+        if n_recent:
+            high_gold_penalty = (len(bot4_high_gold) / n_recent) * 40.0
+            lvl_pts = max(0.0, min(42.0, (avg_level - 6.2) * 19.0))
+            cost_pts = max(0.0, min(38.0, (avg_team_cost - 38.0) * 0.72)) if avg_team_cost > 0 else 24.0
+            rnd_pts = max(0.0, min(20.0, (avg_last_round - 22.0) * 1.8)) if avg_last_round > 0 else 12.0
+            econ_base = lvl_pts + cost_pts + rnd_pts - high_gold_penalty
+        else:
+            econ_base = 55.0 + (top4_rate - 45.0) * 0.5
+        econ_score = round(min(98.0, max(20.0, econ_base)), 1)
+
+        # 3) Flexibility Axis (Comp diversity + Carry diversity + Holding Top4 across lines)
         distinct_comps = len(comp_freq)
-        if resolved_matches:
-            flex_ratio = distinct_comps / max(1, min(len(resolved_matches), 8))
-            flex_score = round(min(100.0, max(25.0, flex_ratio * 75.0 + (top4_rate / 100.0) * 25.0)), 1)
+        distinct_carries = len(carry_perf)
+        if n_recent:
+            comp_div = min(1.0, distinct_comps / max(1.0, min(n_recent * 0.45, 7.0)))
+            carry_div = min(1.0, distinct_carries / max(1.0, min(n_recent * 0.55, 9.0)))
+            perf_bonus = max(0.0, min(28.0, (top4_rate - 35.0) * 0.85))
+            flex_score = round(min(98.0, max(24.0, comp_div * 42.0 + carry_div * 30.0 + perf_bonus)), 1)
         else:
             flex_score = round(min(90.0, max(40.0, top4_rate)), 1)
 
+        # 4) Execution Axis (Avg Placement, Top4%, Win%, Avoiding Bot2, Star Level)
+        exec_base = (
+            max(0.0, (5.8 - avg_place) * 32.0)
+            + (top4_rate - 40.0) * 0.9
+            + win_rate * 0.85
+            - bot2_rate * 0.45
+            + max(0.0, (avg_star_level - 1.65) * 18.0)
+        )
+        execution_score = round(min(99.0, max(20.0, exec_base)), 1)
+
+        # 5) Items Axis (BIS alignment + Full 3-item carry completion)
+        full_carry_pct = (full_item_carry_games / n_recent * 100.0) if n_recent else 65.0
+        if bis_scores:
+            item_score = round(min(98.0, max(18.0, avg_bis * 0.82 + full_carry_pct * 0.22)), 1)
+        else:
+            item_score = round(min(86.0, max(32.0, full_carry_pct * 0.65 + (top4_rate - 35.0) * 0.5)), 1)
+
+        # Legacy 5 playstyle_metrics (kept for backward compatibility)
+        win_conv_score = round(min(100.0, max(10.0, (win_rate / 16.0) * 65.0 + conv_ratio * 35.0)), 1)
+        stability_score = round(min(100.0, max(10.0, top4_rate * 1.25 - bot2_rate * 0.45)), 1)
         metrics = [
             PlaystyleMetric(key="win_conversion", label="Chốt Top 1", score=win_conv_score, benchmark=f"{win_rate:.1f}% (Chuẩn 12.5%)", summary=f"Tỷ lệ thắng hạng 1 đạt {win_rate:.1f}% ({conv_ratio*100:.0f}% trận Top 4 chuyển hóa thành Top 1)."),
             PlaystyleMetric(key="top4_stability", label="Giữ Top 4", score=stability_score, benchmark=f"{top4_rate:.1f}% (Chuẩn 50%)", summary=f"Vào Top 4 {top4_rate:.1f}% · Hạng 7–8 chiếm {bot2_rate:.1f}% · Hạng TB {avg_place:.2f}."),
-            PlaystyleMetric(key="econ_tempo", label="Kinh tế & Nhịp cấp", score=econ_score, benchmark=f"Cấp TB {avg_level:.1f}", summary=(f"Có {len(bot4_high_gold)}/{len(bot4_matches)} trận out-top với >=20 vàng chưa tiêu." if bot4_matches else "Quản lý vàng và nhịp lên cấp ổn định.")),
-            PlaystyleMetric(key="item_efficiency", label="Đồ chuẩn (BIS)", score=item_score, benchmark=(f"{avg_bis:.0f}% khớp BIS" if bis_scores else "Đa dụng"), summary=(f"Độ khớp trang bị cốt lõi trung bình đạt {avg_bis:.1f}% qua {len(bis_scores)} trận." if bis_scores else "Chưa đủ mẫu đối chiếu trang bị chuẩn.")),
-            PlaystyleMetric(key="flexibility", label="Linh hoạt bể tướng", score=flex_score, benchmark=f"{distinct_comps} bài / {len(resolved_matches)} trận", summary=f"Đã xoay {distinct_comps} khung đội hình khác nhau trong {len(resolved_matches)} trận gần nhất."),
+            PlaystyleMetric(key="econ_tempo", label="Kinh tế & Nhịp cấp", score=econ_score, benchmark=f"Cấp TB {avg_level:.2f} · Đội {avg_team_cost:.0f}g", summary=(f"Có {len(bot4_high_gold)}/{len(bot4_matches)} trận out-top với >=20 vàng chưa tiêu." if bot4_matches else f"Cấp TB {avg_level:.2f}, giá trị đội hình trung bình {avg_team_cost:.1f} vàng.")),
+            PlaystyleMetric(key="item_efficiency", label="Đồ chuẩn (BIS)", score=item_score, benchmark=(f"{avg_bis:.0f}% khớp BIS" if bis_scores else f"{full_carry_pct:.0f}% đủ 3 đồ"), summary=(f"Độ khớp trang bị cốt lõi đạt {avg_bis:.1f}% qua {len(bis_scores)} trận." if bis_scores else "Tập trung dồn đủ 3 món cho Carry & Tank chính.")),
+            PlaystyleMetric(key="flexibility", label="Linh hoạt bể tướng", score=flex_score, benchmark=f"{distinct_comps} bài / {n_recent} trận", summary=f"Đã xoay {distinct_comps} khung đội hình và {distinct_carries} chủ lực khác nhau trong {n_recent} trận gần nhất."),
         ]
 
+        # Build Tactics.tools 5-axis Pentagonal Radar Grades with clear AI Coach explanations
+        radar_axes = [
+            RadarAxisGrade(
+                key="compositions",
+                label="Đội hình",
+                label_en="Compositions",
+                score=comp_score,
+                grade=_score_to_grade(comp_score),
+                current_metric=f"{meta_match_pct:.0f}% khớp Meta · {distinct_comps} bài",
+                benchmark="Chuẩn ≥75% khớp khung Meta",
+                how_measured="AI đối chiếu bàn cờ cuối trận của bạn với Tier List Patch hiện tại: độ khớp khung tướng chủ lực, kích đủ tộc/hệ và tránh kẹp tướng rác cuối game.",
+                diagnosis=(
+                    f"Bạn hoàn thiện đúng khung bài meta rất chắc ({meta_match_pct:.0f}% trận khớp khung chuẩn)."
+                    if comp_score >= 75
+                    else f"Có {max(0, n_recent - meta_matched_cnt)}/{n_recent} trận bàn cờ cuối trận hơi rời rạc hoặc kẹp thiếu tướng chủ chốt (khớp meta {meta_match_pct:.0f}%)."
+                ),
+                action_plan=(
+                    "Tiếp tục bám chắc các khung bài S/A và chú ý thay tướng 1–2 vàng cuối trận bằng tướng 5 vàng đa dụng."
+                    if comp_score >= 75
+                    else "Ở vòng 4-1/4-2, chốt rõ 1 bài đích trong Tier List thay vì giữ nửa bài này nửa bài kia."
+                ),
+            ),
+            RadarAxisGrade(
+                key="econ",
+                label="Kinh tế",
+                label_en="Econ",
+                score=econ_score,
+                grade=_score_to_grade(econ_score),
+                current_metric=f"Lv.{avg_level:.2f} · Đội {avg_team_cost:.1f}g · Vòng {avg_eliminated_round}",
+                benchmark="Chuẩn Lv.8.1+ · Đội ≥80g · Vòng 5-6+",
+                how_measured="AI tính đồng thời Cấp trung bình, Giá trị vàng thực tế của đội hình cuối trận (1★=giá, 2★=3×giá, 3★=9×giá), Vòng dừng trung bình và số trận chết ôm vàng.",
+                diagnosis=(
+                    f"Quản lý kinh tế tốt: lên trung bình Lv.{avg_level:.2f}, xây đội hình trị giá {avg_team_cost:.1f} vàng và trụ tới vòng {avg_eliminated_round}."
+                    if econ_score >= 70
+                    else f"Nhịp kinh tế còn bị chậm hoặc roll hụt (Lv.{avg_level:.2f}, giá trị đội {avg_team_cost:.1f} vàng, dừng TB ở vòng {avg_eliminated_round})."
+                ),
+                action_plan=(
+                    "Khi đã đủ mạnh ở Lv.8 (≥70g bàn cờ), ưu tiên tích lên Lv.9 thay vì roll cạn tiền tìm 3★."
+                    if econ_score >= 70
+                    else "Hạn chế bấm nút Roll trước 3-2. Giữ mốc 50 vàng lấy +5 lợi tức mỗi vòng để lên Lv.8 đúng 4-2 với ≥30 vàng xả bài."
+                ),
+            ),
+            RadarAxisGrade(
+                key="flexibility",
+                label="Linh hoạt",
+                label_en="Flexibility",
+                score=flex_score,
+                grade=_score_to_grade(flex_score),
+                current_metric=f"{distinct_comps} bài · {distinct_carries} chủ lực · Tranh {contested_rate:.0f}%",
+                benchmark="Chuẩn 4–6 bài · Tranh <60%",
+                how_measured="AI đo số lượng khung bài & chủ lực khác nhau bạn vận hành hiệu quả (Top 4%) thay vì cố ép 1 bài duy nhất kể cả khi bị 2–3 nhà tranh trong lobby.",
+                diagnosis=(
+                    f"Điểm mạnh nổi bật! Bạn xoay bài cực kỳ linh hoạt ({distinct_comps} bài & {distinct_carries} chủ lực) mà vẫn giữ Top 4 {top4_rate:.1f}%."
+                    if flex_score >= 78
+                    else f"Bạn đang đánh khá cố định quanh {max(1, distinct_comps)} khung bài quen (tỷ lệ gặp lobby tranh bài ~{contested_rate:.0f}%)."
+                ),
+                action_plan=(
+                    "Phát huy khả năng flex theo đồ đầu trận, và tận dụng nhánh Ấn Tộc/Hệ (/emblems) khi nhặt sớm Ấn để đánh sâu 6/7/10."
+                    if flex_score >= 78
+                    else "Mở rộng thêm 1 bài xoay chung mảnh đồ (xem Sơ đồ Flex bên dưới) để né tranh bài ở vòng 4-1."
+                ),
+            ),
+            RadarAxisGrade(
+                key="execution",
+                label="Vận hành",
+                label_en="Execution",
+                score=execution_score,
+                grade=_score_to_grade(execution_score),
+                current_metric=f"Hạng TB {avg_place:.2f} · Top 4 {top4_rate:.1f}% · {avg_star_level:.2f}★",
+                benchmark="Chuẩn Hạng ≤4.20 · Top 4 ≥55% · Win ≥14%",
+                how_measured="AI đo hiệu quả chốt thứ hạng thực tế: Hạng TB, tỷ lệ Top 4, tỷ lệ Top 1, hạn chế Top 7–8 và độ nâng cấp sao trung bình (Avg. star level).",
+                diagnosis=(
+                    f"Vận hành giao tranh & giữ máu rất chắc tay (Hạng TB {avg_place:.2f}, Top 4 {top4_rate:.1f}%, sao TB {avg_star_level:.2f}★)."
+                    if execution_score >= 75
+                    else f"Khả năng giữ máu giữa trận hoặc chốt Top 1 chưa tối ưu (Hạng TB {avg_place:.2f}, rớt Top 7–8 {bot2_rate:.1f}%)."
+                ),
+                action_plan=(
+                    "Tối ưu xếp vị trí góc hàng 4 tránh sát thủ/khống chế diện rộng ở Stage 5–6 để nâng Win Rate lên trên 15%."
+                    if execution_score >= 75
+                    else "Khi máu xuống dưới 40 HP ở Stage 4, xả vàng mạnh nâng Tank 2★ + Carry 2★ ngay lập tức để cắt chuỗi thua."
+                ),
+            ),
+            RadarAxisGrade(
+                key="items",
+                label="Trang bị",
+                label_en="Items",
+                score=item_score,
+                grade=_score_to_grade(item_score),
+                current_metric=(
+                    f"Khớp BIS {avg_bis:.0f}% · Đủ 3 đồ {full_carry_pct:.0f}%"
+                    if bis_scores
+                    else f"Đủ 3 đồ {full_carry_pct:.0f}% trận"
+                ),
+                benchmark="Chuẩn BIS ≥68% · Đủ 3 đồ ≥85%",
+                how_measured="AI chấm độ khớp đồ chuẩn (BIS) của các chủ lực bạn lắp trang bị so với đồ tối ưu Patch hiện tại, cộng điểm hoàn thiện đủ 3 món cho Carry chính.",
+                diagnosis=(
+                    f"Lựa chọn trang bị chuẩn xác ({avg_bis:.0f}% khớp BIS, {full_carry_pct:.0f}% trận hoàn thiện đủ 3 đồ chủ lực)."
+                    if item_score >= 70
+                    else f"Trục cần cải thiện nhất: độ khớp đồ chuẩn BIS mới đạt {avg_bis:.0f}% — nhiều trận ghép lệch mảnh hoặc chia đồ lẻ cho nhiều tướng."
+                ),
+                action_plan=(
+                    "Tiếp tục ưu tiên ghép sớm 1 đồ hồi năng lượng/tốc đánh + 1 đồ chống chịu đầu game."
+                    if item_score >= 70
+                    else "Xem so sánh 'Đồ bạn hay ghép vs Bộ 3 đồ chuẩn' cho Top Carry ngay bên dưới và ưu tiên lấy đúng mảnh cần ở vòng đi chợ!"
+                ),
+            ),
+        ]
+
+        # Build Flex Archetype & Illustrated Coaching Data
+        top_comp_share = (comp_freq.most_common(1)[0][1] / max(1, meta_matched_cnt)) if comp_freq and meta_matched_cnt else 0.0
+        if distinct_comps <= 2 or top_comp_share >= 0.58:
+            archetype = "one_trick"
+            archetype_label = "Thuần Bài Tủ (One-Trick / Force)"
+            archetype_summary = (
+                f"Bạn tập trung rất sâu vào {max(1, distinct_comps)} khung bài quen thuộc — dễ nắm nhịp roll & xếp vị trí, "
+                f"nhưng dễ tụt hạng khi bị 2 nhà tranh chung trong lobby."
+            )
+            flex_spectrum_pct = max(12, min(32, round(distinct_comps * 12)))
+        elif distinct_comps >= 5 and top_comp_share <= 0.36:
+            archetype = "flexible"
+            archetype_label = "Flex Linh Hoạt (Xoay Bài Theo Đồ & Shop)"
+            archetype_summary = (
+                f"Bạn chơi rất linh hoạt qua {distinct_comps} đội hình và {distinct_carries} chủ lực khác nhau! "
+                f"Hãy giữ điểm mạnh né tranh bài, đồng thời chú ý ghép đúng 3 đồ chuẩn cho chủ lực chính."
+            )
+            flex_spectrum_pct = max(72, min(95, round(60 + distinct_comps * 5)))
+        else:
+            archetype = "balanced"
+            archetype_label = "Cân Bằng 2–4 Bài Tủ (Core Flex)"
+            archetype_summary = (
+                f"Lối chơi leo rank hiệu quả nhất: xoay vòng chắc chắn quanh {distinct_comps} bài chủ lực quen tay "
+                f"tùy theo mảnh trang bị và lõi nâng cấp mở đầu."
+            )
+            flex_spectrum_pct = max(40, min(68, round(35 + distinct_comps * 8)))
+
+        top_comps_detail = []
+        for comp_id, cnt in comp_freq.most_common(4):
+            c_obj = comp_by_id.get(comp_id)
+            pls = comp_placements.get(comp_id, [])
+            if not c_obj or not pls:
+                continue
+            top_comps_detail.append(
+                {
+                    "id": c_obj.id,
+                    "name": c_obj.name,
+                    "tier": c_obj.tier,
+                    "games": cnt,
+                    "avg_placement": round(sum(pls) / len(pls), 2),
+                    "top4_rate": round(sum(1 for p in pls if p <= 4) / len(pls) * 100.0, 1),
+                    "contested": bool((c_obj.pick_rate or 0.0) >= 0.45 or c_obj.tier in ("S+", "S")),
+                }
+            )
+
+        # Illustrated Top Carry BIS comparison: Player's actual built items vs Meta BIS!
+        top_carry_bis = None
+        if top_carry is not None:
+            tc_id = top_carry.id
+            built_counter = carry_item_counts.get(tc_id, Counter())
+            built_items = []
+            for iid, cnt in built_counter.most_common(3):
+                it = catalog.items.get(iid)
+                if it:
+                    built_items.append(
+                        {
+                            "id": it.id,
+                            "name": it.name,
+                            "icon_url": it.icon_url,
+                            "online_icon_url": it.online_icon_url,
+                            "count": cnt,
+                        }
+                    )
+            # Find meta BIS items for this champion across Patch 19.2 comps
+            bis_votes: Counter[str] = Counter()
+            for c_obj in comps:
+                for raw_u, raw_its in c_obj.core_items.items():
+                    ch_res = catalog.resolve_champion(raw_u)
+                    if (ch_res.id if ch_res else raw_u) == tc_id:
+                        w = 3 if c_obj.tier in ("S+", "S") else 1
+                        for ri in raw_its:
+                            it_res = catalog.resolve_item(ri)
+                            if it_res and it_res.category != "emblem":
+                                bis_votes[it_res.id] += w
+            meta_bis_items = []
+            for iid, _ in bis_votes.most_common(3):
+                it = catalog.items.get(iid)
+                if it:
+                    meta_bis_items.append(
+                        {
+                            "id": it.id,
+                            "name": it.name,
+                            "icon_url": it.icon_url,
+                            "online_icon_url": it.online_icon_url,
+                        }
+                    )
+            top_carry_bis = {
+                "champion": top_carry.model_dump(),
+                "player_items": built_items,
+                "meta_bis_items": meta_bis_items,
+            }
+
+        best_m = min(resolved_matches, key=lambda m: (m.placement, -m.team_cost)) if resolved_matches else None
+        worst_m = max(resolved_matches, key=lambda m: (m.placement, m.gold_left, -m.level)) if resolved_matches else None
+
+        flex_profile = {
+            "archetype": archetype,
+            "archetype_label": archetype_label,
+            "archetype_summary": archetype_summary,
+            "flex_spectrum_pct": flex_spectrum_pct,
+            "distinct_comps": distinct_comps,
+            "contested_rate": contested_rate,
+            "top_comps": top_comps_detail,
+            "top_carry_bis": top_carry_bis,
+            "pivot_branches": pivot_branches,
+            "level_timeline": [
+                {"stage": "2-1", "target_lvl": 4, "note": "Lên Lv.4 giữ máu & ghép sớm 1 đồ đa dụng"},
+                {"stage": "3-2", "target_lvl": 6, "note": "Lv.6 ổn định cặp Tank 2★, tích mốc 50 vàng"},
+                {"stage": "4-2", "target_lvl": 8, "note": f"Chốt khung Lv.8 (Cấp TB bạn: Lv.{avg_level:.2f} · Đội {avg_team_cost:.0f}g)"},
+                {"stage": "5-1+", "target_lvl": 9, "note": f"Lên Lv.9 kẹp 5 vàng (Bạn trụ TB tới vòng {avg_eliminated_round})"},
+            ],
+            "best_match": (
+                {
+                    "placement": best_m.placement,
+                    "level": best_m.level,
+                    "round_label": best_m.round_label,
+                    "team_cost": best_m.team_cost,
+                    "comp_name": best_m.matched_comp_name or "Đội hình linh hoạt",
+                    "bis_alignment": best_m.bis_alignment,
+                    "units": [u.model_dump() for u in best_m.units[:8]],
+                }
+                if best_m
+                else None
+            ),
+            "worst_match": (
+                {
+                    "placement": worst_m.placement,
+                    "level": worst_m.level,
+                    "round_label": worst_m.round_label,
+                    "team_cost": worst_m.team_cost,
+                    "gold_left": worst_m.gold_left,
+                    "comp_name": worst_m.matched_comp_name or "Chưa chốt khung rõ",
+                    "bis_alignment": worst_m.bis_alignment,
+                    "units": [u.model_dump() for u in worst_m.units[:8]],
+                }
+                if worst_m and worst_m.placement >= 5
+                else None
+            ),
+        }
+
         # Classify Playstyle Tag
-        if avg_level >= 8.3 and distinct_comps >= 4 and top4_rate >= 52.0:
+        if avg_level >= 8.2 and distinct_comps >= 4 and top4_rate >= 52.0:
             playstyle_tag = "Cao Thủ Fast 8/9 Linh Hoạt"
         elif top4_rate >= 54.0 and win_rate < 12.0:
             playstyle_tag = "Giữ Máu Ổn Định — Cần Đột Phá Top 1"
@@ -1110,9 +2102,8 @@ async def build_player_analysis(
         elif win_rate >= 16.0 and top4_rate >= 55.0:
             playstyle_tag = "Áp Đảo Lobby — Chốt Bài Xuất Sắc"
         else:
-            playstyle_tag = "Cân Bằng Đa Dạng"
+            playstyle_tag = archetype_label
 
-        top_rank = ranks[0] if ranks else None
         rank_str = (
             f"{_TIER_TIERS_VI.get(top_rank.tier or '', top_rank.tier or '')} {top_rank.division or ''} ({top_rank.lp} LP)".strip()
             if top_rank and top_rank.tier
@@ -1121,7 +2112,7 @@ async def build_player_analysis(
         playstyle_summary = (
             f"{raw_bundle['riot_id']} đang ở mức rank {rank_str} với {total_games} trận Mùa 19 "
             f"(Hạng TB {avg_place:.2f}, Top 4 {top4_rate:.1f}%, Win Rate {win_rate:.1f}%). "
-            f"Cấp độ trung bình cuối trận là {avg_level:.1f}."
+            f"Cấp TB {avg_level:.2f} · Giá trị đội hình TB {avg_team_cost:.1f} vàng · Dừng TB vòng {avg_eliminated_round}."
         )
 
         # Evidence-backed Coaching Tips
@@ -1177,7 +2168,6 @@ async def build_player_analysis(
                 )
             )
 
-        # Highlight strongest carry / trait
         best_carries = sorted(
             ((cid, len(ps), sum(ps) / len(ps)) for cid, ps in carry_perf.items() if len(ps) >= 2),
             key=lambda x: (x[2], -x[1]),
@@ -1234,7 +2224,6 @@ async def build_player_analysis(
         ranked_candidates.sort(key=lambda x: (-x[0], -x[1].win_rate))
         used_comp_ids: set[str] = set()
 
-        # 1-2 Comfort picks (cap at 1 when comp pool is tiny so pivot/remedy slots stay available)
         max_comfort = 2 if len(comps) >= 4 else 1
         for score, comp, rationale in ranked_candidates:
             if len(recs) >= max_comfort:
@@ -1250,7 +2239,6 @@ async def build_player_analysis(
             )
             used_comp_ids.add(comp.id)
 
-        # 1 Pivot pick (reserve at least 1 unused comp for Remedy when pool >= 2)
         if len(comps) - len(used_comp_ids) >= 2:
             for score, comp, _ in sorted(
                 ranked_candidates,
@@ -1262,7 +2250,7 @@ async def build_player_analysis(
                     recs.append(
                         PlayerCompRecommendation(
                             category="pivot",
-                            category_label="Mở rộng bể tướng (Pivot)",
+                            category_label="Mở rộng bể tướng (Flex)",
                             fit_score=round(min(96.0, max(58.0, score * 0.92)), 1),
                             rationale=(
                                 f"Bài Tier {comp.tier} ({comp.win_rate:.1f}% Win Rate) giúp bạn bổ sung phương án xoay bài "
@@ -1274,7 +2262,6 @@ async def build_player_analysis(
                     used_comp_ids.add(comp.id)
                     break
 
-        # 1 Remedy pick (fix weakness: stability if bot2 high, else high-cap top1)
         need_stability = bot2_rate >= 25.0 or top4_rate < 48.0
         remedy_pool = [c for c in comps if c.id not in used_comp_ids]
         if need_stability:
@@ -1310,7 +2297,12 @@ async def build_player_analysis(
             )
             if polished:
                 playstyle_summary = polished
-                coach_method = "Gemini AI Coach + Phân tích định lượng đa nguồn (OP.GG + MetaTFT)"
+                coach_method = f"AI Coach Chuyên Sâu · Patch {active_patch}"
+
+    search_alts = [
+        PlayerSearchCandidate(**alt) if isinstance(alt, dict) else alt
+        for alt in (raw_bundle.get("search_alternatives") or [])
+    ]
 
     return PlayerAnalysisResponse(
         found=True,
@@ -1320,11 +2312,22 @@ async def build_player_analysis(
         region=raw_bundle["region"],
         summoner_level=raw_bundle["summoner_level"],
         profile_icon_id=raw_bundle["profile_icon_id"],
+        profile_icon_url=profile_icon_url,
+        rank_icon_url=rank_icon_url,
+        server_rank=server_rank,
+        server_total=server_total,
+        server_percentile=server_percentile,
+        top_carry=top_carry,
         updated_at=raw_bundle["updated_at"],
         sources_used=raw_bundle["sources_used"],
         ranks=ranks,
         previous_seasons=raw_bundle.get("previous_seasons") or [],
         stats_summary=stats_summary,
+        rating_history=rating_history,
+        most_played=most_played,
+        radar_axes=radar_axes,
+        flex_profile=flex_profile,
+        search_alternatives=search_alts,
         playstyle_tag=playstyle_tag,
         playstyle_summary=playstyle_summary,
         playstyle_metrics=metrics,
@@ -1344,4 +2347,5 @@ __all__ = [
     "fetch_player_raw",
     "normalize_region",
     "parse_riot_id",
+    "search_players_by_name",
 ]

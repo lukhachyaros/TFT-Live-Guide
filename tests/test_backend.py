@@ -1948,28 +1948,65 @@ class MultiRouteAndTierListTests(unittest.TestCase):
 
 
 class PlayerProfileAndCoachTests(unittest.TestCase):
-    """Verify Riot#ID validation, live baokho#2811 lookup, and multi-match coaching analysis."""
+    """Verify optional-#Tag lookup, autocomplete search, Tactics.tools metrics, and 5-axis AI Coach."""
 
     def test_parse_riot_id_and_region_validation(self) -> None:
         self.assertEqual(parse_riot_id("  baokho#2811 "), ("baokho", "2811"))
         self.assertEqual(parse_riot_id("toi se tro lai#2311"), ("toi se tro lai", "2311"))
+        self.assertEqual(parse_riot_id("Iplay2134"), ("Iplay2134", ""))
+        self.assertEqual(parse_riot_id("  baokho "), ("baokho", ""))
         self.assertEqual(normalize_region("VN"), "vn")
         self.assertEqual(normalize_region("auto"), "auto")
 
-        for bad in ("baokho", "#2811", "baokho#", "a#b#c", "baokho#28 11"):
+        for bad in ("", "   ", "#2811", "baokho#", "a#b#c", "baokho#28 11"):
             with self.assertRaises(ValueError):
                 parse_riot_id(bad)
 
         with self.assertRaises(ValueError):
             normalize_region("invalid-region")
 
-    def test_live_api_player_baokho_2811_and_422_validation(self) -> None:
+    def test_live_api_player_search_and_no_tag_lookup(self) -> None:
         cfg = Settings.from_env()
         app = create_app(cfg)
         with TestClient(app) as client:
-            bad = client.get("/api/player", params={"riot_id": "baokho", "region": "vn"})
+            bad = client.get("/api/player", params={"riot_id": "baokho#", "region": "vn"})
             self.assertEqual(bad.status_code, 422)
 
+            # Autocomplete search without #Tag
+            s_resp = client.get("/api/player/search", params={"q": "Iplay2134", "region": "vn", "limit": 5})
+            self.assertEqual(s_resp.status_code, 200, s_resp.text)
+            cands = s_resp.json()
+            self.assertGreaterEqual(len(cands), 1)
+            self.assertEqual(cands[0]["game_name"].lower(), "iplay2134")
+            self.assertTrue(cands[0]["tag_line"])
+            self.assertTrue(cands[0]["profile_icon_url"].startswith(TRUSTED_ONLINE_CDN_PREFIXES))
+
+            # Direct player lookup WITHOUT #Tag resolves full profile + 5-axis radar + LP history + Flex Playbook
+            p_resp = client.get("/api/player", params={"riot_id": "Iplay2134", "region": "vn"})
+            self.assertEqual(p_resp.status_code, 200, p_resp.text)
+            pdata = p_resp.json()
+            self.assertEqual(pdata["game_name"].lower(), "iplay2134")
+            self.assertTrue(pdata["tag_line"])
+            self.assertEqual(pdata["region"], "vn")
+            self.assertGreater(pdata["stats_summary"]["games"], 15)
+            self.assertIsNotNone(pdata["server_percentile"])
+            self.assertIsNotNone(pdata["top_carry"])
+            self.assertGreaterEqual(len(pdata["rating_history"]), 2)
+            self.assertEqual(len(pdata["radar_axes"]), 5)
+            self.assertEqual(
+                [ax["key"] for ax in pdata["radar_axes"]],
+                ["compositions", "econ", "flexibility", "execution", "items"],
+            )
+            for ax in pdata["radar_axes"]:
+                self.assertIn(ax["grade"], {"S++", "S+", "S", "A", "B", "C", "D"})
+                self.assertTrue(ax["how_measured"])
+                self.assertTrue(ax["diagnosis"])
+                self.assertTrue(ax["action_plan"])
+            self.assertGreaterEqual(len(pdata["most_played"]["champions"]), 1)
+            self.assertGreaterEqual(len(pdata["flex_profile"]["pivot_branches"]), 3)
+            self.assertGreaterEqual(len(pdata["flex_profile"]["level_timeline"]), 4)
+
+            # Exact Name#Tag lookup still works identically
             resp = client.get("/api/player", params={"riot_id": "baokho#2811", "region": "vn"})
             self.assertEqual(resp.status_code, 200, resp.text)
             payload = resp.json()
@@ -1982,13 +2019,14 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
             self.assertGreaterEqual(len(payload["recommended_comps"]), 1)
 
             # Primary icon_urls must remain local WebPs; any online URLs must strictly be trusted official CDNs
-            self.assertNotIn("http://", resp.text)
-            self.assertNotIn("data:image/svg", resp.text.lower())
-            for url in re.findall(r"""https?://[^\s"'<>]+""", resp.text):
-                self.assertTrue(
-                    url.startswith(TRUSTED_ONLINE_CDN_PREFIXES),
-                    f"Untrusted external URL in /api/player response: {url}",
-                )
+            for body_txt in (p_resp.text, resp.text):
+                self.assertNotIn("http://", body_txt)
+                self.assertNotIn("data:image/svg", body_txt.lower())
+                for url in re.findall(r"""https?://[^\s"'<>]+""", body_txt):
+                    self.assertTrue(
+                        url.startswith(TRUSTED_ONLINE_CDN_PREFIXES),
+                        f"Untrusted external URL in /api/player response: {url}",
+                    )
             for rec in payload["recommended_comps"]:
                 for tr in rec["comp"].get("traits", []):
                     self.assertTrue(tr["icon_url"].startswith("/static/assets/"))
@@ -2132,6 +2170,7 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
         }
         analysis = asyncio.run(build_player_analysis(raw_bundle, [comp_kda, comp_duelist], catalog))
         self.assertEqual(len(analysis.playstyle_metrics), 5)
+        self.assertEqual(len(analysis.radar_axes), 5)
         for metric in analysis.playstyle_metrics:
             self.assertGreaterEqual(metric.score, 0.0)
             self.assertLessEqual(metric.score, 100.0)
@@ -2140,7 +2179,13 @@ class PlayerProfileAndCoachTests(unittest.TestCase):
         self.assertTrue(any(rec.category == "remedy" for rec in analysis.recommended_comps))
         self.assertEqual(analysis.matches[0].matched_comp_id, "kda-ahri")
         self.assertEqual(analysis.matches[0].bis_alignment, 100.0)
+        self.assertEqual(analysis.matches[0].round_label, "5-4")
+        self.assertGreater(analysis.matches[0].team_cost, 0)
+        self.assertGreater(analysis.matches[0].avg_star, 1.0)
         self.assertEqual(analysis.matches[0].augment_ids, ["DA_AllThatShimmers+", "DA_BundleOShrooms"])
+        self.assertIn("champions", analysis.most_played)
+        self.assertIn("pivot_branches", analysis.flex_profile)
+        self.assertEqual(analysis.stats_summary["avg_damage"], 70.0)
         for m in analysis.matches:
             for u in m.units:
                 self.assertTrue(u.icon_url.startswith("/static/assets/"))
