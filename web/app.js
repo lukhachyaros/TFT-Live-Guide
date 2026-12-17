@@ -1600,14 +1600,16 @@
     dura: { file: "dura.webp", label: "Chống Chịu" },
     shield: { file: "shield.webp", label: "Lá Chắn" },
     gold: { file: "gold.webp", label: "Vàng" },
+    range: { file: "range.webp", label: "Tầm Đánh" },
   };
 
-  function renderTftStatIconHtml(statKey) {
+  function renderTftStatIconHtml(statKey, extraCls = "") {
     const meta = TFT_STAT_ICON_META[statKey];
     if (!meta) return "";
     const src = safeIconUrl(`/static/assets/stats/${meta.file}`, "");
     if (!src) return escapeHtml(meta.label);
-    return `<img class="tft-stat-icon tft-stat-icon--${escapeHtml(statKey)}" src="${escapeHtml(src)}" alt="${escapeHtml(meta.label)}" title="${escapeHtml(meta.label)}" width="15" height="15" loading="lazy" draggable="false">`;
+    const cls = extraCls ? `tft-stat-icon tft-stat-icon--${statKey} ${extraCls}` : `tft-stat-icon tft-stat-icon--${statKey}`;
+    return `<img class="${escapeHtml(cls)}" src="${escapeHtml(src)}" alt="${escapeHtml(meta.label)}" title="${escapeHtml(meta.label)}" width="15" height="15" loading="lazy" draggable="false">`;
   }
 
   function replaceTraitStatIconsInHtml(renderedHtml) {
@@ -1654,6 +1656,8 @@
       txt = txt.replace(/Hồi\s+Năng\s+Lượng|Mana\s+Regen/gi, () => renderTftStatIconHtml("manaregen"));
       txt = txt.replace(/Năng\s+Lượng|\bMana\b/gi, () => renderTftStatIconHtml("mana"));
       txt = txt.replace(/Lá\s+[Cc]hắn|\bShield\b/g, () => renderTftStatIconHtml("shield"));
+      txt = txt.replace(/Tầm\s+Đánh\b|Attack\s+Range\b/gi, () => renderTftStatIconHtml("range"));
+      txt = txt.replace(/(\d+(?:[.,/]\d+)*%?\s+)máu\b/g, (_, num) => `${num}${renderTftStatIconHtml("hp")}`);
       txt = txt.replace(/Máu\b/g, () => renderTftStatIconHtml("hp"));
       txt = txt.replace(/(\d+\s+)Vàng\b/gi, (_, num) => `${num}${renderTftStatIconHtml("gold")}`);
       txt = txt.replace(/(sinh|nhận|rớt ra)\s+vàng\b/gi, (_, verb) => `${verb} ${renderTftStatIconHtml("gold")}`);
@@ -6294,7 +6298,7 @@
       .map((p) => p.trim())
       .filter(Boolean);
     if (!paras.length) return "";
-    const segRenderer = opts && opts.traitIcons ? renderTraitRichSegment : renderRichAugmentSegment;
+    const segRenderer = opts && (opts.statIcons || opts.traitIcons) ? renderTraitRichSegment : renderRichAugmentSegment;
     return paras
       .map((para, idx) => {
         const rendered = segRenderer(para);
@@ -6571,15 +6575,24 @@
             .map((st) => {
               const rawKey = String(st?.key || st?.token || "stat").toLowerCase();
               const cssKey = ITEM_STAT_KEY_CSS.has(rawKey) ? rawKey : "stat";
-              const glyph = ITEM_STAT_GLYPHS[cssKey] || "•";
               const valStr = String(st?.value ?? "").trim();
               const lblStr = String(st?.short || st?.label || "").trim();
+              const fullLabel = String(st?.label || st?.short || "").trim();
               if (!valStr && !lblStr) return "";
+              let iconKey = rawKey;
+              if (iconKey === "mana" && /hồi|regen/i.test(`${fullLabel} ${lblStr}`)) {
+                iconKey = "manaregen";
+              }
+              const hasRiotIcon = Boolean(TFT_STAT_ICON_META[iconKey]);
+              const iconHtml = hasRiotIcon
+                ? renderTftStatIconHtml(iconKey, "item-stat-icon")
+                : `<span class="item-stat-glyph" aria-hidden="true">${ITEM_STAT_GLYPHS[cssKey] || "•"}</span>`;
+              const titleText = fullLabel ? `${fullLabel}${valStr ? `: ${valStr}` : ""}` : valStr;
               return `
-                <span class="item-stat-chip item-stat--${escapeHtml(cssKey)}">
-                  <span class="item-stat-glyph" aria-hidden="true">${glyph}</span>
+                <span class="item-stat-chip item-stat--${escapeHtml(cssKey)}" title="${escapeHtml(titleText)}" aria-label="${escapeHtml(titleText)}">
+                  ${iconHtml}
                   ${valStr ? `<strong class="item-stat-val">${escapeHtml(valStr)}</strong>` : ""}
-                  ${lblStr ? `<span class="item-stat-label">${escapeHtml(lblStr)}</span>` : ""}
+                  ${!hasRiotIcon && lblStr ? `<span class="item-stat-label">${escapeHtml(lblStr)}</span>` : ""}
                 </span>
               `;
             })
@@ -6593,7 +6606,7 @@
       ? normalizeAugmentPlainText(item.desc_rich)
       : formatAugmentDescRichJs(rawDescVi);
     const descHtml = richSource
-      ? `<div class="item-tt-desc">${renderRichTooltipParagraphs(richSource, "item-tt-para", "item-tt-note")}</div>`
+      ? `<div class="item-tt-desc">${renderRichTooltipParagraphs(richSource, "item-tt-para", "item-tt-note", { statIcons: true })}</div>`
       : "";
 
     // Recipe bar for 2-component craftable / emblem items

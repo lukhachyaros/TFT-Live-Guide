@@ -50,6 +50,7 @@ RIOT_STAT_ICON_SPECS: dict[str, tuple[int, int, int, int]] = {
     "dura": (48, 192, 24, 24),
     "shield": (72, 264, 22, 22),
     "gold": (48, 96, 22, 20),
+    "range": (72, 72, 22, 22),
 }
 
 ALL_KINDS: tuple[str, ...] = ("champions", "traits", "items", "augments")
