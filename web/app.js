@@ -12719,7 +12719,20 @@
         units.sort((a, b) => b.items.length - a.items.length || b.cost - a.cost || b.star - a.star || a.name.localeCompare(b.name));
         const avgStar = units.length ? Math.round((starSum / units.length) * 100) / 100 : 1.0;
 
-        const computedTraits = computeActiveTraits(unitIds)
+        const unitEmblemCounts = new Map();
+        for (const u of units) {
+          for (const iid of u.items || []) {
+            const it = resolveItem(iid);
+            if (it && isEmblemItemClient(it)) {
+              const tr = resolveEmblemTraitClient(it);
+              if (tr) unitEmblemCounts.set(tr.id, (unitEmblemCounts.get(tr.id) || 0) + 1);
+            }
+          }
+        }
+        const computedTraitRows = unitEmblemCounts.size
+          ? computeTraitsWithEmblemsClient(unitIds, unitEmblemCounts)
+          : computeLocalTraits(unitIds, false);
+        const computedTraits = computedTraitRows
           .filter((t) => t.active_breakpoint != null)
           .map((t) => ({
             id: t.id,
@@ -12889,7 +12902,7 @@
         const directUrls = orderedBases.map((base) => `${base}${encodeURIComponent(mid)}.json`);
         for (const u of directUrls) {
           try {
-            const resp = await fetch(u, { headers: { Accept: "application/json" } });
+            const resp = await fetch(u);
             if (resp.ok) {
               const raw = await resp.json();
               if (raw && raw.info && Array.isArray(raw.info.participants)) {
