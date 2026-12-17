@@ -43,7 +43,7 @@ _EMBLEM_TO_TRAIT_OVERRIDES: dict[str, str] = {
 _EMBLEM_ROLE_PROFILES: dict[str, dict[str, Any]] = {
     "DA_Arcanist19": {
         "primary": ("Magic Caster", "Magic Fighter", "Magic Specialist"),
-        "secondary": ("Attack Caster", "Magic Marksman", "Magic Assassin"),
+        "secondary": ("Magic Marksman", "Magic Assassin", "Magic Tank"),
         "reason": "Chủ lực phép nhận thêm SMPT & +10 năng lượng mỗi hạ gục",
     },
     "DA_Prodigy19": {
@@ -63,12 +63,12 @@ _EMBLEM_ROLE_PROFILES: dict[str, dict[str, Any]] = {
     },
     "DA_Bodyguard19": {
         "primary": ("Attack Tank", "Magic Tank", "Attack Fighter", "Magic Fighter"),
-        "secondary": ("Attack Specialist", "Magic Specialist", "Attack Assassin"),
+        "secondary": ("Attack Specialist", "Magic Specialist"),
         "reason": "Tuyến đầu chuyển hóa Giáp/Kháng Phép thành SMCK & SMPT giao tranh",
     },
     "DA_Juggernaut19": {
-        "primary": ("Attack Fighter", "Magic Fighter", "Attack Tank", "Magic Tank"),
-        "secondary": ("Attack Assassin", "Magic Specialist"),
+        "primary": ("Attack Tank", "Magic Tank", "Attack Fighter", "Magic Fighter"),
+        "secondary": ("Magic Specialist", "Attack Specialist"),
         "reason": "Tuyến đầu Không Thể Cản Phá + khuếch đại sát thương theo Máu tối đa",
     },
     "DA_Frontman19": {
@@ -83,7 +83,7 @@ _EMBLEM_ROLE_PROFILES: dict[str, dict[str, Any]] = {
     },
     "DA_Renegade19": {
         "primary": ("Attack Assassin", "Attack Marksman", "Attack Caster", "Magic Assassin"),
-        "secondary": ("Attack Fighter", "Magic Caster"),
+        "secondary": ("Attack Fighter", "Magic Caster", "Magic Fighter"),
         "reason": "Chủ lực chí mạng tận dụng +40% sát thương chí mạng Ngoại Đạo",
     },
     "DA_Swiftstriker19": {
@@ -93,7 +93,7 @@ _EMBLEM_ROLE_PROFILES: dict[str, dict[str, Any]] = {
     },
     "DA_Hitmaker19": {
         "primary": ("Attack Marksman", "Attack Caster", "Magic Marksman"),
-        "secondary": ("Magic Caster", "Attack Fighter"),
+        "secondary": ("Magic Caster", "Hybrid Specialist", "Attack Specialist"),
         "reason": "Xạ thủ/chủ lực tuyến sau tận dụng tối đa sát thương Hitmaker",
     },
     "DA_Choreographer19": {
@@ -152,6 +152,61 @@ _EMBLEM_ROLE_PROFILES: dict[str, dict[str, Any]] = {
         "reason": "Chủ lực tận dụng chỉ số cộng thêm toàn diện từ mốc Jazz",
     },
 }
+
+# Set 19 reliable frontline & flex tank priorities (aligned with Patch 19.2 meta KB).
+_TOP_FLEX_TANKS: set[str] = {
+    "DA_Rell19",
+    "DA_DrMundo19",
+    "DA_Garen19",
+    "DA_Alistar19",
+    "DA_KSante19",
+    "DA_Amumu19",
+    "DA_Thresh19",
+    "DA_Leona19",
+    "DA_Yorick19",
+    "DA_Zac19",
+    "DA_Wukong19",
+    "DA_Braum19",
+    "DA_Swain19",
+    "DA_Ekko19",
+}
+
+# Durable melee bruisers that support a frontline but NEVER replace true tanks.
+_BRUISER_FRONTLINE_IDS: set[str] = {
+    "DA_Vi19",
+    "DA_Mordekaiser19",
+    "DA_LeeSin19",
+    "DA_NunuWillump19",
+    "DA_Yone19",
+    "DA_Yasuo19",
+    "DA_Jax19",
+    "DA_Smeech19",
+    "DA_BaronNashor19",
+}
+
+# Primary Set 19 defensive frontline traits.
+_TANK_TRAIT_IDS: set[str] = {
+    "DA_Bodyguard19",
+    "DA_Juggernaut19",
+    "DA_Frontman19",
+}
+
+# Set 19 S-tier fallback BiS items when a champion lacks direct meta item votes.
+_SET19_TANK_FALLBACK_ITEMS: tuple[str, ...] = (
+    "DA_GargoyleStoneplate",
+    "DA_SpiritVisage",
+    "DA_Crownguard",
+)
+_SET19_AD_FALLBACK_ITEMS: tuple[str, ...] = (
+    "DA_InfinityEdge",
+    "DA_LastWhisper",
+    "DA_SpearOfShojin",
+)
+_SET19_AP_FALLBACK_ITEMS: tuple[str, ...] = (
+    "DA_BlueBuff",
+    "DA_JeweledGauntlet",
+    "DA_SpearOfShojin",
+)
 
 _TIER_BASE_RANK: dict[str, float] = {
     "S+": 1.0,
@@ -300,16 +355,43 @@ def _highest_reachable_bp(trait: Trait, pool_size: int, emblem_count: int, board
     return best
 
 
+def _is_true_tank(champ: Champion) -> bool:
+    """True frontline tank (only champions with Tank role — never squishy melee carries)."""
+    return "tank" in (champ.role or "").lower()
+
+
+def _is_bruiser_frontline(champ: Champion) -> bool:
+    """Durable melee fighter/specialist that supports a frontline without replacing true tanks."""
+    return not _is_true_tank(champ) and champ.id in _BRUISER_FRONTLINE_IDS
+
+
 def _is_tank_or_frontline(champ: Champion) -> bool:
+    """Strict true-tank predicate retained for compatibility."""
+    return _is_true_tank(champ)
+
+
+def _is_true_carry(champ: Champion) -> bool:
+    """Damage-dealing carry/fighter/caster/marksman/assassin/specialist (never a pure tank)."""
+    if _is_true_tank(champ):
+        return False
     role = (champ.role or "").lower()
-    if "tank" in role:
-        return True
-    return champ.range <= 1 and ("fighter" in role or "specialist" in role)
+    return any(tok in role for tok in ("marksman", "caster", "assassin", "fighter", "specialist"))
 
 
 def _is_carry_unit(champ: Champion) -> bool:
-    role = (champ.role or "").lower()
-    return any(tok in role for tok in ("marksman", "caster", "assassin", "fighter"))
+    return _is_true_carry(champ)
+
+
+def _role_quotas(board_level: int) -> tuple[int, int, int, int, int]:
+    """Return (min_tanks, ideal_tanks, max_tanks, min_carries, ideal_carries) for board_level."""
+    lvl = max(4, int(board_level or 8))
+    if lvl <= 6:
+        return (2, 2, 4, 2, 3)
+    if lvl == 7:
+        return (2, 3, 4, 2, 3)
+    if lvl == 8:
+        return (2, 3, 5, 2, 4)
+    return (3, 4, 5, 2, 4)
 
 
 def _champion_power_score(champ: Champion, meta_freq: Counter[str]) -> float:
@@ -318,22 +400,33 @@ def _champion_power_score(champ: Champion, meta_freq: Counter[str]) -> float:
     # 7-cost units (Baron Nashor, Sona, Rakan, Smeech) are conditional unlockables;
     # prefer reliable 3-5 cost units unless all native units are needed for max cap.
     if champ.cost >= 7:
-        cost_pts -= 4.0
+        cost_pts -= 12.0
     freq_bonus = min(14.0, meta_freq.get(champ.id, 0) * 0.9)
     return cost_pts + freq_bonus
 
 
-def _emblem_holder_affinity(champ: Champion, trait_id: str) -> tuple[float, str]:
-    """Score how well a non-native champion utilizes a specific Set 19 emblem."""
+def _emblem_holder_affinity(champ: Champion, trait_id: str, trait_name: str = "") -> tuple[float, str]:
+    """Score how well a non-native champion utilizes a specific Set 19 emblem with honest rationale."""
     profile = _EMBLEM_ROLE_PROFILES.get(trait_id)
     role = champ.role or ""
+    label = trait_name or trait_id
     if profile:
         if role in profile["primary"]:
-            return 28.0, profile["reason"]
+            # For tank traits (Bodyguard/Juggernaut/Frontman), prefer true tanks/bruisers over squishy melee carries
+            if trait_id in _TANK_TRAIT_IDS and not _is_true_tank(champ) and not _is_bruiser_frontline(champ):
+                return 14.0, f"Đấu sĩ cận chiến cầm Ấn {label} gia tăng chống chịu và giữ mốc hệ"
+            return 30.0, profile["reason"]
         if role in profile["secondary"]:
-            return 16.0, profile["reason"]
-        return 7.0, profile["reason"]
-    return 12.0, "Tướng chủ chốt cầm ấn giúp đạt mốc tộc/hệ mục tiêu"
+            return 18.0, profile["reason"]
+        if _is_true_tank(champ):
+            return (
+                3.0,
+                f"Tướng chống chịu cầm Ấn {label} giữ mốc tộc/hệ, nhường đủ 3 trang bị sát thương cho chủ lực",
+            )
+        return 3.0, f"Tướng chủ chốt cầm Ấn {label} hoàn thiện mốc tộc/hệ mục tiêu"
+    if _is_true_tank(champ):
+        return 10.0, f"Tướng chống chịu cầm Ấn {label} kích hoạt mốc tộc/hệ mục tiêu"
+    return 12.0, f"Tướng chủ chốt cầm Ấn {label} hoàn thiện mốc tộc/hệ mục tiêu"
 
 
 def _compute_traits_with_emblems(
@@ -405,6 +498,8 @@ def _assign_emblems_to_board(
       - Champion cannot hold two identical copies of the same emblem.
       - Champion holds at most 3 emblems (preferring 1 emblem per unit so carry
         item slots stay open).
+      - On-role affinity strongly dominates raw unit cost so ranged emblems stay on
+        ranged carries and tank emblems stay on tanks/bruisers.
     Returns (assignments, placed_count).
     """
     core_set = core_item_champs or set()
@@ -430,6 +525,8 @@ def _assign_emblems_to_board(
         best_champ: Champion | None = None
         best_score = -1e9
         best_reason = ""
+        trait_obj = catalog.traits.get(emb.trait_id)
+        t_label = (trait_obj.name_vi or trait_obj.name) if trait_obj else emb.trait_name
 
         for champ in valid_champs:
             if emb.trait_id in champ.traits:
@@ -440,24 +537,34 @@ def _assign_emblems_to_board(
             if any(existing.trait_id == emb.trait_id for existing in current_embs):
                 continue
 
-            affinity, reason = _emblem_holder_affinity(champ, emb.trait_id)
-            power = _champion_power_score(champ, freq) * 0.55
+            affinity, reason = _emblem_holder_affinity(champ, emb.trait_id, t_label)
+            power = _champion_power_score(champ, freq) * 0.40
+
+            # Tank emblems strongly prefer True Tanks & Bruisers over squishy backliners
+            role_fit_bonus = 0.0
+            if emb.trait_id in _TANK_TRAIT_IDS:
+                if _is_true_tank(champ):
+                    role_fit_bonus = 14.0
+                elif _is_bruiser_frontline(champ):
+                    role_fit_bonus = 6.0
+                else:
+                    role_fit_bonus = -14.0
 
             # Prefer giving carry emblems to carries and tank emblems to frontline/secondary units
-            is_core_carry = champ.id in core_set
+            is_core_unit = champ.id in core_set
             core_bonus = 0.0
-            if is_core_carry:
+            if is_core_unit:
                 if affinity >= 25.0:
-                    core_bonus = 8.0
+                    core_bonus = 7.0
                 else:
-                    # Don't clog main carry item slots with off-role defensive/utility emblems
-                    core_bonus = -10.0
+                    # Don't clog main carry/tank item slots with off-role emblems
+                    core_bonus = -12.0
             elif champ.cost >= 4:
-                core_bonus = 6.0
+                core_bonus = 4.0
 
             # Spread emblems across different champions before stacking 2+ on one unit
-            stack_penalty = len(current_embs) * 18.0
-            score = affinity + power + core_bonus - stack_penalty
+            stack_penalty = len(current_embs) * 20.0
+            score = (affinity * 1.40) + power + role_fit_bonus + core_bonus - stack_penalty
             if score > best_score:
                 best_score = score
                 best_champ = champ
@@ -576,11 +683,14 @@ def _build_core_items_for_board(
     bis_map: dict[str, list[str]],
     catalog: CatalogProtocol,
 ) -> dict[str, list[str]]:
-    """Attach emblem(s) + proven Patch 19.2 BIS items to top carries & main tank."""
+    """Attach emblem(s) + proven Patch 19.2 BIS items to top carries & main tank(s)."""
     holder_map = {h.champion_id: list(h.emblem_ids) for h in holders}
     champs = [catalog.champions[cid] for cid in champ_ids if cid in catalog.champions]
-    carries = sorted([c for c in champs if _is_carry_unit(c)], key=lambda c: (-c.cost, c.name))
-    tanks = sorted([c for c in champs if _is_tank_or_frontline(c)], key=lambda c: (-c.cost, c.name))
+    carries = sorted([c for c in champs if _is_true_carry(c)], key=lambda c: (-c.cost, c.name))
+    tanks = sorted(
+        [c for c in champs if _is_true_tank(c)],
+        key=lambda c: (0 if c.id in _TOP_FLEX_TANKS else 1, -c.cost, c.name),
+    )
 
     core: dict[str, list[str]] = {}
     featured: list[str] = []
@@ -595,12 +705,29 @@ def _build_core_items_for_board(
             featured.append(h.champion_id)
 
     for cid in featured:
+        champ = catalog.champions.get(cid)
         items: list[str] = list(holder_map.get(cid, []))
         for iid in bis_map.get(cid, []):
             if len(items) >= 3:
                 break
             if iid not in items:
                 items.append(iid)
+        # Fill missing BiS slots for featured main tank / carry with Set 19 S-tier fallback items
+        if champ is not None and len(items) < 3 and (
+            (tanks and cid == tanks[0].id) or (carries and cid == carries[0].id)
+        ):
+            role_low = (champ.role or "").lower()
+            if _is_true_tank(champ):
+                fallbacks = _SET19_TANK_FALLBACK_ITEMS
+            elif "magic" in role_low:
+                fallbacks = _SET19_AP_FALLBACK_ITEMS
+            else:
+                fallbacks = _SET19_AD_FALLBACK_ITEMS
+            for fid in fallbacks:
+                if len(items) >= 3:
+                    break
+                if fid in catalog.items and fid not in items:
+                    items.append(fid)
         if items:
             core[cid] = items[:3]
     return core
@@ -683,7 +810,7 @@ def _pick_best_native_units(
     exclude: set[str] | None = None,
     prefer_traits: set[str] | None = None,
 ) -> list[str]:
-    """Select the strongest native champions for a trait while dropping weak 1-cost bots."""
+    """Select the strongest native champions for a trait while preserving native tanks & carries."""
     if count_needed <= 0:
         return []
     excl = exclude or set()
@@ -698,16 +825,39 @@ def _pick_best_native_units(
         score = _champion_power_score(c, meta_freq)
         shared_pref = sum(1 for t in c.traits if t in pref and t != trait_id)
         score += shared_pref * 24.0
+        if _is_true_tank(c) and c.id in _TOP_FLEX_TANKS:
+            score += 8.0
         return score
 
     pool.sort(key=lambda c: (-_unit_rank(c), -c.cost, c.name))
-    chosen = pool[:count_needed]
+    chosen = list(pool[:count_needed])
+    chosen_ids = {c.id for c in chosen}
 
-    # Ensure frontline presence if a tank exists in the pool and wasn't picked
-    if chosen and not any(_is_tank_or_frontline(c) for c in chosen):
-        remaining_tanks = [c for c in pool[count_needed:] if _is_tank_or_frontline(c)]
-        if remaining_tanks:
-            chosen[-1] = remaining_tanks[0]
+    # Preserve native true tank presence (up to 2 when available in the trait's pool)
+    pool_tanks = [c for c in pool if _is_true_tank(c)]
+    target_native_tanks = min(len(pool_tanks), 2 if count_needed >= 4 else 1)
+    while sum(1 for c in chosen if _is_true_tank(c)) < target_native_tanks:
+        next_tank = next((t for t in pool_tanks if t.id not in chosen_ids), None)
+        if next_tank is None:
+            break
+        # Replace lowest-ranked non-tank in chosen
+        replace_idx = None
+        for idx in range(len(chosen) - 1, -1, -1):
+            if not _is_true_tank(chosen[idx]):
+                replace_idx = idx
+                break
+        if replace_idx is None:
+            break
+        chosen_ids.discard(chosen[replace_idx].id)
+        chosen[replace_idx] = next_tank
+        chosen_ids.add(next_tank.id)
+
+    # Likewise preserve at least 1 native carry if the trait pool has carries
+    pool_carries = [c for c in pool if _is_true_carry(c)]
+    if chosen and pool_carries and not any(_is_true_carry(c) for c in chosen):
+        next_carry = next((c for c in pool_carries if c.id not in chosen_ids), None)
+        if next_carry is not None:
+            chosen[-1] = next_carry
 
     return [c.id for c in chosen]
 
@@ -720,21 +870,28 @@ def _pick_focused_non_native_holders(
     meta_freq: Counter[str],
     preferred_partner_trait: str | None = None,
 ) -> list[str]:
-    """Fill remaining slots with cohesive, high-impact units (no random multi-trait flex)."""
+    """Fill remaining slots with cohesive, role-balanced tanks & carries (never all-DPS or all-tank)."""
     if slots_to_fill <= 0:
         return []
     chosen = list(current_ids)
     chosen_set = set(chosen)
+    total_level = len(current_ids) + slots_to_fill
+    min_tanks, ideal_tanks, max_tanks, min_carries, ideal_carries = _role_quotas(total_level)
 
-    for _ in range(slots_to_fill):
-        # Count current secondary traits on board to complete tight, clean breakpoints
+    for step_idx in range(slots_to_fill):
+        remaining_slots = slots_to_fill - step_idx
         board_trait_counts: Counter[str] = Counter()
         for cid in chosen:
             for tid in catalog.champions[cid].traits:
                 board_trait_counts[tid] += 1
 
-        front_count = sum(1 for cid in chosen if _is_tank_or_frontline(catalog.champions[cid]))
-        carry_count = sum(1 for cid in chosen if _is_carry_unit(catalog.champions[cid]))
+        true_tanks = sum(1 for cid in chosen if _is_true_tank(catalog.champions[cid]))
+        true_carries = sum(1 for cid in chosen if _is_true_carry(catalog.champions[cid]))
+
+        need_min_tanks = max(0, min_tanks - true_tanks)
+        need_ideal_tanks = max(0, ideal_tanks - true_tanks)
+        need_min_carries = max(0, min_carries - true_carries)
+        need_ideal_carries = max(0, ideal_carries - true_carries)
 
         # Identify which emblem traits still urgently need non-native holders
         urgent_traits: list[str] = []
@@ -742,6 +899,23 @@ def _pick_focused_non_native_holders(
             current_non_native = sum(1 for cid in chosen if tid not in catalog.champions[cid].traits)
             if current_non_native < e_cnt:
                 urgent_traits.append(tid)
+
+        # Check if any offensive emblem currently lacks an on-role non-native holder on the board
+        needs_on_role_carry_holder = False
+        for tid in required_holder_traits:
+            if tid in _TANK_TRAIT_IDS:
+                continue
+            has_good_holder = any(
+                tid not in catalog.champions[cid].traits
+                and _emblem_holder_affinity(catalog.champions[cid], tid)[0] >= 18.0
+                for cid in chosen
+            )
+            if not has_good_holder:
+                needs_on_role_carry_holder = True
+                break
+
+        must_pick_tank = remaining_slots <= need_min_tanks
+        must_pick_carry = (not must_pick_tank) and (remaining_slots <= need_min_carries)
 
         best_cid: str | None = None
         best_score = -1e9
@@ -757,6 +931,10 @@ def _pick_focused_non_native_holders(
             if urgent_traits and any(tid in champ.traits for tid in urgent_traits):
                 continue
 
+            is_tank = _is_true_tank(champ)
+            is_carry = _is_true_carry(champ)
+            is_bruiser = _is_bruiser_frontline(champ)
+
             score = _champion_power_score(champ, meta_freq)
 
             # High bonus for strong emblem holder affinity on traits needing holders
@@ -765,16 +943,17 @@ def _pick_focused_non_native_holders(
                 if tid not in champ.traits:
                     aff, _ = _emblem_holder_affinity(champ, tid)
                     emblem_fit = max(emblem_fit, aff)
-            score += emblem_fit * 1.15
+            # Only reward emblem fit strongly when we aren't urgently short on true tanks
+            score += emblem_fit * (0.45 if must_pick_tank else 1.05)
 
             # Focus on completing existing board traits (depth, NOT splashing 1/2 dead traits!)
             synergy_bonus = 0.0
+            tank_trait_completed = False
             for tid in champ.traits:
                 if tid == preferred_partner_trait:
-                    synergy_bonus += 26.0
+                    synergy_bonus += 24.0
                 trait = catalog.traits.get(tid)
-                if trait is None or len(trait.breakpoints) <= 1 and (trait.breakpoints == [1]):
-                    # Unique 5-cost traits are fine on 5-costs, tiny neutral bonus
+                if trait is None or (len(trait.breakpoints) <= 1 and trait.breakpoints == [1]):
                     synergy_bonus += 3.0 if champ.cost >= 5 else 0.0
                     continue
                 cur = board_trait_counts.get(tid, 0)
@@ -783,17 +962,79 @@ def _pick_focused_non_native_holders(
                 old_bp = _active_breakpoint(trait.breakpoints, cur)
                 new_bp = _active_breakpoint(trait.breakpoints, cur + 1)
                 if new_bp is not None and (old_bp is None or new_bp > old_bp):
-                    # Completing a real breakpoint of an already-present trait!
                     synergy_bonus += 24.0 + (new_bp * 2.5)
+                    if tid in _TANK_TRAIT_IDS:
+                        tank_trait_completed = True
                 elif cur >= 1:
                     synergy_bonus += 6.0
             score += synergy_bonus
 
-            # Balance frontline vs backline carry
-            if front_count < 2 and _is_tank_or_frontline(champ):
-                score += 18.0
-            elif carry_count < 2 and _is_carry_unit(champ) and champ.cost >= 4:
-                score += 18.0
+            # Strict Tank / Carry role balancing
+            if must_pick_tank:
+                if is_tank:
+                    score += 200.0
+                    if champ.id in _TOP_FLEX_TANKS:
+                        score += 18.0
+                    if champ.id == "DA_Shyvana19" and true_tanks == 0:
+                        score -= 14.0
+                    if tank_trait_completed:
+                        score += 24.0
+                else:
+                    score -= 150.0
+            elif must_pick_carry:
+                if is_carry:
+                    score += 200.0
+                    if champ.cost >= 4:
+                        score += 16.0
+                else:
+                    score -= 150.0
+            else:
+                if need_min_tanks > 0:
+                    # Still below minimum tank floor -> prioritize true tanks decisively
+                    if is_tank:
+                        score += 110.0
+                        if champ.id in _TOP_FLEX_TANKS:
+                            score += 16.0
+                        if champ.id == "DA_Shyvana19" and true_tanks == 0:
+                            score -= 14.0
+                        if tank_trait_completed:
+                            score += 22.0
+                    else:
+                        score -= 35.0
+                elif need_min_carries > 0:
+                    # Below minimum carry floor -> prioritize strong damage carries
+                    if is_carry:
+                        score += 110.0
+                        if champ.cost >= 4:
+                            score += 14.0
+                    else:
+                        score -= 35.0
+                elif (
+                    remaining_slots == 1
+                    and needs_on_role_carry_holder
+                    and true_tanks >= min_tanks
+                    and is_carry
+                    and emblem_fit >= 18.0
+                ):
+                    # Already hit min true tanks; use the final slot for an on-role carry holder
+                    score += 62.0 + (12.0 if is_bruiser else 0.0)
+                elif need_ideal_tanks > 0:
+                    # Aim for ideal_tanks (e.g. 3 tanks at Lv.8) while still leaving room for 1 on-role carry holder
+                    if is_tank:
+                        score += 64.0
+                        if champ.id in _TOP_FLEX_TANKS:
+                            score += 14.0
+                        if tank_trait_completed:
+                            score += 20.0
+                    elif is_bruiser and emblem_fit >= 18.0:
+                        score += 16.0
+                elif need_ideal_carries > 0:
+                    if is_carry and champ.cost >= 3:
+                        score += 46.0
+                elif true_tanks >= max_tanks and is_tank:
+                    # Prevent bloated 6+ tank boards unless emblem trait itself is a tank trait
+                    if not any(tid in _TANK_TRAIT_IDS for tid in required_holder_traits):
+                        score -= 38.0
 
             if score > best_score:
                 best_score = score
@@ -805,6 +1046,169 @@ def _pick_focused_non_native_holders(
         chosen_set.add(best_cid)
 
     return chosen[len(current_ids) :]
+
+
+def _rebalance_board_roles(
+    champ_ids: list[str],
+    emblem_trait_counts: Counter[str],
+    target_level: int,
+    catalog: CatalogProtocol,
+    meta_freq: Counter[str],
+    protected_ids: set[str] | None = None,
+    enforce_ideal_tanks: bool = False,
+) -> list[str]:
+    """Guarantee a playable tank/carry balance without breaking valid emblem holder capacity."""
+    board = list(dict.fromkeys(cid for cid in champ_ids if cid in catalog.champions))
+    if len(board) < 4:
+        return board
+
+    min_tanks, ideal_tanks, _, min_carries, _ = _role_quotas(max(target_level, len(board)))
+    desired_tanks = ideal_tanks if enforce_ideal_tanks else min_tanks
+    prot = protected_ids or set()
+    emblem_tids = set(emblem_trait_counts.keys())
+
+    def _holders_valid(cand_board: list[str]) -> bool:
+        for tid, e_cnt in emblem_trait_counts.items():
+            req = min(e_cnt, len(cand_board))
+            non_native = sum(1 for x in cand_board if tid not in catalog.champions[x].traits)
+            if non_native < req:
+                return False
+        return True
+
+    def _emblem_bp_value(cand_board: list[str]) -> tuple[int, int]:
+        active_cnt = 0
+        bp_sum = 0
+        for tid, e_cnt in emblem_trait_counts.items():
+            tr = catalog.traits.get(tid)
+            if tr is None:
+                continue
+            native = sum(1 for x in cand_board if tid in catalog.champions[x].traits)
+            non_native = len(cand_board) - native
+            tot = native + min(e_cnt, non_native)
+            bp = _active_breakpoint(tr.breakpoints, tot)
+            if bp is not None:
+                active_cnt += 1
+                bp_sum += bp
+        return active_cnt, bp_sum
+
+    def _unit_synergy_on_board(cand: Champion, rest_board: list[str]) -> float:
+        t_counts: Counter[str] = Counter()
+        for cid in rest_board:
+            for tid in catalog.champions[cid].traits:
+                t_counts[tid] += 1
+        score = _champion_power_score(cand, meta_freq)
+        if _is_true_tank(cand):
+            if cand.id in _TOP_FLEX_TANKS:
+                score += 18.0
+            if cand.id == "DA_Shyvana19" and not any(_is_true_tank(catalog.champions[x]) for x in rest_board):
+                score -= 14.0
+        for tid in cand.traits:
+            tr = catalog.traits.get(tid)
+            if tr is None:
+                continue
+            if tid in emblem_tids:
+                score += 22.0
+            cur = t_counts.get(tid, 0)
+            if cur == 0:
+                continue
+            old_bp = _active_breakpoint(tr.breakpoints, cur)
+            new_bp = _active_breakpoint(tr.breakpoints, cur + 1)
+            if new_bp is not None and (old_bp is None or new_bp > old_bp):
+                score += 28.0 + (18.0 if tid in _TANK_TRAIT_IDS else 0.0)
+            else:
+                score += 7.0
+        return score
+
+    # 1) Ensure enough true tanks
+    while sum(1 for cid in board if _is_true_tank(catalog.champions[cid])) < desired_tanks:
+        cur_tanks = sum(1 for cid in board if _is_true_tank(catalog.champions[cid]))
+        cur_bp_val = _emblem_bp_value(board)
+        strict_no_bp_loss = cur_tanks >= min_tanks
+
+        droppable = [cid for cid in board if not _is_true_tank(catalog.champions[cid])]
+        if not droppable:
+            break
+        # Prefer dropping non-protected units first
+        non_prot_drop = [cid for cid in droppable if cid not in prot]
+        if non_prot_drop:
+            droppable = non_prot_drop
+
+        board_set = set(board)
+        tank_pool = [
+            c
+            for c in catalog.champions.values()
+            if _is_true_tank(c) and c.cost < 7 and c.id not in board_set
+        ]
+
+        best_swap: tuple[str, str] | None = None
+        best_key: tuple[int, int, float] | None = None
+
+        for drop_cid in droppable:
+            rest = [x for x in board if x != drop_cid]
+            drop_power = _champion_power_score(catalog.champions[drop_cid], meta_freq)
+            for tank in tank_pool:
+                cand_board = rest + [tank.id]
+                if not _holders_valid(cand_board):
+                    continue
+                new_bp = _emblem_bp_value(cand_board)
+                if strict_no_bp_loss and new_bp < cur_bp_val:
+                    continue
+                syn = _unit_synergy_on_board(tank, rest) - (drop_power * 0.45)
+                key = (new_bp[0], new_bp[1], syn)
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best_swap = (drop_cid, tank.id)
+
+        if best_swap is None:
+            break
+        drop_cid, add_cid = best_swap
+        board[board.index(drop_cid)] = add_cid
+
+    # 2) Ensure enough true carries (e.g. pure 6-Bodyguard / 6-Frontman boards still need real damage!)
+    while sum(1 for cid in board if _is_true_carry(catalog.champions[cid])) < min_carries:
+        cur_bp_val = _emblem_bp_value(board)
+        droppable = [cid for cid in board if _is_true_tank(catalog.champions[cid])]
+        if not droppable:
+            break
+        non_prot_drop = [cid for cid in droppable if cid not in prot]
+        if non_prot_drop:
+            droppable = non_prot_drop
+
+        board_set = set(board)
+        carry_pool = [
+            c
+            for c in catalog.champions.values()
+            if _is_true_carry(c) and 3 <= c.cost < 7 and c.id not in board_set
+        ]
+
+        best_swap = None
+        best_key = None
+        for drop_cid in droppable:
+            rest = [x for x in board if x != drop_cid]
+            drop_power = _champion_power_score(catalog.champions[drop_cid], meta_freq)
+            for carry in carry_pool:
+                cand_board = rest + [carry.id]
+                if not _holders_valid(cand_board):
+                    continue
+                new_bp = _emblem_bp_value(cand_board)
+                if new_bp[0] == 0 and cur_bp_val[0] > 0:
+                    continue
+                aff_best = max(
+                    (_emblem_holder_affinity(carry, tid)[0] for tid in emblem_tids if tid not in carry.traits),
+                    default=0.0,
+                )
+                syn = _unit_synergy_on_board(carry, rest) + aff_best * 0.8 - (drop_power * 0.45)
+                key = (new_bp[0], new_bp[1], syn)
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best_swap = (drop_cid, carry.id)
+
+        if best_swap is None:
+            break
+        drop_cid, add_cid = best_swap
+        board[board.index(drop_cid)] = add_cid
+
+    return board
 
 
 def _score_emblem_recommendation(
@@ -819,7 +1223,7 @@ def _score_emblem_recommendation(
     meta_comp: Comp | None = None,
     swaps_count: int = 0,
 ) -> tuple[float, str]:
-    """Compute 0..100 fit score and effective tier without rewarding wide flex bloat."""
+    """Compute 0..100 fit score and effective tier rewarding depth AND real tank/carry balance."""
     # 1. Breakpoint power & upgrade (max 38 pts)
     bp_pts = 0.0
     if progress_list:
@@ -838,7 +1242,6 @@ def _score_emblem_recommendation(
                 elif prog.active_breakpoint >= 4:
                     t_score += 6.0
             per_trait_scores.append(min(38.0, t_score))
-        # Weight highest-achieved emblem trait slightly more when 3-5 mixed emblems are given
         per_trait_scores.sort(reverse=True)
         bp_pts = sum(per_trait_scores) / len(per_trait_scores)
         if any(p.is_prismatic for p in progress_list):
@@ -846,12 +1249,24 @@ def _score_emblem_recommendation(
         elif any(p.is_max for p in progress_list):
             bp_pts = min(38.0, bp_pts + 3.0)
 
-    # 2. Emblem utilization & holder quality (max 24 pts)
+    # 2. Emblem utilization & holder quality (cost + on-role affinity, max 24 pts)
     util_ratio = placed_emblems / max(1, total_emblems)
     holder_quality = 0.0
     if holders:
         avg_cost = sum(min(h.cost, 5) for h in holders) / len(holders)
-        holder_quality = min(8.0, (avg_cost / 5.0) * 8.0)
+        aff_vals: list[float] = []
+        for h in holders:
+            ch = catalog.champions.get(h.champion_id)
+            if ch is None:
+                continue
+            for eid in h.emblem_ids:
+                item = catalog.items.get(eid)
+                tr = resolve_emblem_trait(item, catalog) if item is not None else None
+                if tr is not None:
+                    aff_score, _ = _emblem_holder_affinity(ch, tr.id, tr.name_vi or tr.name)
+                    aff_vals.append(min(1.0, aff_score / 30.0))
+        avg_aff = (sum(aff_vals) / len(aff_vals)) if aff_vals else 0.7
+        holder_quality = min(8.0, (avg_cost / 5.0) * 4.5 + avg_aff * 3.5)
     util_pts = 16.0 * util_ratio + holder_quality
 
     # 3. Focused synergy purity — rewards depth & cohesion, NOT wide multi-trait flex (max 15 pts)
@@ -867,16 +1282,39 @@ def _score_emblem_recommendation(
     elif max_depth >= 3:
         purity_pts += 5.0
 
-    # Prefer focused boards (1-4 core multi-unit traits) over scattered 6+ shallow flex traits
+    # Prefer focused boards (1-5 core multi-unit traits) over scattered 6+ shallow flex traits
     if 1 <= len(active_multi) <= 4:
         purity_pts += 5.0
     elif len(active_multi) == 5:
-        purity_pts += 3.0
+        purity_pts += 3.5
     else:
         purity_pts += 1.0
     purity_pts = min(15.0, purity_pts)
 
-    # 4. Meta strength or board unit quality (max 23 pts)
+    # 4. Real Tank / Carry balance evaluation (applies to BOTH synthesized & meta boards)
+    champs = [catalog.champions[cid] for cid in champ_ids if cid in catalog.champions]
+    true_tanks = sum(1 for c in champs if _is_true_tank(c))
+    bruisers = sum(1 for c in champs if _is_bruiser_frontline(c))
+    true_carries = sum(1 for c in champs if _is_true_carry(c))
+    has_active_tank_trait = any(
+        t.id in _TANK_TRAIT_IDS and t.active_breakpoint is not None for t in traits_after
+    )
+
+    balance_delta = 0.0
+    if true_tanks == 0:
+        balance_delta = -18.0 if bruisers >= 2 else -28.0
+    elif true_carries == 0:
+        balance_delta = -28.0
+    elif true_tanks == 1 and len(champs) >= 7:
+        balance_delta = -4.5 if bruisers >= 1 else -11.0
+    elif true_carries == 1 and len(champs) >= 7:
+        balance_delta = -10.0
+    elif true_tanks >= 3 and true_carries >= 2:
+        balance_delta = 4.5 + (1.5 if has_active_tank_trait else 0.0)
+    elif true_tanks >= 2 and true_carries >= 2:
+        balance_delta = 2.0 + (1.5 if (has_active_tank_trait or bruisers >= 1) else 0.0)
+
+    # 5. Meta strength or board unit quality (max 23 pts)
     if meta_comp is not None:
         tier_norm = _TIER_BASE_RANK.get(meta_comp.tier.upper(), 0.55)
         avg_norm = max(0.0, min(1.0, (5.8 - meta_comp.avg_placement) / 2.2))
@@ -884,12 +1322,8 @@ def _score_emblem_recommendation(
         if swaps_count == 0 and any(p.upgraded for p in progress_list):
             meta_pts = min(23.0, meta_pts + 2.0)
     else:
-        # Synthesized focused board: score by unit cost curve & frontline/carry balance
-        champs = [catalog.champions[cid] for cid in champ_ids if cid in catalog.champions]
         avg_cost = sum(min(c.cost, 5) for c in champs) / max(1, len(champs))
-        has_front = any(_is_tank_or_frontline(c) for c in champs)
-        has_carry = any(_is_carry_unit(c) for c in champs)
-        meta_pts = min(21.0, 9.0 + avg_cost * 2.5 + (2.5 if has_front else 0.0) + (2.5 if has_carry else 0.0))
+        meta_pts = min(20.0, 8.5 + avg_cost * 2.5)
 
     # Mode preference weighting
     if focus_mode == "vertical":
@@ -904,7 +1338,7 @@ def _score_emblem_recommendation(
         else:
             meta_pts *= 0.88
 
-    total = round(min(99.5, max(1.0, bp_pts + util_pts + purity_pts + meta_pts)), 1)
+    total = round(min(99.5, max(1.0, bp_pts + util_pts + purity_pts + meta_pts + balance_delta)), 1)
 
     if any(p.is_prismatic for p in progress_list) and total >= 82.0:
         eff_tier = "S+"
@@ -916,6 +1350,14 @@ def _score_emblem_recommendation(
         eff_tier = "B"
     else:
         eff_tier = "C"
+
+    # Hard tier caps: an all-DPS (0 tank) or all-tank (0 carry) board can NEVER earn S+/S/A
+    if true_tanks == 0 or true_carries == 0:
+        if eff_tier in {"S+", "S", "A"}:
+            eff_tier = "B" if total >= 54.0 else "C"
+    elif true_tanks == 1 and bruisers == 0 and len(champs) >= 7 and meta_comp is None:
+        if eff_tier in {"S+", "S"}:
+            eff_tier = "A"
 
     return total, eff_tier
 
@@ -969,6 +1411,21 @@ def _build_synthesized_focused_comps(
         )
 
         reasons: list[str] = list(extra_reasons)
+        tank_names = [
+            catalog.champions[cid].name
+            for cid in unique_ids
+            if _is_true_tank(catalog.champions[cid])
+        ]
+        carry_names = [
+            catalog.champions[cid].name
+            for cid in unique_ids
+            if _is_true_carry(catalog.champions[cid])
+        ]
+        if len(tank_names) >= 2 and len(carry_names) >= 2:
+            reasons.insert(
+                0,
+                f"Cân bằng công/thủ: {len(tank_names)} Tank tuyến trước ({', '.join(tank_names[:3])}) che chắn cho {len(carry_names)} chủ lực sát thương",
+            )
         for prog in progress:
             if prog.is_prismatic:
                 reasons.append(f"Chạm mốc tối thượng {prog.active_breakpoint} {prog.trait_name} (chỉ mở khóa hoặc tối ưu nhờ Ấn)")
@@ -1059,20 +1516,32 @@ def _build_synthesized_focused_comps(
             meta_freq,
             preferred_partner_trait=primary_partner,
         )
-        board_1 = native_ids + holders_and_support
+        board_1 = _rebalance_board_roles(
+            native_ids + holders_and_support,
+            emblem_trait_counts,
+            target_level,
+            catalog,
+            meta_freq,
+            enforce_ideal_tanks=True,
+        )
+        actual_bp_1 = _active_breakpoint(
+            trait.breakpoints,
+            sum(1 for cid in board_1 if tid in catalog.champions[cid].traits)
+            + min(e_cnt, sum(1 for cid in board_1 if tid not in catalog.champions[cid].traits)),
+        ) or best_bp
 
-        dropped_count = max(0, min(pool_sz, best_bp) - len(native_ids))
+        dropped_count = max(0, min(pool_sz, actual_bp_1) - sum(1 for cid in board_1 if tid in catalog.champions[cid].traits))
         extra_1: list[str] = []
         if dropped_count > 0:
             extra_1.append(
-                f"Bỏ {dropped_count} tướng {t_name} giá thấp, thay bằng tướng 4–5 vàng cầm Ấn vẫn giữ đủ mốc {best_bp} {t_name}"
+                f"Bỏ {dropped_count} tướng {t_name} giá thấp, thay bằng tướng 4–5 vàng cầm Ấn vẫn giữ đủ mốc {actual_bp_1} {t_name}"
             )
-        if e_cnt > best_bp:
+        if e_cnt > actual_bp_1:
             extra_1.append(
-                f"Sở hữu {e_cnt}× Ấn {t_name} vượt mốc tối đa ({best_bp}), mở khóa đội hình toàn tướng chủ lực 4–5 vàng"
+                f"Sở hữu {e_cnt}× Ấn {t_name} vượt mốc tối đa ({actual_bp_1}), kết hợp dàn Tank + Chủ lực 4–5 vàng cực mạnh"
             )
 
-        is_prism_now = best_bp >= 10 or best_bp > pool_sz
+        is_prism_now = actual_bp_1 >= 10 or actual_bp_1 > pool_sz
         strat_type = "prismatic" if is_prism_now else "vertical"
         strat_label = "Mốc Kim Cương" if is_prism_now else "Thuần Hệ Tối Đa"
         partner_suffix = ""
@@ -1085,7 +1554,7 @@ def _build_synthesized_focused_comps(
 
         rec_1 = _finalize_synth(
             rec_id=f"synth-vertical-{_slugify(t_name)}-{e_cnt}e-lv{target_level}",
-            name=f"{best_bp} {t_name} Thuần Hệ{partner_suffix}",
+            name=f"{actual_bp_1} {t_name} Thuần Hệ{partner_suffix}",
             strategy_type=strat_type,
             strategy_label=strat_label,
             champ_ids=board_1,
@@ -1107,15 +1576,27 @@ def _build_synthesized_focused_comps(
                 meta_freq,
                 preferred_partner_trait=alt_partner,
             )
-            board_2 = native_ids + alt_fill
+            board_2 = _rebalance_board_roles(
+                native_ids + alt_fill,
+                emblem_trait_counts,
+                target_level,
+                catalog,
+                meta_freq,
+                enforce_ideal_tanks=True,
+            )
             if set(board_2) != set(board_1):
                 alt_tr = catalog.traits[alt_partner]
                 alt_cnt = sum(1 for cid in board_2 if alt_partner in catalog.champions[cid].traits)
                 alt_bp = _active_breakpoint(alt_tr.breakpoints, alt_cnt)
+                actual_bp_2 = _active_breakpoint(
+                    trait.breakpoints,
+                    sum(1 for cid in board_2 if tid in catalog.champions[cid].traits)
+                    + min(e_cnt, sum(1 for cid in board_2 if tid not in catalog.champions[cid].traits)),
+                ) or best_bp
                 alt_name = (
-                    f"{best_bp} {t_name} · {alt_bp} {alt_tr.name_vi or alt_tr.name}"
+                    f"{actual_bp_2} {t_name} · {alt_bp} {alt_tr.name_vi or alt_tr.name}"
                     if alt_bp
-                    else f"{best_bp} {t_name} · Khung {alt_tr.name_vi or alt_tr.name}"
+                    else f"{actual_bp_2} {t_name} · Khung {alt_tr.name_vi or alt_tr.name}"
                 )
                 rec_2 = _finalize_synth(
                     rec_id=f"synth-vertical-alt-{_slugify(t_name)}-{_slugify(alt_tr.name)}-{e_cnt}e-lv{target_level}",
@@ -1125,7 +1606,7 @@ def _build_synthesized_focused_comps(
                     champ_ids=board_2,
                     board_level=target_level,
                     extra_reasons=[
-                        f"Xoay quanh 2 trục chính {t_name} + {alt_tr.name_vi or alt_tr.name} gọn gàng, tối đa hóa sức mạnh tướng 4–5 vàng"
+                        f"Xoay quanh 2 trục chính {t_name} + {alt_tr.name_vi or alt_tr.name} gọn gàng, đầy đủ dàn chống chịu và chủ lực"
                     ],
                     playstyle=f"Trọng tâm Cấp {target_level}",
                 )
@@ -1145,7 +1626,14 @@ def _build_synthesized_focused_comps(
                 meta_freq,
                 preferred_partner_trait=primary_partner,
             )
-            chase_board = chase_native + chase_fill
+            chase_board = _rebalance_board_roles(
+                chase_native + chase_fill,
+                emblem_trait_counts,
+                10,
+                catalog,
+                meta_freq,
+                enforce_ideal_tanks=False,
+            )
             rec_chase = _finalize_synth(
                 rec_id=f"synth-prismatic-{_slugify(t_name)}-{max_lv10_bp}-{e_cnt}e",
                 name=f"{max_lv10_bp} {t_name} Kim Cương (Cấp 10)",
@@ -1164,14 +1652,21 @@ def _build_synthesized_focused_comps(
         return results
 
     # Case B: Multiple distinct emblem traits (any number of emblems across >=2 traits)
-    # Build focused multi-emblem cores anchored by bridge champions (no random flex!)
+    # Build focused, role-balanced multi-emblem cores (guaranteed Tank frontline + Carry backline!)
     distinct_set = set(ordered_traits)
-    # Generate up to 2 orientations: primary = trait 0 vertical max + others, secondary = trait 1 vertical max + others
-    anchor_orders: list[list[str]] = [ordered_traits]
-    if len(ordered_traits) >= 2:
-        anchor_orders.append([ordered_traits[1], ordered_traits[0]] + ordered_traits[2:])
+    min_tanks_q, ideal_tanks_q, _, min_carries_q, _ = _role_quotas(target_level)
 
-    for idx_orient, trait_order in enumerate(anchor_orders):
+    # Generate balanced orientations:
+    # - Orientation 0: primary = trait 0, reserving ideal_tanks (e.g. 3 true tanks at Lv.8)
+    # - Orientation 1: primary = trait 1, reserving min_tanks (e.g. 2 true tanks at Lv.8 for deeper dual breakpoints)
+    # - Orientation 2: primary = trait 0, reserving min_tanks (if ideal_tanks > min_tanks, explores deeper primary + 2 tanks)
+    plan_specs: list[tuple[list[str], int]] = [(ordered_traits, ideal_tanks_q)]
+    if len(ordered_traits) >= 2:
+        plan_specs.append(([ordered_traits[1], ordered_traits[0]] + ordered_traits[2:], min_tanks_q))
+    if ideal_tanks_q > min_tanks_q:
+        plan_specs.append((ordered_traits, min_tanks_q))
+
+    for idx_orient, (trait_order, reserve_tanks) in enumerate(plan_specs):
         primary_tid = trait_order[0]
         primary_trait = catalog.traits.get(primary_tid)
         if primary_trait is None:
@@ -1180,7 +1675,26 @@ def _build_synthesized_focused_comps(
         chosen: list[str] = []
         chosen_set: set[str] = set()
 
-        # Step 1: Anchor bridge champions that natively share 2+ of the selected emblem traits!
+        def _can_add_balanced(cid: str, current: list[str]) -> bool:
+            cand_board = current + [cid]
+            rem_slots = target_level - len(cand_board)
+            # 1) Never starve required non-native emblem holders
+            for tid, e_cnt in emblem_trait_counts.items():
+                non_native_now = sum(1 for x in cand_board if tid not in catalog.champions[x].traits)
+                required_holders = min(e_cnt, target_level)
+                if non_native_now + rem_slots < required_holders:
+                    return False
+            # 2) Never let carries consume reserved true-tank slots (or tanks starve carries)
+            cand_champ = catalog.champions[cid]
+            tanks_now = sum(1 for x in cand_board if _is_true_tank(catalog.champions[x]))
+            carries_now = sum(1 for x in cand_board if _is_true_carry(catalog.champions[x]))
+            if not _is_true_tank(cand_champ) and tanks_now + rem_slots < reserve_tanks:
+                return False
+            if not _is_true_carry(cand_champ) and carries_now + rem_slots < min_carries_q:
+                return False
+            return True
+
+        # Step 1: Anchor bridge champions that natively share 2+ of the selected emblem traits
         bridges = [
             c
             for c in catalog.champions.values()
@@ -1189,29 +1703,21 @@ def _build_synthesized_focused_comps(
         bridges.sort(
             key=lambda c: (
                 -sum(1 for t in c.traits if t in distinct_set),
+                0 if _is_true_tank(c) else 1,
                 0 if primary_tid in c.traits else 1,
                 -_champion_power_score(c, meta_freq),
             )
         )
 
-        def _can_add_without_starving_holders(cid: str, current: list[str]) -> bool:
-            cand_board = current + [cid]
-            rem_slots = target_level - len(cand_board)
-            for tid, e_cnt in emblem_trait_counts.items():
-                non_native_now = sum(1 for x in cand_board if tid not in catalog.champions[x].traits)
-                required_holders = min(e_cnt, target_level)
-                if non_native_now + rem_slots < required_holders:
-                    return False
-            return True
-
         for bchamp in bridges:
             if len(chosen) >= target_level:
                 break
-            if _can_add_without_starving_holders(bchamp.id, chosen):
+            if _can_add_balanced(bchamp.id, chosen):
                 chosen.append(bchamp.id)
                 chosen_set.add(bchamp.id)
 
         # Step 2: Push primary emblem trait to highest clean breakpoint, then secondary emblem traits
+        # while always preserving reserved Tank & Carry slots!
         for tid_idx, tid in enumerate(trait_order):
             tr = catalog.traits.get(tid)
             if tr is None:
@@ -1221,24 +1727,36 @@ def _build_synthesized_focused_comps(
             bps = _practical_breakpoints(tr, pool_sz, e_cnt, max_slots=target_level)
             cur_native = sum(1 for cid in chosen if tid in catalog.champions[cid].traits)
             cur_total = cur_native + e_cnt
+            cur_tanks = sum(1 for cid in chosen if _is_true_tank(catalog.champions[cid]))
+            tank_slots_still_needed = max(0, reserve_tanks - cur_tanks)
 
-            # Primary trait pushes toward top reachable breakpoint; secondary traits aim for clean active bp
             if tid_idx == 0:
-                # Leave room so secondary emblem traits can at least hit their first breakpoint
-                reserve = sum(
-                    max(0, (min(catalog.traits[ot].breakpoints) if catalog.traits[ot].breakpoints else 2) - emblem_trait_counts[ot] - sum(1 for cid in chosen if ot in catalog.champions[cid].traits))
+                reserve_sec = sum(
+                    max(
+                        0,
+                        (min(catalog.traits[ot].breakpoints) if catalog.traits[ot].breakpoints else 2)
+                        - emblem_trait_counts[ot]
+                        - sum(1 for cid in chosen if ot in catalog.champions[cid].traits),
+                    )
                     for ot in trait_order[1:]
                     if ot in catalog.traits
                 )
-                avail_for_primary = max(0, target_level - len(chosen) - min(reserve, max(0, target_level - len(chosen) - 2)))
+                # Account for both secondary emblem traits AND reserved frontline tank slots
+                non_tank_budget = max(
+                    0,
+                    target_level - len(chosen) - tank_slots_still_needed - min(reserve_sec, max(0, target_level - len(chosen) - tank_slots_still_needed - 1)),
+                )
+                pool_has_tanks = sum(1 for c in pool_by_trait.get(tid, []) if _is_true_tank(c) and c.id not in chosen_set)
+                avail_for_primary = non_tank_budget + min(pool_has_tanks, tank_slots_still_needed)
                 target_bp = _highest_reachable_bp(tr, pool_sz, e_cnt, min(target_level, cur_native + avail_for_primary + e_cnt))
             else:
-                # Aim for next achievable breakpoint above current count, or at least minimum bp
                 min_bp = bps[0] if bps else 2
                 target_bp = min_bp
                 if cur_total >= min_bp:
+                    pool_has_tanks = sum(1 for c in pool_by_trait.get(tid, []) if _is_true_tank(c) and c.id not in chosen_set)
+                    eff_free = max(0, target_level - len(chosen) - max(0, tank_slots_still_needed - pool_has_tanks))
                     for bp in bps:
-                        if bp <= cur_total + max(0, target_level - len(chosen)) and bp <= 4:
+                        if bp <= cur_total + eff_free and bp <= 4:
                             target_bp = bp
 
             need = max(0, target_bp - cur_total)
@@ -1247,7 +1765,7 @@ def _build_synthesized_focused_comps(
 
             candidates = _pick_best_native_units(
                 tid,
-                min(need + 3, pool_sz),
+                min(need + 4, pool_sz),
                 catalog,
                 meta_freq,
                 exclude=chosen_set,
@@ -1257,12 +1775,12 @@ def _build_synthesized_focused_comps(
             for cid in candidates:
                 if added >= need or len(chosen) >= target_level:
                     break
-                if _can_add_without_starving_holders(cid, chosen):
+                if _can_add_balanced(cid, chosen):
                     chosen.append(cid)
                     chosen_set.add(cid)
                     added += 1
 
-        # Step 3: Fill any remaining slots up to target_level cleanly (prioritizing holders & trait completions)
+        # Step 3: Fill remaining slots up to target_level cleanly (prioritizing Tanks + trait synergies + holders)
         rem = max(0, target_level - len(chosen))
         if rem > 0:
             filler = _pick_focused_non_native_holders(
@@ -1274,6 +1792,16 @@ def _build_synthesized_focused_comps(
                 preferred_partner_trait=trait_order[1] if len(trait_order) > 1 else None,
             )
             chosen.extend(filler)
+
+        # Step 4: Deterministic role-balance safeguard
+        chosen = _rebalance_board_roles(
+            chosen,
+            emblem_trait_counts,
+            target_level,
+            catalog,
+            meta_freq,
+            enforce_ideal_tanks=(reserve_tanks >= ideal_tanks_q),
+        )
 
         # Build concise title showing active breakpoints of selected emblem traits
         title_parts: list[str] = []
@@ -1356,6 +1884,11 @@ def _adapt_meta_comps_for_emblems(
                 comp_core_items[cid] = resolved_items
         core_set = set(comp_core_items.keys())
 
+        orig_tanks = sum(1 for cid in comp_champs if _is_true_tank(catalog.champions[cid]))
+        orig_carries = sum(1 for cid in comp_champs if _is_true_carry(catalog.champions[cid]))
+        min_keep_tanks = min(2, orig_tanks)
+        min_keep_carries = min(2, orig_carries)
+
         # Compute base trait counts on this meta comp
         base_trait_counts: Counter[str] = Counter()
         for cid in comp_champs:
@@ -1388,6 +1921,21 @@ def _adapt_meta_comps_for_emblems(
         strategy_type = "meta_upgrade"
         strategy_label = "Nâng Cấp Bài Meta"
 
+        def _safe_to_cut_role(cid: str, incoming_cid: str | None = None) -> bool:
+            ch = catalog.champions[cid]
+            inc = catalog.champions[incoming_cid] if incoming_cid and incoming_cid in catalog.champions else None
+            if _is_true_tank(ch):
+                tanks_now = sum(1 for x in adapted_champs if _is_true_tank(catalog.champions[x]))
+                tanks_after = tanks_now - 1 + (1 if (inc and _is_true_tank(inc)) else 0)
+                if tanks_after < min_keep_tanks:
+                    return False
+            if _is_true_carry(ch):
+                carries_now = sum(1 for x in adapted_champs if _is_true_carry(catalog.champions[x]))
+                carries_after = carries_now - 1 + (1 if (inc and _is_true_carry(inc)) else 0)
+                if carries_after < min_keep_carries:
+                    return False
+            return True
+
         # 1) Check if an emblem trait is already at/above max breakpoint -> Cut weak 1-2 cost trait-bot & upgrade!
         for tid, e_cnt in emblem_trait_counts.most_common():
             tr = catalog.traits.get(tid)
@@ -1414,7 +1962,7 @@ def _adapt_meta_comps_for_emblems(
                     for cid in to_cut:
                         adapted_champs.remove(cid)
                         cut_ids.append(cid)
-                    # Add high-value non-native upgrade units (4-5 cost) to hold emblem & boost cap
+                    # Add high-value non-native upgrade units (4-5 cost) while maintaining tank/carry quotas
                     replacements = _pick_focused_non_native_holders(
                         adapted_champs,
                         len(to_cut),
@@ -1458,12 +2006,12 @@ def _adapt_meta_comps_for_emblems(
                                     f"Thêm {catalog.champions[add_cid].name} (Cấp {target_level}) kết hợp Ấn để bứt lên mốc {nxt} {tr.name_vi or tr.name}"
                                 )
                             else:
-                                # Find lowest-value non-core filler unit not belonging to emblem traits
                                 fillers = [
                                     cid
                                     for cid in adapted_champs
                                     if cid not in core_set
                                     and not any(t in emblem_tids for t in catalog.champions[cid].traits)
+                                    and _safe_to_cut_role(cid, add_cid)
                                 ]
                                 fillers.sort(key=lambda cid: (catalog.champions[cid].cost, meta_freq.get(cid, 0)))
                                 if fillers:
@@ -1481,7 +2029,6 @@ def _adapt_meta_comps_for_emblems(
             non_native_now = sum(1 for cid in adapted_champs if tid not in catalog.champions[cid].traits)
             if non_native_now < e_cnt:
                 shortfall = e_cnt - non_native_now
-                # Swap weakest non-core native units for non-native holders
                 natives = [
                     cid
                     for cid in adapted_champs
@@ -1502,13 +2049,19 @@ def _adapt_meta_comps_for_emblems(
                     adapted_champs.append(nh)
                     add_ids.append(nh)
 
-        # Trim if board exceeds target_level by dropping weakest non-core non-emblem-holder filler
+        # Trim if board exceeds target_level by dropping weakest non-core filler while preserving frontline tanks
         while len(adapted_champs) > target_level:
             drop_cands = [
                 cid
                 for cid in adapted_champs
-                if cid not in core_set and cid not in add_ids
+                if cid not in core_set and cid not in add_ids and _safe_to_cut_role(cid)
             ]
+            if not drop_cands:
+                drop_cands = [
+                    cid
+                    for cid in adapted_champs
+                    if cid not in core_set and cid not in add_ids
+                ]
             if not drop_cands:
                 break
             drop_cands.sort(
@@ -1518,6 +2071,20 @@ def _adapt_meta_comps_for_emblems(
                 )
             )
             adapted_champs.remove(drop_cands[0])
+
+        # Protect tank/carry balance if swaps accidentally broke minimums
+        cur_tanks_meta = sum(1 for cid in adapted_champs if _is_true_tank(catalog.champions[cid]))
+        cur_carries_meta = sum(1 for cid in adapted_champs if _is_true_carry(catalog.champions[cid]))
+        if cur_tanks_meta < min_keep_tanks or cur_carries_meta < min_keep_carries:
+            adapted_champs = _rebalance_board_roles(
+                adapted_champs,
+                emblem_trait_counts,
+                max(target_level, len(adapted_champs)),
+                catalog,
+                meta_freq,
+                protected_ids=core_set,
+                enforce_ideal_tanks=False,
+            )
 
         traits_after = _compute_traits_with_emblems(adapted_champs, emblem_trait_counts, catalog)
         progress = _build_trait_progress(adapted_champs, emblem_trait_counts, catalog, target_level)
@@ -1671,7 +2238,7 @@ def _deduplicate_recommendations(
             if not cand_set or not ex_set:
                 continue
             overlap = len(cand_set & ex_set) / max(len(cand_set), len(ex_set))
-            if overlap >= 0.88 and cand.target_level == existing.target_level:
+            if overlap >= 0.85 and cand.target_level == existing.target_level:
                 is_dup = True
                 break
         if not is_dup:

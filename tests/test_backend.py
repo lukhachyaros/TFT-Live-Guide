@@ -2371,6 +2371,106 @@ class EmblemAdvisorTests(unittest.TestCase):
             self.assertEqual(active_by_id["DA_Manager19"]["count"], 4)
             self.assertEqual(active_by_id["DA_Manager19"]["active_breakpoint"], 4)
 
+    def test_emblem_advisor_enforces_tank_and_carry_balance(self) -> None:
+        """Every recommended emblem comp must balance true frontline tanks and damage carries."""
+        from app.emblem_advisor import (
+            _build_trait_progress,
+            _compute_traits_with_emblems,
+            _score_emblem_recommendation,
+            list_emblem_infos,
+            resolve_emblem_ref,
+        )
+        from collections import Counter
+
+        application = create_app()
+        with TestClient(application) as client:
+            champs = client.get("/api/champions").json()
+            role_by_id = {c["id"]: (c.get("role") or "").lower() for c in champs}
+
+            balance_scenarios = [
+                # Exact user-reported offensive 3-emblem combo (previously produced 0 tanks / 8 carries!)
+                (["DA_Hitmaker19_Emblem", "DA_Renegade19_Emblem", "DA_TrueDamage19_Emblem"], 8),
+                (["DA_Hitmaker19_Emblem", "DA_Renegade19_Emblem", "DA_TrueDamage19_Emblem"], 7),
+                # Single offensive traits with 0 native tanks
+                (["DA_Hitmaker19_Emblem"], 8),
+                (["DA_Renegade19_Emblem"], 8),
+                (["DA_Swiftstriker19_Emblem"], 8),
+                (["DA_Mosher19_Emblem"], 8),
+                (["DA_TrueDamage19_Emblem"], 8),
+                # Multi-offensive combos
+                (["DA_Hitmaker19_Emblem", "DA_Swiftstriker19_Emblem"], 8),
+                # Pure tank emblems must still retain real carries
+                (["DA_Bodyguard19_Emblem"], 8),
+                (["DA_Bodyguard19_Emblem"] * 5, 8),
+                (["DA_Juggernaut19_Emblem"] * 3, 8),
+            ]
+
+            for emb_ids, lvl in balance_scenarios:
+                resp = client.post(
+                    "/api/emblem-advisor",
+                    json={"emblems": emb_ids, "target_level": lvl, "focus_mode": "optimal", "max_results": 5},
+                )
+                self.assertEqual(resp.status_code, 200, f"Balance test {emb_ids} failed: {resp.text}")
+                recs = resp.json()["results"]
+                self.assertGreaterEqual(len(recs), 1)
+                for rec in recs:
+                    tanks = [cid for cid in rec["champions"] if "tank" in role_by_id.get(cid, "")]
+                    carries = [cid for cid in rec["champions"] if "tank" not in role_by_id.get(cid, "")]
+                    self.assertGreaterEqual(
+                        len(tanks),
+                        2,
+                        f"Unbalanced frontline (<2 true tanks) for {emb_ids} -> {rec['name']}: {rec['champions']}",
+                    )
+                    self.assertGreaterEqual(
+                        len(carries),
+                        2,
+                        f"Unbalanced damage (<2 carries) for {emb_ids} -> {rec['name']}: {rec['champions']}",
+                    )
+                    # Never describe a melee fighter/assassin/tank as a backline marksman
+                    for holder in rec["emblem_holders"]:
+                        h_role = role_by_id.get(holder["champion_id"], "")
+                        if any(tok in h_role for tok in ("tank", "fighter", "assassin")):
+                            self.assertNotIn(
+                                "Xạ thủ/chủ lực tuyến sau",
+                                holder.get("reason", ""),
+                                f"Misleading Hitmaker reason on melee/tank {holder}",
+                            )
+
+        # Direct scoring safeguard: 0-tank glass-cannon board can NEVER earn S+/S/A
+        catalog = load_static_snapshot(Settings.from_env().snapshot_dir / "static_set19.json", env="live")
+        all_embs = list_emblem_infos(catalog)
+        sel = [
+            resolve_emblem_ref(ref, all_embs)
+            for ref in ("DA_Hitmaker19_Emblem", "DA_Renegade19_Emblem", "DA_TrueDamage19_Emblem")
+        ]
+        sel_valid = [e for e in sel if e is not None]
+        emb_counts = Counter(e.trait_id for e in sel_valid)
+        glass_cannon = [
+            "DA_Senna19",
+            "DA_Qiyana19",
+            "DA_MissFortune19",
+            "DA_Jinx19",
+            "DA_Pyke19",
+            "DA_Graves19",
+            "DA_Aurora19",
+            "DA_Gwen19",
+        ]
+        traits_gc = _compute_traits_with_emblems(glass_cannon, emb_counts, catalog)
+        prog_gc = _build_trait_progress(glass_cannon, emb_counts, catalog, 8)
+        score_gc, tier_gc = _score_emblem_recommendation(
+            progress_list=prog_gc,
+            traits_after=traits_gc,
+            placed_emblems=3,
+            total_emblems=3,
+            holders=[],
+            champ_ids=glass_cannon,
+            catalog=catalog,
+            focus_mode="optimal",
+            meta_comp=None,
+        )
+        self.assertNotIn(tier_gc, {"S+", "S", "A"}, f"0-tank board must be capped at B/C, got {tier_gc} ({score_gc})")
+        self.assertLess(score_gc, 70.0)
+
 
 class TeamPlannerCodeTests(unittest.TestCase):
     """Verify official Riot Set 19 Team Planner v2 codes (02 + 10x3hex + TFTSet19)."""

@@ -9505,7 +9505,7 @@
   const EMBLEM_ROLE_PROFILES = {
     DA_Arcanist19: {
       primary: ["Magic Caster", "Magic Fighter", "Magic Specialist"],
-      secondary: ["Attack Caster", "Magic Marksman", "Magic Assassin"],
+      secondary: ["Magic Marksman", "Magic Assassin", "Magic Tank"],
       reason: "Chủ lực phép nhận thêm SMPT & +10 năng lượng mỗi hạ gục",
     },
     DA_Prodigy19: {
@@ -9525,12 +9525,12 @@
     },
     DA_Bodyguard19: {
       primary: ["Attack Tank", "Magic Tank", "Attack Fighter", "Magic Fighter"],
-      secondary: ["Attack Specialist", "Magic Specialist", "Attack Assassin"],
+      secondary: ["Attack Specialist", "Magic Specialist"],
       reason: "Tuyến đầu chuyển hóa Giáp/Kháng Phép thành SMCK & SMPT giao tranh",
     },
     DA_Juggernaut19: {
-      primary: ["Attack Fighter", "Magic Fighter", "Attack Tank", "Magic Tank"],
-      secondary: ["Attack Assassin", "Magic Specialist"],
+      primary: ["Attack Tank", "Magic Tank", "Attack Fighter", "Magic Fighter"],
+      secondary: ["Magic Specialist", "Attack Specialist"],
       reason: "Tuyến đầu Không Thể Cản Phá + khuếch đại sát thương theo Máu tối đa",
     },
     DA_Frontman19: {
@@ -9545,7 +9545,7 @@
     },
     DA_Renegade19: {
       primary: ["Attack Assassin", "Attack Marksman", "Attack Caster", "Magic Assassin"],
-      secondary: ["Attack Fighter", "Magic Caster"],
+      secondary: ["Attack Fighter", "Magic Caster", "Magic Fighter"],
       reason: "Chủ lực chí mạng tận dụng +40% sát thương chí mạng Ngoại Đạo",
     },
     DA_Swiftstriker19: {
@@ -9555,7 +9555,7 @@
     },
     DA_Hitmaker19: {
       primary: ["Attack Marksman", "Attack Caster", "Magic Marksman"],
-      secondary: ["Magic Caster", "Attack Fighter"],
+      secondary: ["Magic Caster", "Hybrid Specialist", "Attack Specialist"],
       reason: "Xạ thủ/chủ lực tuyến sau tận dụng tối đa sát thương Hitmaker",
     },
     DA_Choreographer19: {
@@ -9614,6 +9614,37 @@
       reason: "Chủ lực tận dụng chỉ số cộng thêm toàn diện từ mốc Jazz",
     },
   };
+  const TOP_FLEX_TANKS_CLIENT = new Set([
+    "DA_Rell19",
+    "DA_DrMundo19",
+    "DA_Garen19",
+    "DA_Alistar19",
+    "DA_KSante19",
+    "DA_Amumu19",
+    "DA_Thresh19",
+    "DA_Leona19",
+    "DA_Yorick19",
+    "DA_Zac19",
+    "DA_Wukong19",
+    "DA_Braum19",
+    "DA_Swain19",
+    "DA_Ekko19",
+  ]);
+  const BRUISER_FRONTLINE_IDS_CLIENT = new Set([
+    "DA_Vi19",
+    "DA_Mordekaiser19",
+    "DA_LeeSin19",
+    "DA_NunuWillump19",
+    "DA_Yone19",
+    "DA_Yasuo19",
+    "DA_Jax19",
+    "DA_Smeech19",
+    "DA_BaronNashor19",
+  ]);
+  const TANK_TRAIT_IDS_CLIENT = new Set(["DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"]);
+  const SET19_TANK_FALLBACK_ITEMS = ["DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Crownguard"];
+  const SET19_AD_FALLBACK_ITEMS = ["DA_InfinityEdge", "DA_LastWhisper", "DA_SpearOfShojin"];
+  const SET19_AP_FALLBACK_ITEMS = ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_SpearOfShojin"];
   const TIER_BASE_RANK = { "S+": 1.0, S: 0.92, A: 0.78, B: 0.62, C: 0.45 };
 
   function isEmblemItemClient(item) {
@@ -9760,33 +9791,73 @@
     return best;
   }
 
+  function isTrueTankClient(champ) {
+    return String(champ?.role || "").toLowerCase().includes("tank");
+  }
+
+  function isBruiserFrontlineClient(champ) {
+    return !isTrueTankClient(champ) && BRUISER_FRONTLINE_IDS_CLIENT.has(champ?.id);
+  }
+
   function isFrontlineClient(champ) {
+    return isTrueTankClient(champ);
+  }
+
+  function isTrueCarryClient(champ) {
+    if (isTrueTankClient(champ)) return false;
     const role = String(champ?.role || "").toLowerCase();
-    if (role.includes("tank")) return true;
-    return (Number(champ?.range) || 1) <= 1 && (role.includes("fighter") || role.includes("specialist"));
+    return (
+      role.includes("marksman") ||
+      role.includes("caster") ||
+      role.includes("assassin") ||
+      role.includes("fighter") ||
+      role.includes("specialist")
+    );
   }
 
   function isCarryClient(champ) {
-    const role = String(champ?.role || "").toLowerCase();
-    return role.includes("marksman") || role.includes("caster") || role.includes("assassin") || role.includes("fighter");
+    return isTrueCarryClient(champ);
+  }
+
+  function roleQuotasClient(boardLevel) {
+    const lvl = Math.max(4, Number(boardLevel) || 8);
+    if (lvl <= 6) return { minTanks: 2, idealTanks: 2, maxTanks: 4, minCarries: 2, idealCarries: 3 };
+    if (lvl === 7) return { minTanks: 2, idealTanks: 3, maxTanks: 4, minCarries: 2, idealCarries: 3 };
+    if (lvl === 8) return { minTanks: 2, idealTanks: 3, maxTanks: 5, minCarries: 2, idealCarries: 4 };
+    return { minTanks: 3, idealTanks: 4, maxTanks: 5, minCarries: 2, idealCarries: 4 };
   }
 
   function champPowerClient(champ, metaFreq) {
-    const costMap = { 1: 12, 2: 20, 3: 32, 4: 50, 5: 62, 7: 22 };
+    const costMap = { 1: 12, 2: 20, 3: 32, 4: 50, 5: 62, 7: 14 };
     const base = costMap[champ?.cost] ?? 25;
     const freqBonus = Math.min(14, (metaFreq.get(champ?.id) || 0) * 0.9);
     return base + freqBonus;
   }
 
-  function holderAffinityClient(champ, traitId) {
+  function holderAffinityClient(champ, traitId, traitName = "") {
     const prof = EMBLEM_ROLE_PROFILES[traitId];
     const role = champ?.role || "";
+    const label = traitName || (state.traitById.has(traitId) ? traitDisplayName(state.traitById.get(traitId)) : traitId);
     if (prof) {
-      if (prof.primary.includes(role)) return { score: 28, reason: prof.reason };
-      if (prof.secondary.includes(role)) return { score: 16, reason: prof.reason };
-      return { score: 7, reason: prof.reason };
+      if (prof.primary.includes(role)) {
+        if (TANK_TRAIT_IDS_CLIENT.has(traitId) && !isTrueTankClient(champ) && !isBruiserFrontlineClient(champ)) {
+          return { score: 14, reason: `Đấu sĩ cận chiến cầm Ấn ${label} gia tăng chống chịu và giữ mốc hệ` };
+        }
+        return { score: 30, reason: prof.reason };
+      }
+      if (prof.secondary.includes(role)) return { score: 18, reason: prof.reason };
+      if (isTrueTankClient(champ)) {
+        return {
+          score: 3,
+          reason: `Tướng chống chịu cầm Ấn ${label} giữ mốc tộc/hệ, nhường đủ 3 trang bị sát thương cho chủ lực`,
+        };
+      }
+      return { score: 3, reason: `Tướng chủ chốt cầm Ấn ${label} hoàn thiện mốc tộc/hệ mục tiêu` };
     }
-    return { score: 12, reason: "Tướng chủ chốt cầm ấn giúp đạt mốc tộc/hệ mục tiêu" };
+    if (isTrueTankClient(champ)) {
+      return { score: 10, reason: `Tướng chống chịu cầm Ấn ${label} kích hoạt mốc tộc/hệ mục tiêu` };
+    }
+    return { score: 12, reason: `Tướng chủ chốt cầm Ấn ${label} hoàn thiện mốc tộc/hệ mục tiêu` };
   }
 
   function computeTraitsWithEmblemsClient(champIds, emblemTraitCounts) {
@@ -9843,21 +9914,29 @@
       let bestChamp = null;
       let bestScore = -1e9;
       let bestReason = "";
+      const trObj = state.traitById.get(emb.trait_id);
+      const tLabel = trObj ? traitDisplayName(trObj) : emb.trait_name || emb.trait_id;
       for (const ch of validChamps) {
         if ((ch.traits || []).includes(emb.trait_id)) continue;
         const cur = assigned.get(ch.id) || [];
         if (cur.length >= 3) continue;
         if (cur.some((x) => x.trait_id === emb.trait_id)) continue;
 
-        const aff = holderAffinityClient(ch, emb.trait_id);
-        const pwr = champPowerClient(ch, metaFreq) * 0.55;
+        const aff = holderAffinityClient(ch, emb.trait_id, tLabel);
+        const pwr = champPowerClient(ch, metaFreq) * 0.40;
+        let roleFitBonus = 0;
+        if (TANK_TRAIT_IDS_CLIENT.has(emb.trait_id)) {
+          if (isTrueTankClient(ch)) roleFitBonus = 14;
+          else if (isBruiserFrontlineClient(ch)) roleFitBonus = 6;
+          else roleFitBonus = -14;
+        }
         let coreBonus = 0;
         if (coreSet && coreSet.has(ch.id)) {
-          coreBonus = aff.score >= 25 ? 8 : -10;
+          coreBonus = aff.score >= 25 ? 7 : -12;
         } else if (ch.cost >= 4) {
-          coreBonus = 6;
+          coreBonus = 4;
         }
-        const score = aff.score + pwr + coreBonus - cur.length * 18;
+        const score = aff.score * 1.4 + pwr + roleFitBonus + coreBonus - cur.length * 20;
         if (score > bestScore) {
           bestScore = score;
           bestChamp = ch;
@@ -10060,16 +10139,46 @@
     }
 
     const utilRatio = placed / Math.max(1, totalEmblems);
-    const avgHolderCost = holders.length
-      ? holders.reduce((acc, h) => acc + Math.min(h.cost || 1, 5), 0) / holders.length
-      : 0;
-    const utilPts = 16 * utilRatio + Math.min(8, (avgHolderCost / 5) * 8);
+    let holderQuality = 0;
+    if (holders.length) {
+      const avgHolderCost = holders.reduce((acc, h) => acc + Math.min(h.cost || 1, 5), 0) / holders.length;
+      const affVals = [];
+      for (const h of holders) {
+        const ch = state.champById.get(h.champion_id);
+        if (!ch) continue;
+        for (const eid of h.emblem_ids || []) {
+          const it = state.itemById.get(eid);
+          const tr = it ? resolveEmblemTraitClient(it) : null;
+          if (tr) {
+            const aff = holderAffinityClient(ch, tr.id, traitDisplayName(tr));
+            affVals.push(Math.min(1, aff.score / 30));
+          }
+        }
+      }
+      const avgAff = affVals.length ? affVals.reduce((a, b) => a + b, 0) / affVals.length : 0.7;
+      holderQuality = Math.min(8, (avgHolderCost / 5) * 4.5 + avgAff * 3.5);
+    }
+    const utilPts = 16 * utilRatio + holderQuality;
 
     const activeMulti = traitsAfter.filter((t) => t.active_breakpoint != null && (t.breakpoints || []).length > 1);
     const maxDepth = activeMulti.reduce((m, t) => Math.max(m, t.active_breakpoint || 0), 0);
     let purityPts = maxDepth >= 7 ? 10 : maxDepth >= 5 ? 8.5 : maxDepth >= 4 ? 7 : maxDepth >= 3 ? 5 : 0;
-    purityPts += activeMulti.length >= 1 && activeMulti.length <= 4 ? 5 : activeMulti.length === 5 ? 3 : 1;
+    purityPts += activeMulti.length >= 1 && activeMulti.length <= 4 ? 5 : activeMulti.length === 5 ? 3.5 : 1;
     purityPts = Math.min(15, purityPts);
+
+    const champs = champIds.map((cid) => state.champById.get(cid)).filter(Boolean);
+    const trueTanks = champs.filter((c) => isTrueTankClient(c)).length;
+    const bruisers = champs.filter((c) => isBruiserFrontlineClient(c)).length;
+    const trueCarries = champs.filter((c) => isTrueCarryClient(c)).length;
+    const hasActiveTankTrait = traitsAfter.some((t) => TANK_TRAIT_IDS_CLIENT.has(t.id) && t.active_breakpoint != null);
+
+    let balanceDelta = 0;
+    if (trueTanks === 0) balanceDelta = bruisers >= 2 ? -18 : -28;
+    else if (trueCarries === 0) balanceDelta = -28;
+    else if (trueTanks === 1 && champs.length >= 7) balanceDelta = bruisers >= 1 ? -4.5 : -11;
+    else if (trueCarries === 1 && champs.length >= 7) balanceDelta = -10;
+    else if (trueTanks >= 3 && trueCarries >= 2) balanceDelta = 4.5 + (hasActiveTankTrait ? 1.5 : 0);
+    else if (trueTanks >= 2 && trueCarries >= 2) balanceDelta = 2.0 + (hasActiveTankTrait || bruisers >= 1 ? 1.5 : 0);
 
     let metaPts = 0;
     if (metaComp) {
@@ -10078,11 +10187,8 @@
       metaPts = 13 * tierNorm + 10 * avgNorm;
       if (swapsCount === 0 && progress.some((p) => p.upgraded)) metaPts = Math.min(23, metaPts + 2);
     } else {
-      const champs = champIds.map((cid) => state.champById.get(cid)).filter(Boolean);
       const avgCost = champs.length ? champs.reduce((a, c) => a + Math.min(c.cost || 1, 5), 0) / champs.length : 3;
-      const hasFront = champs.some((c) => isFrontlineClient(c));
-      const hasCarry = champs.some((c) => isCarryClient(c));
-      metaPts = Math.min(21, 9 + avgCost * 2.5 + (hasFront ? 2.5 : 0) + (hasCarry ? 2.5 : 0));
+      metaPts = Math.min(20, 8.5 + avgCost * 2.5);
     }
 
     if (focusMode === "vertical") {
@@ -10096,13 +10202,19 @@
       metaPts *= metaComp ? 1.25 : 0.88;
     }
 
-    const total = Math.round(Math.min(99.5, Math.max(1, bpPts + utilPts + purityPts + metaPts)) * 10) / 10;
+    const total = Math.round(Math.min(99.5, Math.max(1, bpPts + utilPts + purityPts + metaPts + balanceDelta)) * 10) / 10;
     let tier = "C";
     if (progress.some((p) => p.is_prismatic) && total >= 82) tier = "S+";
     else if (total >= 82 || (metaComp && ["S+", "S"].includes(String(metaComp.tier || "").toUpperCase()) && total >= 74)) {
       tier = "S";
     } else if (total >= 68) tier = "A";
     else if (total >= 54) tier = "B";
+
+    if (trueTanks === 0 || trueCarries === 0) {
+      if (tier === "S+" || tier === "S" || tier === "A") tier = total >= 54 ? "B" : "C";
+    } else if (trueTanks === 1 && bruisers === 0 && champs.length >= 7 && !metaComp) {
+      if (tier === "S+" || tier === "S") tier = "A";
+    }
     return { fit_score: total, tier };
   }
 
@@ -10112,16 +10224,39 @@
     pool.sort((a, b) => {
       const sa =
         champPowerClient(a, metaFreq) +
-        (a.traits || []).filter((t) => preferTraits.has(t) && t !== traitId).length * 24;
+        (a.traits || []).filter((t) => preferTraits.has(t) && t !== traitId).length * 24 +
+        (isTrueTankClient(a) && TOP_FLEX_TANKS_CLIENT.has(a.id) ? 8 : 0);
       const sb =
         champPowerClient(b, metaFreq) +
-        (b.traits || []).filter((t) => preferTraits.has(t) && t !== traitId).length * 24;
+        (b.traits || []).filter((t) => preferTraits.has(t) && t !== traitId).length * 24 +
+        (isTrueTankClient(b) && TOP_FLEX_TANKS_CLIENT.has(b.id) ? 8 : 0);
       return sb - sa || b.cost - a.cost || a.name.localeCompare(b.name);
     });
     const chosen = pool.slice(0, countNeeded);
-    if (chosen.length && !chosen.some((c) => isFrontlineClient(c))) {
-      const tank = pool.slice(countNeeded).find((c) => isFrontlineClient(c));
-      if (tank) chosen[chosen.length - 1] = tank;
+    const chosenIds = new Set(chosen.map((c) => c.id));
+
+    const poolTanks = pool.filter((c) => isTrueTankClient(c));
+    const targetNativeTanks = Math.min(poolTanks.length, countNeeded >= 4 ? 2 : 1);
+    while (chosen.filter((c) => isTrueTankClient(c)).length < targetNativeTanks) {
+      const nextTank = poolTanks.find((t) => !chosenIds.has(t.id));
+      if (!nextTank) break;
+      let repIdx = -1;
+      for (let idx = chosen.length - 1; idx >= 0; idx -= 1) {
+        if (!isTrueTankClient(chosen[idx])) {
+          repIdx = idx;
+          break;
+        }
+      }
+      if (repIdx === -1) break;
+      chosenIds.delete(chosen[repIdx].id);
+      chosen[repIdx] = nextTank;
+      chosenIds.add(nextTank.id);
+    }
+
+    const poolCarries = pool.filter((c) => isTrueCarryClient(c));
+    if (chosen.length && poolCarries.length && !chosen.some((c) => isTrueCarryClient(c))) {
+      const nextCarry = poolCarries.find((c) => !chosenIds.has(c.id));
+      if (nextCarry) chosen[chosen.length - 1] = nextCarry;
     }
     return chosen.map((c) => c.id);
   }
@@ -10130,16 +10265,24 @@
     if (slotsToFill <= 0) return [];
     const chosen = currentIds.slice();
     const chosenSet = new Set(chosen);
+    const totalLevel = currentIds.length + slotsToFill;
+    const { minTanks, idealTanks, maxTanks, minCarries, idealCarries } = roleQuotasClient(totalLevel);
 
     for (let step = 0; step < slotsToFill; step += 1) {
+      const remainingSlots = slotsToFill - step;
       const boardTraits = new Map();
       for (const cid of chosen) {
         const ch = state.champById.get(cid);
         if (!ch) continue;
         for (const tid of ch.traits || []) boardTraits.set(tid, (boardTraits.get(tid) || 0) + 1);
       }
-      const frontCount = chosen.filter((cid) => isFrontlineClient(state.champById.get(cid))).length;
-      const carryCount = chosen.filter((cid) => isCarryClient(state.champById.get(cid))).length;
+      const trueTanks = chosen.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const trueCarries = chosen.filter((cid) => isTrueCarryClient(state.champById.get(cid))).length;
+
+      const needMinTanks = Math.max(0, minTanks - trueTanks);
+      const needIdealTanks = Math.max(0, idealTanks - trueTanks);
+      const needMinCarries = Math.max(0, minCarries - trueCarries);
+      const needIdealCarries = Math.max(0, idealCarries - trueCarries);
 
       const urgent = [];
       for (const [tid, eCnt] of reqTraitCounts.entries()) {
@@ -10147,11 +10290,31 @@
         if (nonNative < eCnt) urgent.push(tid);
       }
 
+      let needsOnRoleCarryHolder = false;
+      for (const tid of reqTraitCounts.keys()) {
+        if (TANK_TRAIT_IDS_CLIENT.has(tid)) continue;
+        const hasGoodHolder = chosen.some((cid) => {
+          const ch = state.champById.get(cid);
+          return ch && !(ch.traits || []).includes(tid) && holderAffinityClient(ch, tid).score >= 18;
+        });
+        if (!hasGoodHolder) {
+          needsOnRoleCarryHolder = true;
+          break;
+        }
+      }
+
+      const mustPickTank = remainingSlots <= needMinTanks;
+      const mustPickCarry = !mustPickTank && remainingSlots <= needMinCarries;
+
       let bestCid = null;
       let bestScore = -1e9;
       for (const ch of state.champions) {
         if (chosenSet.has(ch.id) || ch.cost >= 7) continue;
         if (urgent.length && urgent.some((tid) => (ch.traits || []).includes(tid))) continue;
+
+        const isTank = isTrueTankClient(ch);
+        const isCarry = isTrueCarryClient(ch);
+        const isBruiser = isBruiserFrontlineClient(ch);
 
         let score = champPowerClient(ch, metaFreq);
         let embFit = 0;
@@ -10161,11 +10324,12 @@
             embFit = Math.max(embFit, holderAffinityClient(ch, tid).score);
           }
         }
-        score += embFit * 1.15;
+        score += embFit * (mustPickTank ? 0.45 : 1.05);
 
         let syn = 0;
+        let tankTraitCompleted = false;
         for (const tid of ch.traits || []) {
-          if (tid === preferredPartner) syn += 26;
+          if (tid === preferredPartner) syn += 24;
           const tr = state.traitById.get(tid);
           if (!tr || ((tr.breakpoints || []).length <= 1 && (tr.breakpoints || [])[0] === 1)) {
             syn += ch.cost >= 5 ? 3 : 0;
@@ -10175,13 +10339,70 @@
           if (cur === 0) continue;
           const oldBp = activeBpClient(tr.breakpoints, cur);
           const newBp = activeBpClient(tr.breakpoints, cur + 1);
-          if (newBp != null && (oldBp == null || newBp > oldBp)) syn += 24 + newBp * 2.5;
-          else syn += 6;
+          if (newBp != null && (oldBp == null || newBp > oldBp)) {
+            syn += 24 + newBp * 2.5;
+            if (TANK_TRAIT_IDS_CLIENT.has(tid)) tankTraitCompleted = true;
+          } else {
+            syn += 6;
+          }
         }
         score += syn;
 
-        if (frontCount < 2 && isFrontlineClient(ch)) score += 18;
-        else if (carryCount < 2 && isCarryClient(ch) && ch.cost >= 4) score += 18;
+        if (mustPickTank) {
+          if (isTank) {
+            score += 200;
+            if (TOP_FLEX_TANKS_CLIENT.has(ch.id)) score += 18;
+            if (ch.id === "DA_Shyvana19" && trueTanks === 0) score -= 14;
+            if (tankTraitCompleted) score += 24;
+          } else {
+            score -= 150;
+          }
+        } else if (mustPickCarry) {
+          if (isCarry) {
+            score += 200;
+            if (ch.cost >= 4) score += 16;
+          } else {
+            score -= 150;
+          }
+        } else if (needMinTanks > 0) {
+          if (isTank) {
+            score += 110;
+            if (TOP_FLEX_TANKS_CLIENT.has(ch.id)) score += 16;
+            if (ch.id === "DA_Shyvana19" && trueTanks === 0) score -= 14;
+            if (tankTraitCompleted) score += 22;
+          } else {
+            score -= 35;
+          }
+        } else if (needMinCarries > 0) {
+          if (isCarry) {
+            score += 110;
+            if (ch.cost >= 4) score += 14;
+          } else {
+            score -= 35;
+          }
+        } else if (
+          remainingSlots === 1 &&
+          needsOnRoleCarryHolder &&
+          trueTanks >= minTanks &&
+          isCarry &&
+          embFit >= 18
+        ) {
+          score += 62 + (isBruiser ? 12 : 0);
+        } else if (needIdealTanks > 0) {
+          if (isTank) {
+            score += 64;
+            if (TOP_FLEX_TANKS_CLIENT.has(ch.id)) score += 14;
+            if (tankTraitCompleted) score += 20;
+          } else if (isBruiser && embFit >= 18) {
+            score += 16;
+          }
+        } else if (needIdealCarries > 0) {
+          if (isCarry && ch.cost >= 3) score += 46;
+        } else if (trueTanks >= maxTanks && isTank) {
+          if (!Array.from(reqTraitCounts.keys()).some((tid) => TANK_TRAIT_IDS_CLIENT.has(tid))) {
+            score -= 38;
+          }
+        }
 
         if (score > bestScore) {
           bestScore = score;
@@ -10193,6 +10414,169 @@
       chosenSet.add(bestCid);
     }
     return chosen.slice(currentIds.length);
+  }
+
+  function rebalanceBoardRolesClient(
+    champIds,
+    emblemTraitCounts,
+    targetLevel,
+    metaFreq,
+    protectedIds = null,
+    enforceIdealTanks = false
+  ) {
+    const board = Array.from(new Set(champIds.filter((cid) => state.champById.has(cid))));
+    if (board.length < 4) return board;
+
+    const { minTanks, idealTanks, minCarries } = roleQuotasClient(Math.max(targetLevel, board.length));
+    const desiredTanks = enforceIdealTanks ? idealTanks : minTanks;
+    const prot = protectedIds || new Set();
+    const emblemTids = new Set(emblemTraitCounts.keys());
+
+    const holdersValid = (candBoard) => {
+      for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+        const req = Math.min(eCnt, candBoard.length);
+        const nonNative = candBoard.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+        if (nonNative < req) return false;
+      }
+      return true;
+    };
+
+    const emblemBpValue = (candBoard) => {
+      let activeCnt = 0;
+      let bpSum = 0;
+      for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+        const tr = state.traitById.get(tid);
+        if (!tr) continue;
+        const native = candBoard.filter((x) => (state.champById.get(x)?.traits || []).includes(tid)).length;
+        const tot = native + Math.min(eCnt, candBoard.length - native);
+        const bp = activeBpClient(tr.breakpoints, tot);
+        if (bp != null) {
+          activeCnt += 1;
+          bpSum += bp;
+        }
+      }
+      return [activeCnt, bpSum];
+    };
+
+    const cmpBp = (a, b) => a[0] - b[0] || a[1] - b[1];
+
+    const unitSynergyOnBoard = (cand, restBoard) => {
+      const tCounts = new Map();
+      for (const cid of restBoard) {
+        for (const tid of state.champById.get(cid)?.traits || []) {
+          tCounts.set(tid, (tCounts.get(tid) || 0) + 1);
+        }
+      }
+      let score = champPowerClient(cand, metaFreq);
+      if (isTrueTankClient(cand)) {
+        if (TOP_FLEX_TANKS_CLIENT.has(cand.id)) score += 18;
+        if (cand.id === "DA_Shyvana19" && !restBoard.some((x) => isTrueTankClient(state.champById.get(x)))) {
+          score -= 14;
+        }
+      }
+      for (const tid of cand.traits || []) {
+        const tr = state.traitById.get(tid);
+        if (!tr) continue;
+        if (emblemTids.has(tid)) score += 22;
+        const cur = tCounts.get(tid) || 0;
+        if (cur === 0) continue;
+        const oldBp = activeBpClient(tr.breakpoints, cur);
+        const newBp = activeBpClient(tr.breakpoints, cur + 1);
+        if (newBp != null && (oldBp == null || newBp > oldBp)) {
+          score += 28 + (TANK_TRAIT_IDS_CLIENT.has(tid) ? 18 : 0);
+        } else {
+          score += 7;
+        }
+      }
+      return score;
+    };
+
+    // 1) Guarantee minimum / ideal true tanks
+    while (board.filter((cid) => isTrueTankClient(state.champById.get(cid))).length < desiredTanks) {
+      const curTanks = board.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const curBpVal = emblemBpValue(board);
+      const strictNoBpLoss = curTanks >= minTanks;
+
+      let droppable = board.filter((cid) => !isTrueTankClient(state.champById.get(cid)));
+      if (!droppable.length) break;
+      const nonProtDrop = droppable.filter((cid) => !prot.has(cid));
+      if (nonProtDrop.length) droppable = nonProtDrop;
+
+      const boardSet = new Set(board);
+      const tankPool = state.champions.filter((c) => isTrueTankClient(c) && c.cost < 7 && !boardSet.has(c.id));
+
+      let bestSwap = null;
+      let bestKey = null;
+      for (const dropCid of droppable) {
+        const rest = board.filter((x) => x !== dropCid);
+        const dropPower = champPowerClient(state.champById.get(dropCid), metaFreq);
+        for (const tank of tankPool) {
+          const candBoard = rest.concat(tank.id);
+          if (!holdersValid(candBoard)) continue;
+          const newBp = emblemBpValue(candBoard);
+          if (strictNoBpLoss && cmpBp(newBp, curBpVal) < 0) continue;
+          const syn = unitSynergyOnBoard(tank, rest) - dropPower * 0.45;
+          const key = [newBp[0], newBp[1], syn];
+          if (
+            !bestKey ||
+            key[0] > bestKey[0] ||
+            (key[0] === bestKey[0] && (key[1] > bestKey[1] || (key[1] === bestKey[1] && key[2] > bestKey[2])))
+          ) {
+            bestKey = key;
+            bestSwap = [dropCid, tank.id];
+          }
+        }
+      }
+      if (!bestSwap) break;
+      board[board.indexOf(bestSwap[0])] = bestSwap[1];
+    }
+
+    // 2) Guarantee minimum true carries
+    while (board.filter((cid) => isTrueCarryClient(state.champById.get(cid))).length < minCarries) {
+      const curBpVal = emblemBpValue(board);
+      let droppable = board.filter((cid) => isTrueTankClient(state.champById.get(cid)));
+      if (!droppable.length) break;
+      const nonProtDrop = droppable.filter((cid) => !prot.has(cid));
+      if (nonProtDrop.length) droppable = nonProtDrop;
+
+      const boardSet = new Set(board);
+      const carryPool = state.champions.filter(
+        (c) => isTrueCarryClient(c) && c.cost >= 3 && c.cost < 7 && !boardSet.has(c.id)
+      );
+
+      let bestSwap = null;
+      let bestKey = null;
+      for (const dropCid of droppable) {
+        const rest = board.filter((x) => x !== dropCid);
+        const dropPower = champPowerClient(state.champById.get(dropCid), metaFreq);
+        for (const carry of carryPool) {
+          const candBoard = rest.concat(carry.id);
+          if (!holdersValid(candBoard)) continue;
+          const newBp = emblemBpValue(candBoard);
+          if (newBp[0] === 0 && curBpVal[0] > 0) continue;
+          let affBest = 0;
+          for (const tid of emblemTids) {
+            if (!(carry.traits || []).includes(tid)) {
+              affBest = Math.max(affBest, holderAffinityClient(carry, tid).score);
+            }
+          }
+          const syn = unitSynergyOnBoard(carry, rest) + affBest * 0.8 - dropPower * 0.45;
+          const key = [newBp[0], newBp[1], syn];
+          if (
+            !bestKey ||
+            key[0] > bestKey[0] ||
+            (key[0] === bestKey[0] && (key[1] > bestKey[1] || (key[1] === bestKey[1] && key[2] > bestKey[2])))
+          ) {
+            bestKey = key;
+            bestSwap = [dropCid, carry.id];
+          }
+        }
+      }
+      if (!bestSwap) break;
+      board[board.indexOf(bestSwap[0])] = bestSwap[1];
+    }
+
+    return board;
   }
 
   function computeEmblemAdviceStatic(emblemRefs, targetLevel = 8, focusMode = "optimal", maxResults = 12) {
@@ -10220,18 +10604,38 @@
     const buildCoreItems = (champIds, holders) => {
       const holderMap = new Map(holders.map((h) => [h.champion_id, h.emblem_ids.slice()]));
       const champs = champIds.map((cid) => state.champById.get(cid)).filter(Boolean);
-      const carries = champs.filter((c) => isCarryClient(c)).sort((a, b) => b.cost - a.cost);
-      const tanks = champs.filter((c) => isFrontlineClient(c)).sort((a, b) => b.cost - a.cost);
+      const carries = champs.filter((c) => isTrueCarryClient(c)).sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name));
+      const tanks = champs
+        .filter((c) => isTrueTankClient(c))
+        .sort(
+          (a, b) =>
+            (TOP_FLEX_TANKS_CLIENT.has(a.id) ? 0 : 1) - (TOP_FLEX_TANKS_CLIENT.has(b.id) ? 0 : 1) ||
+            b.cost - a.cost ||
+            a.name.localeCompare(b.name)
+        );
       const featured = [];
       for (const c of carries.slice(0, 2)) if (!featured.includes(c.id)) featured.push(c.id);
       for (const t of tanks.slice(0, 1)) if (!featured.includes(t.id)) featured.push(t.id);
       for (const h of holders) if (!featured.includes(h.champion_id)) featured.push(h.champion_id);
       const core = {};
       for (const cid of featured) {
+        const champ = state.champById.get(cid);
         const items = (holderMap.get(cid) || []).slice();
         for (const iid of bisMap.get(cid) || []) {
           if (items.length >= 3) break;
           if (!items.includes(iid)) items.push(iid);
+        }
+        if (champ && items.length < 3 && ((tanks.length && cid === tanks[0].id) || (carries.length && cid === carries[0].id))) {
+          const roleLow = String(champ.role || "").toLowerCase();
+          const fallbacks = isTrueTankClient(champ)
+            ? SET19_TANK_FALLBACK_ITEMS
+            : roleLow.includes("magic")
+            ? SET19_AP_FALLBACK_ITEMS
+            : SET19_AD_FALLBACK_ITEMS;
+          for (const fid of fallbacks) {
+            if (items.length >= 3) break;
+            if (state.itemById.has(fid) && !items.includes(fid)) items.push(fid);
+          }
         }
         if (items.length) core[cid] = items.slice(0, 3);
       }
@@ -10258,6 +10662,17 @@
         0
       );
       const reasons = extraReasons.slice();
+      const tankNames = uniqueIds
+        .filter((cid) => isTrueTankClient(state.champById.get(cid)))
+        .map((cid) => champDisplayName(state.champById.get(cid)));
+      const carryNames = uniqueIds
+        .filter((cid) => isTrueCarryClient(state.champById.get(cid)))
+        .map((cid) => champDisplayName(state.champById.get(cid)));
+      if (tankNames.length >= 2 && carryNames.length >= 2) {
+        reasons.unshift(
+          `Cân bằng công/thủ: ${tankNames.length} Tank tuyến trước (${tankNames.slice(0, 3).join(", ")}) che chắn cho ${carryNames.length} chủ lực sát thương`
+        );
+      }
       for (const prog of progress) {
         if (prog.is_prismatic) {
           reasons.push(`Chạm mốc tối thượng ${prog.active_breakpoint} ${prog.trait_name} (chỉ mở khóa hoặc tối ưu nhờ Ấn)`);
@@ -10335,18 +10750,25 @@
         const primaryPartner = topPartners[0] || null;
 
         const fillSlots = Math.max(0, targetLevel - nativeIds.length);
-        const board1 = nativeIds.concat(
-          pickFocusedHoldersClient(nativeIds, fillSlots, emblemTraitCounts, metaFreq, primaryPartner)
+        const board1 = rebalanceBoardRolesClient(
+          nativeIds.concat(pickFocusedHoldersClient(nativeIds, fillSlots, emblemTraitCounts, metaFreq, primaryPartner)),
+          emblemTraitCounts,
+          targetLevel,
+          metaFreq,
+          null,
+          true
         );
-        const dropped = Math.max(0, Math.min(poolSz, bestBp) - nativeIds.length);
+        const b1Native = board1.filter((cid) => (state.champById.get(cid)?.traits || []).includes(tid)).length;
+        const actualBp1 = activeBpClient(tr.breakpoints, b1Native + Math.min(eCnt, board1.length - b1Native)) || bestBp;
+        const dropped = Math.max(0, Math.min(poolSz, actualBp1) - b1Native);
         const extra1 = [];
         if (dropped > 0) {
-          extra1.push(`Bỏ ${dropped} tướng ${tName} giá thấp, thay bằng tướng 4–5 vàng cầm Ấn vẫn giữ đủ mốc ${bestBp} ${tName}`);
+          extra1.push(`Bỏ ${dropped} tướng ${tName} giá thấp, thay bằng tướng 4–5 vàng cầm Ấn vẫn giữ đủ mốc ${actualBp1} ${tName}`);
         }
-        if (eCnt > bestBp) {
-          extra1.push(`Sở hữu ${eCnt}× Ấn ${tName} vượt mốc tối đa (${bestBp}), mở khóa đội hình toàn tướng chủ lực 4–5 vàng`);
+        if (eCnt > actualBp1) {
+          extra1.push(`Sở hữu ${eCnt}× Ấn ${tName} vượt mốc tối đa (${actualBp1}), kết hợp dàn Tank + Chủ lực 4–5 vàng cực mạnh`);
         }
-        const isPrism = bestBp >= 10 || bestBp > poolSz;
+        const isPrism = actualBp1 >= 10 || actualBp1 > poolSz;
         let partnerSuffix = "";
         if (primaryPartner && state.traitById.has(primaryPartner)) {
           const pTr = state.traitById.get(primaryPartner);
@@ -10356,7 +10778,7 @@
         }
         const r1 = finalizeSynth(
           `synth-v-${tid}-${eCnt}-lv${targetLevel}`,
-          `${bestBp} ${tName} Thuần Hệ${partnerSuffix}`,
+          `${actualBp1} ${tName} Thuần Hệ${partnerSuffix}`,
           isPrism ? "prismatic" : "vertical",
           isPrism ? "Mốc Kim Cương" : "Thuần Hệ Tối Đa",
           board1,
@@ -10368,17 +10790,24 @@
 
         if (topPartners.length >= 2 && fillSlots >= 2) {
           const altPartner = topPartners[1];
-          const board2 = nativeIds.concat(
-            pickFocusedHoldersClient(nativeIds, fillSlots, emblemTraitCounts, metaFreq, altPartner)
+          const board2 = rebalanceBoardRolesClient(
+            nativeIds.concat(pickFocusedHoldersClient(nativeIds, fillSlots, emblemTraitCounts, metaFreq, altPartner)),
+            emblemTraitCounts,
+            targetLevel,
+            metaFreq,
+            null,
+            true
           );
           const s1 = new Set(board1);
           if (board2.some((c) => !s1.has(c))) {
             const altTr = state.traitById.get(altPartner);
             const altCnt = board2.filter((cid) => (state.champById.get(cid)?.traits || []).includes(altPartner)).length;
             const altBp = activeBpClient(altTr.breakpoints, altCnt);
+            const b2Native = board2.filter((cid) => (state.champById.get(cid)?.traits || []).includes(tid)).length;
+            const actualBp2 = activeBpClient(tr.breakpoints, b2Native + Math.min(eCnt, board2.length - b2Native)) || bestBp;
             const altName = altBp
-              ? `${bestBp} ${tName} · ${altBp} ${traitDisplayName(altTr)}`
-              : `${bestBp} ${tName} · Khung ${traitDisplayName(altTr)}`;
+              ? `${actualBp2} ${tName} · ${altBp} ${traitDisplayName(altTr)}`
+              : `${actualBp2} ${tName} · Khung ${traitDisplayName(altTr)}`;
             const r2 = finalizeSynth(
               `synth-v2-${tid}-${altPartner}-${eCnt}-lv${targetLevel}`,
               altName,
@@ -10386,7 +10815,7 @@
               "Cặp Hệ Trọng Tâm",
               board2,
               targetLevel,
-              [`Xoay quanh 2 trục chính ${tName} + ${traitDisplayName(altTr)} gọn gàng, tối đa hóa sức mạnh tướng 4–5 vàng`],
+              [`Xoay quanh 2 trục chính ${tName} + ${traitDisplayName(altTr)} gọn gàng, đầy đủ dàn chống chịu và chủ lực`],
               `Trọng tâm Cấp ${targetLevel}`
             );
             if (r2) candidates.push(r2);
@@ -10396,8 +10825,15 @@
         const maxLv10 = highestReachableBpClient(tr, poolSz, eCnt, 10);
         if (maxLv10 > bestBp && maxLv10 >= 10) {
           const chaseNative = pickBestNativeUnitsClient(tid, Math.min(poolSz, Math.max(0, maxLv10 - eCnt)), metaFreq);
-          const chaseBoard = chaseNative.concat(
-            pickFocusedHoldersClient(chaseNative, Math.max(0, 10 - chaseNative.length), emblemTraitCounts, metaFreq, primaryPartner)
+          const chaseBoard = rebalanceBoardRolesClient(
+            chaseNative.concat(
+              pickFocusedHoldersClient(chaseNative, Math.max(0, 10 - chaseNative.length), emblemTraitCounts, metaFreq, primaryPartner)
+            ),
+            emblemTraitCounts,
+            10,
+            metaFreq,
+            null,
+            false
           );
           const rChase = finalizeSynth(
             `synth-prism-${tid}-${maxLv10}-${eCnt}`,
@@ -10413,30 +10849,39 @@
         }
       }
     } else {
-      // Multi-trait emblem combo
+      // Multi-trait emblem combo — balanced Tank frontline + Carry backline
       const distinctSet = new Set(orderedTraits);
-      const orders = [orderedTraits];
+      const { minTanks: minTanksQ, idealTanks: idealTanksQ, minCarries: minCarriesQ } = roleQuotasClient(targetLevel);
+      const planSpecs = [[orderedTraits, idealTanksQ]];
       if (orderedTraits.length >= 2) {
-        orders.push([orderedTraits[1], orderedTraits[0], ...orderedTraits.slice(2)]);
+        planSpecs.push([[orderedTraits[1], orderedTraits[0], ...orderedTraits.slice(2)], minTanksQ]);
+      }
+      if (idealTanksQ > minTanksQ) {
+        planSpecs.push([orderedTraits, minTanksQ]);
       }
 
-      const canAddSafe = (cid, current) => {
-        const cand = current.concat(cid);
-        const remSlots = targetLevel - cand.length;
-        for (const [tid, eCnt] of emblemTraitCounts.entries()) {
-          const nonNative = cand.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
-          const requiredHolders = Math.min(eCnt, targetLevel);
-          if (nonNative + remSlots < requiredHolders) return false;
-        }
-        return true;
-      };
-
-      orders.forEach((traitOrder, idxOrient) => {
+      planSpecs.forEach(([traitOrder, reserveTanks], idxOrient) => {
         const primaryTid = traitOrder[0];
         const primaryTr = state.traitById.get(primaryTid);
         if (!primaryTr) return;
-        const chosen = [];
+        let chosen = [];
         const chosenSet = new Set();
+
+        const canAddBalanced = (cid, current) => {
+          const cand = current.concat(cid);
+          const remSlots = targetLevel - cand.length;
+          for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+            const nonNative = cand.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+            const requiredHolders = Math.min(eCnt, targetLevel);
+            if (nonNative + remSlots < requiredHolders) return false;
+          }
+          const candCh = state.champById.get(cid);
+          const tanksNow = cand.filter((x) => isTrueTankClient(state.champById.get(x))).length;
+          const carriesNow = cand.filter((x) => isTrueCarryClient(state.champById.get(x))).length;
+          if (!isTrueTankClient(candCh) && tanksNow + remSlots < reserveTanks) return false;
+          if (!isTrueCarryClient(candCh) && carriesNow + remSlots < minCarriesQ) return false;
+          return true;
+        };
 
         const bridges = state.champions
           .filter((c) => c.cost < 7 && (c.traits || []).filter((t) => distinctSet.has(t)).length >= 2)
@@ -10444,6 +10889,9 @@
             const ba = (a.traits || []).filter((t) => distinctSet.has(t)).length;
             const bb = (b.traits || []).filter((t) => distinctSet.has(t)).length;
             if (bb !== ba) return bb - ba;
+            const ta = isTrueTankClient(a) ? 0 : 1;
+            const tb = isTrueTankClient(b) ? 0 : 1;
+            if (ta !== tb) return ta - tb;
             const pa = (a.traits || []).includes(primaryTid) ? 0 : 1;
             const pb = (b.traits || []).includes(primaryTid) ? 0 : 1;
             if (pa !== pb) return pa - pb;
@@ -10452,7 +10900,7 @@
 
         for (const bc of bridges) {
           if (chosen.length >= targetLevel) break;
-          if (canAddSafe(bc.id, chosen)) {
+          if (canAddBalanced(bc.id, chosen)) {
             chosen.push(bc.id);
             chosenSet.add(bc.id);
           }
@@ -10466,33 +10914,47 @@
           const bps = practicalBpsClient(tr, poolSz, eCnt, targetLevel);
           const curNative = chosen.filter((cid) => (state.champById.get(cid)?.traits || []).includes(tid)).length;
           const curTotal = curNative + eCnt;
+          const curTanks = chosen.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+          const tankSlotsStillNeeded = Math.max(0, reserveTanks - curTanks);
+          const poolHasTanks = state.champions.filter(
+            (c) => (c.traits || []).includes(tid) && isTrueTankClient(c) && !chosenSet.has(c.id)
+          ).length;
+
           let targetBp;
           if (tidIdx === 0) {
-            const reserve = traitOrder.slice(1).reduce((acc, ot) => {
+            const reserveSec = traitOrder.slice(1).reduce((acc, ot) => {
               const otr = state.traitById.get(ot);
               if (!otr) return acc;
               const minBp = (otr.breakpoints || [])[0] || 2;
               const curO = chosen.filter((cid) => (state.champById.get(cid)?.traits || []).includes(ot)).length;
               return acc + Math.max(0, minBp - (emblemTraitCounts.get(ot) || 0) - curO);
             }, 0);
-            const avail = Math.max(0, targetLevel - chosen.length - Math.min(reserve, Math.max(0, targetLevel - chosen.length - 2)));
+            const nonTankBudget = Math.max(
+              0,
+              targetLevel -
+                chosen.length -
+                tankSlotsStillNeeded -
+                Math.min(reserveSec, Math.max(0, targetLevel - chosen.length - tankSlotsStillNeeded - 1))
+            );
+            const avail = nonTankBudget + Math.min(poolHasTanks, tankSlotsStillNeeded);
             targetBp = highestReachableBpClient(tr, poolSz, eCnt, Math.min(targetLevel, curNative + avail + eCnt));
           } else {
             const minBp = bps[0] || 2;
             targetBp = minBp;
             if (curTotal >= minBp) {
+              const effFree = Math.max(0, targetLevel - chosen.length - Math.max(0, tankSlotsStillNeeded - poolHasTanks));
               for (const bp of bps) {
-                if (bp <= curTotal + Math.max(0, targetLevel - chosen.length) && bp <= 4) targetBp = bp;
+                if (bp <= curTotal + effFree && bp <= 4) targetBp = bp;
               }
             }
           }
           const need = Math.max(0, targetBp - curTotal);
           if (need <= 0) return;
-          const cands = pickBestNativeUnitsClient(tid, Math.min(need + 3, poolSz), metaFreq, chosenSet, distinctSet);
+          const cands = pickBestNativeUnitsClient(tid, Math.min(need + 4, poolSz), metaFreq, chosenSet, distinctSet);
           let added = 0;
           for (const cid of cands) {
             if (added >= need || chosen.length >= targetLevel) break;
-            if (canAddSafe(cid, chosen)) {
+            if (canAddBalanced(cid, chosen)) {
               chosen.push(cid);
               chosenSet.add(cid);
               added += 1;
@@ -10506,6 +10968,15 @@
             ...pickFocusedHoldersClient(chosen, rem, emblemTraitCounts, metaFreq, traitOrder[1] || null)
           );
         }
+
+        chosen = rebalanceBoardRolesClient(
+          chosen,
+          emblemTraitCounts,
+          targetLevel,
+          metaFreq,
+          null,
+          reserveTanks >= idealTanksQ
+        );
 
         const titleParts = [];
         for (const tid of traitOrder.slice(0, 3)) {
@@ -10560,6 +11031,11 @@
         }
       }
       const coreSet = new Set(Object.keys(compCore));
+      const origTanks = compChamps.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const origCarries = compChamps.filter((cid) => isTrueCarryClient(state.champById.get(cid))).length;
+      const minKeepTanks = Math.min(2, origTanks);
+      const minKeepCarries = Math.min(2, origCarries);
+
       const baseTraits = new Map();
       for (const cid of compChamps) {
         for (const tid of state.champById.get(cid).traits || []) {
@@ -10580,12 +11056,26 @@
       }
       if (!relevant) continue;
 
-      const adapted = compChamps.slice();
+      let adapted = compChamps.slice();
       const cutIds = [];
       const addIds = [];
       const swapNotes = [];
       let strategyType = "meta_upgrade";
       let strategyLabel = "Nâng Cấp Bài Meta";
+
+      const safeToCutRole = (cid, incomingCid = null) => {
+        const ch = state.champById.get(cid);
+        const inc = incomingCid ? state.champById.get(incomingCid) : null;
+        if (isTrueTankClient(ch)) {
+          const tanksNow = adapted.filter((x) => isTrueTankClient(state.champById.get(x))).length;
+          if (tanksNow - 1 + (inc && isTrueTankClient(inc) ? 1 : 0) < minKeepTanks) return false;
+        }
+        if (isTrueCarryClient(ch)) {
+          const carriesNow = adapted.filter((x) => isTrueCarryClient(state.champById.get(x))).length;
+          if (carriesNow - 1 + (inc && isTrueCarryClient(inc) ? 1 : 0) < minKeepCarries) return false;
+        }
+        return true;
+      };
 
       for (const [tid, eCnt] of emblemTraitCounts.entries()) {
         const tr = state.traitById.get(tid);
@@ -10638,7 +11128,9 @@
                 const fillers = adapted
                   .filter(
                     (cid) =>
-                      !coreSet.has(cid) && !(state.champById.get(cid)?.traits || []).some((t) => embTidSet.has(t))
+                      !coreSet.has(cid) &&
+                      !(state.champById.get(cid)?.traits || []).some((t) => embTidSet.has(t)) &&
+                      safeToCutRole(cid, addCid)
                   )
                   .sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1));
                 if (fillers.length) {
@@ -10683,15 +11175,30 @@
       }
 
       while (adapted.length > targetLevel) {
-        const drops = adapted
-          .filter((cid) => !coreSet.has(cid) && !addIds.includes(cid))
-          .sort((a, b) => {
-            const ea = (state.champById.get(a)?.traits || []).some((t) => embTidSet.has(t)) ? 1 : 0;
-            const eb = (state.champById.get(b)?.traits || []).some((t) => embTidSet.has(t)) ? 1 : 0;
-            return ea - eb || (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1);
-          });
+        let drops = adapted.filter((cid) => !coreSet.has(cid) && !addIds.includes(cid) && safeToCutRole(cid));
+        if (!drops.length) {
+          drops = adapted.filter((cid) => !coreSet.has(cid) && !addIds.includes(cid));
+        }
+        drops.sort((a, b) => {
+          const ea = (state.champById.get(a)?.traits || []).some((t) => embTidSet.has(t)) ? 1 : 0;
+          const eb = (state.champById.get(b)?.traits || []).some((t) => embTidSet.has(t)) ? 1 : 0;
+          return ea - eb || (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1);
+        });
         if (!drops.length) break;
         adapted.splice(adapted.indexOf(drops[0]), 1);
+      }
+
+      const curTanksMeta = adapted.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const curCarriesMeta = adapted.filter((cid) => isTrueCarryClient(state.champById.get(cid))).length;
+      if (curTanksMeta < minKeepTanks || curCarriesMeta < minKeepCarries) {
+        adapted = rebalanceBoardRolesClient(
+          adapted,
+          emblemTraitCounts,
+          Math.max(targetLevel, adapted.length),
+          metaFreq,
+          coreSet,
+          false
+        );
       }
 
       const traitsAfter = computeTraitsWithEmblemsClient(adapted, emblemTraitCounts);
@@ -10838,7 +11345,7 @@
       const isDup = results.some((ex) => {
         const eSet = new Set(ex.champions);
         const inter = cand.champions.filter((x) => eSet.has(x)).length;
-        return inter / Math.max(cSet.size, eSet.size, 1) >= 0.88 && cand.target_level === ex.target_level;
+        return inter / Math.max(cSet.size, eSet.size, 1) >= 0.85 && cand.target_level === ex.target_level;
       });
       if (!isDup) results.push(cand);
       if (results.length >= maxResults) break;
