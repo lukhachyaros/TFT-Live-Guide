@@ -1175,6 +1175,179 @@ def _build_when_to_play(
     return dedupe_preserve_order(deduped)[:4]
 
 
+_TRAIT_AUGMENT_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "DA_KDA19": ("DA_19_KDACrown", "DA_KDA19_StarPower", "DA_19_KDACirclet"),
+    "DA_Pentakill19": ("DA_19_PentakillCrown", "DA_Pentakill19_GatheringStorm", "DA_19_PentakillCirclet"),
+    "DA_IonicSpark19": (
+        "DA_19_IonicSparkCrown",
+        "DA_IonicSpark19_ForeverBurningBrighter",
+        "DA_IonicSpark19_OurHeartsAligned",
+        "DA_19_IonicSparkCirclet",
+    ),
+    "DA_Heartsteel19": ("DA_19_HeartsteelCrown", "DA_Augment19_Heartsteel_BigSolo", "DA_19_HeartsteelCirclet"),
+    "DA_OceanSong19": ("DA_19_OceanSongCrown", "DA_Oceansong19_EconAugment", "DA_19_OceanSongCirclet"),
+    "DA_Choreographer19": ("DA_19_ChoreographerCrown", "DA_Choreographer19_DanceParty", "DA_19_ChoreographerCirclet"),
+    "DA_Virtuosos19": ("DA_19_VirtuososCrown", "DA_Classical19_CombatAugment", "DA_19_VirtuososCirclet"),
+    "DA_DemonVision19": ("DA_19_DemonVisionCrown", "DA_DemonVision19_RockAllNite", "DA_19_DemonVisionCirclet"),
+    "DA_TrueDamage19": ("DA_19_TrueDamageCrown", "DA_TrueDamage19_PainIntoPassion", "DA_19_TrueDamageCirclet"),
+    "DA_Arcanist19": ("DA_19_ArcanistCrown", "DA_19_ArcanistCirclet", "DA_Staffsmith"),
+    "DA_Mosher19": ("DA_19_MosherCrown", "DA_19_MosherCirclet", "DA_Swordsmith"),
+    "DA_Renegade19": ("DA_19_RenegadeCrown", "DA_Renegade19_HighRolling", "DA_19_RenegadeCirclet"),
+    "DA_Swiftstriker19": (
+        "DA_19_SwiftstrikerCrown",
+        "DA_Swiftstriker19_DeathByAThousandCuts",
+        "DA_19_SwiftstrikerCirclet",
+    ),
+    "DA_Hitmaker19": ("DA_19_HitmakerCrown", "DA_19_HitmakerCirclet", "DA_MarksmanApprentice"),
+    "DA_Illbeats19": ("DA_19_IllBeatsCrown", "DA_19_IllBeatsCirclet"),
+    "DA_Jazz19": ("DA_19_JazzCrown", "DA_Jazz19_DigOnThis", "DA_19_JazzCirclet"),
+    "DA_Manager19": ("DA_Augment19_Manager_ManagementTrack", "DA_Augment19_Manager_StakeholderMeeting"),
+    "DA_GlitterBomb19": ("DA_Glitterbomb19_RerollExe",),
+    "DA_Heavenscale19": ("DA_Heavenscale19_TheImmortalJourney",),
+    "DA_Bodyguard19": ("DA_BodyguardTraining", "DA_SoloPlate", "DA_BoxingLessons"),
+    "DA_Juggernaut19": ("DA_SoloPlate", "DA_BodyguardTraining", "DA_BoxingLessons"),
+    "DA_Frontman19": ("DA_SoloPlate", "DA_HealingOrbsII", "DA_Ascension"),
+    "DA_Prodigy19": ("DA_WovenMagic", "DA_CasterApprentice", "DA_CyberneticUplink_Gold"),
+    "DA_Trickshot19": ("DA_MarksmanApprentice", "DA_FocusedFire", "DA_Swordsmith"),
+    "DA_EDM19": ("DA_PortableForge", "DA_WovenMagic", "DA_StatsOnStatsII"),
+    "DA_RnB19": ("DA_CasterApprentice", "DA_WovenMagic", "DA_Staffsmith"),
+}
+
+_PLAYSTYLE_AUGMENT_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "Fast 9": ("DA_HedgeFund", "DA_PatientStudy", "DA_Epoch", "DA_InvestedPlus", "DA_AllThatShimmers"),
+    "Fast 8": ("DA_Epoch", "DA_PatientStudy", "DA_BigGrabBag", "DA_AllThatShimmers", "DA_InvestmentStrategyI"),
+    "Reroll Lv5": ("DA_TradeSector", "DA_PrismaticTicket", "DA_EpicRolldown", "DA_PandorasBench", "DA_HeroicGrabBag"),
+    "Reroll Lv6": ("DA_TradeSector", "DA_PrismaticTicket", "DA_EpicRolldown", "DA_HeroicGrabBag", "DA_PandorasBench"),
+    "Reroll Lv7": ("DA_EpicRolldown", "DA_LegionOfThrees", "DA_TradeSector", "DA_PrismaticTicket", "DA_HeroicGrabBag"),
+    "Tempo": ("DA_BigGrabBag", "DA_TradeSector", "DA_AllThatShimmers", "DA_BuriedTreasuresIII"),
+}
+
+_DAMAGE_AUGMENT_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "ad": (
+        "DA_Swordsmith",
+        "DA_SwordOverflow",
+        "DA_CyberneticImplants_Gold",
+        "DA_FocusedFire",
+        "DA_JeweledLotus_I",
+        "DA_GlassCannon_Gold",
+        "DA_StatsOnStatsII",
+    ),
+    "ap": (
+        "DA_Staffsmith",
+        "DA_CyberneticUplink_Gold",
+        "DA_JeweledLotus_I",
+        "DA_WovenMagic",
+        "DA_Ascension",
+        "DA_CasterApprentice",
+        "DA_StatsOnStatsII",
+    ),
+    "hybrid": (
+        "DA_JeweledLotus_I",
+        "DA_Ascension",
+        "DA_StatsOnStatsII",
+        "DA_PortableForge",
+        "DA_SoloPlate",
+        "DA_HealingOrbsII",
+        "DA_BigGrabBag",
+    ),
+}
+
+_CHAMP_SYNERGY_AUGMENTS: tuple[tuple[str, str], ...] = (
+    ("DA_Jax19", "DA_PortableForge"),
+    ("DA_Yone19", "DA_GlassCannon_Gold"),
+    ("DA_BaronNashor19", "DA_JeweledLotus_I"),
+    ("DA_Vayne19", "DA_HoldTheLine"),
+    ("DA_Lucian19", "DA_HoldTheLine"),
+    ("DA_Smeech19", "DA_PandorasItemsI"),
+)
+
+
+def _suggest_fallback_augments(
+    comp: Comp,
+    traits: list[CompTraitSummary],
+    playstyle: str,
+    damage_profile: dict[str, Any],
+    catalog: Any,
+) -> list[str]:
+    """Synthesize 4-6 authentic Set 19 catalog augments when a comp lacks explicit suggestions."""
+    augments_map = getattr(catalog, "augments", None) or {}
+    if not augments_map:
+        return []
+
+    chosen: list[str] = []
+    seen_ids: set[str] = set()
+    target_count = 6
+
+    def _try_add(aug_ref: str) -> bool:
+        if len(chosen) >= target_count:
+            return False
+        resolver = getattr(catalog, "resolve_augment_obj", None)
+        aug_obj = resolver(aug_ref) if callable(resolver) else augments_map.get(aug_ref)
+        if aug_obj is None or aug_obj.id in seen_ids:
+            return False
+        seen_ids.add(aug_obj.id)
+        chosen.append(aug_obj.name or aug_obj.name_vi or aug_obj.id)
+        return True
+
+    # 1. Active vertical / core trait augments (up to 2)
+    trait_picks = 0
+    for tr in traits:
+        if tr.active_breakpoint is None or tr.style == 5:
+            continue
+        candidates = _TRAIT_AUGMENT_FALLBACKS.get(tr.id)
+        if not candidates:
+            continue
+        for aid in candidates:
+            if _try_add(aid):
+                trait_picks += 1
+                break
+        if trait_picks >= 2:
+            break
+
+    # 2. Iconic Set 19 champion-specific synergy augment (up to 1)
+    comp_champs = set(comp.champions)
+    itemized_champs = {cid for cid, items in comp.core_items.items() if items}
+    for cid, aid in _CHAMP_SYNERGY_AUGMENTS:
+        if cid in itemized_champs or (cid in {"DA_BaronNashor19", "DA_Smeech19"} and cid in comp_champs):
+            if _try_add(aid):
+                break
+
+    # 3. Playstyle econ / rolling augments (up to 2)
+    style_picks = 0
+    for aid in _PLAYSTYLE_AUGMENT_FALLBACKS.get(playstyle, _PLAYSTYLE_AUGMENT_FALLBACKS["Fast 8"]):
+        if _try_add(aid):
+            style_picks += 1
+        if style_picks >= 2:
+            break
+
+    # 4. Damage profile combat augments (fill up to target_count)
+    dmg_tag = str(damage_profile.get("tag") or "hybrid")
+    for aid in _DAMAGE_AUGMENT_FALLBACKS.get(dmg_tag, _DAMAGE_AUGMENT_FALLBACKS["hybrid"]):
+        _try_add(aid)
+        if len(chosen) >= target_count:
+            break
+
+    # 5. Secondary trait or general catalog fallback if still below 4 (e.g. minimal synthetic catalog)
+    if len(chosen) < 4:
+        for tr in traits:
+            if tr.active_breakpoint is None:
+                continue
+            for aid in _TRAIT_AUGMENT_FALLBACKS.get(tr.id, ()):
+                _try_add(aid)
+                if len(chosen) >= 4:
+                    break
+            if len(chosen) >= 4:
+                break
+
+    if len(chosen) < 4:
+        for aid in sorted(augments_map.keys()):
+            _try_add(aid)
+            if len(chosen) >= min(4, len(augments_map)):
+                break
+
+    return chosen
+
+
 def enrich_comp(comp: Comp, catalog: Any) -> Comp:
     """Idempotently enrich a Comp with Wave 2 damage profile, prep boards, utility, and sorted trait styles."""
     traits = _refresh_comp_traits(comp, catalog)
@@ -1187,8 +1360,18 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
     carousel_priority = _compute_carousel_priority(comp, catalog)
     augment_priority = _compute_augment_priority(comp, playstyle)
     utility_coverage = _compute_utility_coverage(comp, catalog)
+    augments_suggested = (
+        list(comp.augments_suggested)
+        if comp.augments_suggested
+        else _suggest_fallback_augments(comp, traits, playstyle, damage_profile, catalog)
+    )
+    comp_for_plan = (
+        comp
+        if comp.augments_suggested
+        else comp.model_copy(update={"augments_suggested": augments_suggested})
+    )
     when_to_play = _build_when_to_play(
-        comp,
+        comp_for_plan,
         traits,
         playstyle,
         star_targets,
@@ -1199,6 +1382,7 @@ def enrich_comp(comp: Comp, catalog: Any) -> Comp:
     return comp.model_copy(
         update={
             "traits": traits,
+            "augments_suggested": augments_suggested,
             "damage_profile": damage_profile,
             "playstyle": playstyle,
             "difficulty": difficulty,

@@ -33,6 +33,7 @@ from .player import (
     PlayerNotFoundError,
     build_player_analysis,
     fetch_and_build_match_detail,
+    fetch_live_match_scout,
     fetch_player_raw,
     search_players_by_name,
 )
@@ -45,6 +46,7 @@ from .schemas import (
     EmblemInfo,
     HealthResponse,
     Item,
+    LiveMatchResponse,
     MatchDetailResponse,
     PbeCatalogResponse,
     PbeChangesResponse,
@@ -489,6 +491,32 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog,
             gemini_api_key=active.settings.gemini_api_key,
         )
+
+    @application.get("/api/player/live", response_model=LiveMatchResponse)
+    async def get_player_live_match(
+        riot_id: str = Query(..., min_length=1, max_length=60, description="Player Riot ID (Name#Tag)"),
+        region: str = Query(default="vn", max_length=10, description="Region slug"),
+        puuid: str = Query(default="", max_length=120, description="Optional player PUUID hint"),
+        refresh: bool = Query(default=False, description="Bypass 25s live-match cache"),
+    ) -> LiveMatchResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
+
+        try:
+            return await fetch_live_match_scout(
+                riot_id=riot_id,
+                region=region,
+                comps=bundle.comps,
+                catalog=catalog,
+                puuid=puuid,
+                refresh=refresh,
+                settings=active.settings,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @application.get("/api/match/{match_id}", response_model=MatchDetailResponse)
     async def get_match_detail(

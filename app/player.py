@@ -25,6 +25,10 @@ from .knowledge_base import (
 from .schemas import (
     CoachingTip,
     Comp,
+    LiveLobbyContestedComp,
+    LiveLobbyContestedUnit,
+    LiveLobbyPlayer,
+    LiveMatchResponse,
     MatchDetailResponse,
     MatchLobbyParticipant,
     MatchTrait,
@@ -53,6 +57,28 @@ _VALID_MATCH_DATA_URL_RE = re.compile(
 _MATCH_DETAIL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _MATCH_DETAIL_CACHE_TTL_SEC = 900.0
 _MATCH_DETAIL_CACHE_MAX = 120
+_LIVE_MATCH_CACHE: dict[str, tuple[float, LiveMatchResponse]] = {}
+_LIVE_MATCH_CACHE_MAX = 200
+
+_PLATFORM_TO_REGIONAL: dict[str, str] = {
+    "VN2": "sea",
+    "SG2": "sea",
+    "TW2": "sea",
+    "PH2": "sea",
+    "TH2": "sea",
+    "OC1": "sea",
+    "KR": "asia",
+    "JP1": "asia",
+    "NA1": "americas",
+    "BR1": "americas",
+    "LA1": "americas",
+    "LA2": "americas",
+    "EUW1": "europe",
+    "EUN1": "europe",
+    "TR1": "europe",
+    "RU1": "europe",
+    "ME1": "europe",
+}
 
 REGION_MAP: dict[str, tuple[str, str]] = {
     "vn": ("vn", "VN2"),
@@ -533,6 +559,7 @@ def _normalize_raw_matches_and_ranks(
 ) -> dict[str, Any]:
     """Combine OP.GG and MetaTFT raw payloads into a single normalized raw player bundle."""
     sources_used: list[str] = []
+    puuid = ""
     game_name = name
     tag_line = tag
     summoner_level = 1
@@ -543,6 +570,8 @@ def _normalize_raw_matches_and_ranks(
     if opgg_data:
         sources_used.append("opgg")
         prof = opgg_data.get("profile") or {}
+        if prof.get("puuid"):
+            puuid = str(prof["puuid"]).strip()
         game_name = str(prof.get("gameName") or game_name)
         tag_line = str(prof.get("tagLine") or tag_line)
         summoner_level = max(summoner_level, int(prof.get("level") or 1))
@@ -562,6 +591,8 @@ def _normalize_raw_matches_and_ranks(
     if metatft_data:
         sources_used.append("metatft")
         summoner = metatft_data.get("summoner") or {}
+        if summoner.get("puuid"):
+            puuid = str(summoner["puuid"]).strip()
         riot_id_mt = str(summoner.get("riot_id") or "")
         if "#" in riot_id_mt:
             mt_name, mt_tag = riot_id_mt.split("#", 1)
@@ -873,6 +904,7 @@ def _normalize_raw_matches_and_ranks(
                 rating_history_raw[pt_idx]["placement"] = rm["placement"]
 
     return {
+        "puuid": puuid,
         "riot_id": f"{game_name}#{tag_line}",
         "game_name": game_name,
         "tag_line": tag_line,
@@ -2395,6 +2427,7 @@ async def build_player_analysis(
 
     return PlayerAnalysisResponse(
         found=True,
+        puuid=str(raw_bundle.get("puuid") or ""),
         riot_id=raw_bundle["riot_id"],
         game_name=raw_bundle["game_name"],
         tag_line=raw_bundle["tag_line"],
@@ -2809,14 +2842,508 @@ async def fetch_and_build_match_detail(
     )
 
 
+def estimate_tft_stage(elapsed_seconds: int) -> str:
+    """Estimate the current TFT stage window from real elapsed game duration."""
+    sec = max(0, int(elapsed_seconds or 0))
+    if sec < 90:
+        return "Vòng 1-1 ~ 1-3 (Mở màn)"
+    if sec < 240:
+        return "Vòng 2-1 ~ 2-3 (Lõi 1)"
+    if sec < 420:
+        return "Vòng 2-4 ~ 2-7 (Chợ & Quái)"
+    if sec < 630:
+        return "Vòng 3-1 ~ 3-3 (Lõi 2)"
+    if sec < 810:
+        return "Vòng 3-4 ~ 3-7 (Giữa trận)"
+    if sec < 1050:
+        return "Vòng 4-1 ~ 4-3 (Lõi 3 · Roll Lv.8)"
+    if sec < 1260:
+        return "Vòng 4-4 ~ 4-7 (Chốt khung)"
+    if sec < 1560:
+        return "Vòng 5-1 ~ 5-6 (Cuối trận)"
+    if sec < 1860:
+        return "Vòng 6-1 ~ 6-6 (Top 4)"
+    return "Vòng 7-1+ (Chung kết)"
+
+
+async def fetch_metatft_player_by_puuid(
+    client: PoliteHttpClient,
+    puuid: str,
+    metatft_server: str,
+) -> dict[str, Any] | None:
+    """Fetch a lobby opponent's recent Set 19 summary by PUUID for live lobby scouting."""
+    clean_puuid = (puuid or "").strip()
+    if not clean_puuid:
+        return None
+    url = (
+        f"https://api.metatft.com/public/profile/lookup_by_puuid/"
+        f"{quote(metatft_server, safe='')}/{quote(clean_puuid, safe='')}"
+        f"?source=full_profile&tft_set=TFTSet19"
+    )
+    try:
+        payload = await client.get_json(url)
+        if isinstance(payload, dict) and payload.get("summoner"):
+            return payload
+    except (UpstreamHttpError, CaptchaBlockedError):
+        return None
+    except Exception:
+        return None
+    return None
+
+
+def _summarize_mt_profile_for_live(
+    mt_payload: dict[str, Any] | None,
+    comps: list[Comp],
+    catalog: StaticCatalog,
+) -> dict[str, Any]:
+    """Extract rank, recent placement, likely comps, and favorite carries from a MetaTFT profile."""
+    if not isinstance(mt_payload, dict):
+        return {}
+
+    ranked = mt_payload.get("ranked") if isinstance(mt_payload.get("ranked"), dict) else {}
+    raw_rating = str(ranked.get("rating_text") or "")
+    tier, _, _ = _parse_rating_text(raw_rating)
+    rating_num = ranked.get("rating_numeric")
+    rank_text = _localize_rating_text(raw_rating)
+
+    raw_matches = mt_payload.get("matches") or []
+    recent = [m for m in raw_matches if isinstance(m, dict)][:15]
+    placements: list[int] = []
+    comp_counter: Counter[str] = Counter()
+    comp_id_by_name: dict[str, tuple[str, str]] = {}
+    unit_counter: Counter[str] = Counter()
+
+    comp_unit_sets = [
+        (c, {catalog.resolve_champion(cid).id if catalog.resolve_champion(cid) else cid for cid in c.champions})
+        for c in comps
+        if c.champions
+    ]
+    for m in recent:
+        pl = int(m.get("placement") or 0)
+        if 1 <= pl <= 8:
+            placements.append(pl)
+        summary = m.get("summary") if isinstance(m.get("summary"), dict) else {}
+        unit_ids: list[str] = []
+        for u in summary.get("units") or []:
+            if not isinstance(u, dict):
+                continue
+            raw_cid = str(u.get("character_id") or "")
+            ch = catalog.resolve_champion(raw_cid)
+            if not ch:
+                continue
+            unit_ids.append(ch.id)
+            item_cnt = len(u.get("itemNames") or [])
+            if item_cnt >= 2 or ch.cost >= 4:
+                unit_counter[ch.id] += 2 if item_cnt >= 2 else 1
+        if unit_ids:
+            u_set = set(unit_ids)
+            best_comp: Comp | None = None
+            best_ov = 0
+            for c, c_set in comp_unit_sets:
+                ov = len(u_set & c_set)
+                if ov > best_ov:
+                    best_ov = ov
+                    best_comp = c
+            if best_comp and best_ov >= 3:
+                comp_counter[best_comp.name] += 1
+                comp_id_by_name[best_comp.name] = (best_comp.id, best_comp.tier)
+
+    recent_games = len(placements)
+    avg_pl = round(sum(placements) / recent_games, 2) if recent_games else None
+    top4_rate = round(sum(1 for x in placements if x <= 4) / recent_games * 100.0, 1) if recent_games else None
+
+    top_comps = comp_counter.most_common(2)
+    likely_comps = [name for name, _ in top_comps]
+    playstyle_badge = ""
+    if recent_games >= 4 and top_comps:
+        top1_share = top_comps[0][1] / recent_games
+        top2_share = sum(cnt for _, cnt in top_comps) / recent_games
+        if top1_share >= 0.45:
+            playstyle_badge = "One-Trick"
+        elif top2_share >= 0.65:
+            playstyle_badge = "Chuyên 2 bài"
+        else:
+            playstyle_badge = "Linh hoạt"
+
+    fav_units: list[MatchUnit] = []
+    for cid, _ in unit_counter.most_common(3):
+        ch = catalog.champions.get(cid)
+        if not ch:
+            continue
+        fav_units.append(
+            MatchUnit(
+                id=ch.id,
+                name=ch.name_vi or ch.name,
+                cost=ch.cost,
+                star=2,
+                icon_url=ch.icon_url,
+                online_icon_url=ch.online_icon_url,
+            )
+        )
+
+    return {
+        "rank_text": rank_text,
+        "rank_tier": (tier or "").upper(),
+        "rating_numeric": int(rating_num) if rating_num is not None else None,
+        "raw_rating": raw_rating,
+        "avg_placement": avg_pl,
+        "top4_rate": top4_rate,
+        "recent_games": recent_games,
+        "playstyle_badge": playstyle_badge,
+        "likely_comps": likely_comps,
+        "comp_id_by_name": comp_id_by_name,
+        "favorite_units": fav_units,
+    }
+
+
+def build_live_match_response(
+    active_game: dict[str, Any],
+    *,
+    participant_profiles: dict[str, dict[str, Any]],
+    comps: list[Comp],
+    catalog: StaticCatalog,
+    region: str,
+    platform: str,
+    focus_riot_id: str = "",
+    focus_puuid: str = "",
+    now_epoch_sec: float | None = None,
+) -> LiveMatchResponse:
+    """Transform a Riot spectator-tft-v5 ActiveGame payload + opponent summaries into LiveMatchResponse."""
+    now_ts = float(now_epoch_sec if now_epoch_sec is not None else time.time())
+    game_start_ms = int(active_game.get("gameStartTime") or 0)
+    raw_len = int(active_game.get("gameLength") or 0)
+    elapsed_sec = raw_len
+    if game_start_ms > 0:
+        calc = int(round(now_ts - (game_start_ms / 1000.0)))
+        if calc > 0:
+            elapsed_sec = max(elapsed_sec, calc)
+    elapsed_sec = max(0, elapsed_sec)
+
+    q_id = int(active_game.get("gameQueueConfigId") or 1100)
+    queue_name = _QUEUE_ID_LABELS.get(q_id, "Đấu Trường Chân Lý")
+    dd_ver = catalog.ddragon_version or "16.24.1"
+    focus_norm = (focus_riot_id or "").strip().lower()
+    focus_puuid_clean = (focus_puuid or "").strip()
+
+    participants_out: list[LiveLobbyPlayer] = []
+    comp_players: dict[str, list[str]] = {}
+    comp_meta: dict[str, tuple[str, str]] = {}
+    unit_players: dict[str, list[str]] = {}
+    unit_meta: dict[str, MatchUnit] = {}
+    ratings_for_avg: list[tuple[int, str]] = []
+
+    raw_parts = active_game.get("participants") or []
+    anon_idx = 0
+    for rp in raw_parts:
+        if not isinstance(rp, dict):
+            continue
+        puuid = str(rp.get("puuid") or "").strip()
+        raw_rid = str(rp.get("riotId") or "").strip()
+        is_streamer = not puuid or not raw_rid
+        if "#" in raw_rid:
+            g_name, t_line = raw_rid.split("#", 1)
+            g_name = g_name.strip()
+            t_line = t_line.strip()
+        else:
+            g_name = raw_rid
+            t_line = ""
+        if not g_name:
+            anon_idx += 1
+            g_name = f"Ẩn danh #{anon_idx}"
+        full_rid = f"{g_name}#{t_line}" if t_line else g_name
+        icon_id = int(rp.get("profileIconId") or 29)
+        is_focus = bool(
+            (focus_puuid_clean and puuid and puuid == focus_puuid_clean)
+            or (focus_norm and (full_rid.lower() == focus_norm or g_name.lower() == focus_norm))
+        )
+
+        mt_prof = participant_profiles.get(puuid) if puuid else None
+        summary = _summarize_mt_profile_for_live(mt_prof, comps, catalog)
+        if summary.get("rating_numeric") is not None and summary.get("raw_rating"):
+            ratings_for_avg.append((int(summary["rating_numeric"]), str(summary["raw_rating"])))
+
+        likely_comps = list(summary.get("likely_comps") or [])
+        for cname in likely_comps:
+            comp_players.setdefault(cname, []).append(g_name)
+            if cname in (summary.get("comp_id_by_name") or {}):
+                comp_meta[cname] = summary["comp_id_by_name"][cname]
+
+        fav_units: list[MatchUnit] = list(summary.get("favorite_units") or [])
+        for fu in fav_units:
+            unit_players.setdefault(fu.id, []).append(g_name)
+            unit_meta[fu.id] = fu
+
+        participants_out.append(
+            LiveLobbyPlayer(
+                puuid=puuid,
+                riot_id=full_rid,
+                game_name=g_name,
+                tag_line=t_line,
+                region=region,
+                team_id=int(rp.get("teamId") or 0),
+                profile_icon_id=icon_id,
+                profile_icon_url=f"https://ddragon.leagueoflegends.com/cdn/{dd_ver}/img/profileicon/{icon_id}.png",
+                is_focused_player=is_focus,
+                is_streamer_mode=is_streamer,
+                rank_text=str(summary.get("rank_text") or ""),
+                rank_tier=str(summary.get("rank_tier") or ""),
+                avg_placement=summary.get("avg_placement"),
+                top4_rate=summary.get("top4_rate"),
+                recent_games=int(summary.get("recent_games") or 0),
+                playstyle_badge="Streamer Mode" if is_streamer else str(summary.get("playstyle_badge") or ""),
+                likely_comps=likely_comps,
+                favorite_units=fav_units,
+            )
+        )
+
+    participants_out.sort(key=lambda p: (0 if p.is_focused_player else 1, p.avg_placement if p.avg_placement is not None else 9.0, p.game_name.lower()))
+
+    lobby_avg_rating = ""
+    if ratings_for_avg:
+        avg_r = sum(n for n, _ in ratings_for_avg) / len(ratings_for_avg)
+        closest = min(ratings_for_avg, key=lambda pair: abs(pair[0] - avg_r))
+        lobby_avg_rating = _localize_rating_text(closest[1])
+
+    contested_comps = [
+        LiveLobbyContestedComp(
+            comp_id=comp_meta.get(cname, ("", ""))[0],
+            comp_name=cname,
+            tier=comp_meta.get(cname, ("", ""))[1],
+            contesters=len(names),
+            players=names[:6],
+        )
+        for cname, names in sorted(comp_players.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:4]
+        if len(names) >= 1
+    ]
+    contested_units = [
+        LiveLobbyContestedUnit(
+            champion_id=uid,
+            champion_name=unit_meta[uid].name,
+            cost=unit_meta[uid].cost,
+            icon_url=unit_meta[uid].icon_url,
+            online_icon_url=unit_meta[uid].online_icon_url,
+            contesters=len(names),
+            players=names[:6],
+        )
+        for uid, names in sorted(unit_players.items(), key=lambda kv: (-len(kv[1]), -unit_meta[kv[0]].cost, kv[0]))[:6]
+        if len(names) >= 2
+    ]
+
+    return LiveMatchResponse(
+        status="in_game",
+        in_game=True,
+        riot_api_configured=True,
+        checked_at=_utc_iso_now(),
+        region=region,
+        platform=platform,
+        riot_id=focus_riot_id,
+        puuid=focus_puuid_clean,
+        game_id=str(active_game.get("gameId") or ""),
+        queue_id=q_id,
+        queue_name=queue_name,
+        game_start_time=game_start_ms,
+        elapsed_seconds=elapsed_sec,
+        elapsed_label=_format_duration_mmss(elapsed_sec),
+        estimated_stage=estimate_tft_stage(elapsed_sec),
+        lobby_avg_rating=lobby_avg_rating,
+        participants=participants_out,
+        contested_comps=contested_comps,
+        contested_units=contested_units,
+        note=(
+            "Dữ liệu Live Lobby từ Riot Spectator v5 kết hợp bài tủ 15 trận gần nhất. "
+            "Riot khóa tọa độ bàn cờ và cửa hàng trong lúc trận đang diễn ra; bàn cờ 4×7 đầy đủ 8 nhà sẽ tự động cập nhật ngay khi ván kết thúc."
+        ),
+    )
+
+
+async def fetch_live_match_scout(
+    riot_id: str,
+    region: str,
+    comps: list[Comp],
+    catalog: StaticCatalog,
+    *,
+    puuid: str = "",
+    refresh: bool = False,
+    settings: Settings | None = None,
+) -> LiveMatchResponse:
+    """Check if a player is currently in an active TFT match via Riot spectator-tft-v5 and scout their lobby."""
+    cfg = settings or get_settings()
+    reg_norm = normalize_region(region)
+    if reg_norm == "auto":
+        reg_norm = "vn"
+    _, platform = REGION_MAP.get(reg_norm, ("vn", "VN2"))
+    clean_rid = (riot_id or "").strip()
+    clean_puuid = (puuid or "").strip()
+
+    if not cfg.riot_api_key:
+        return LiveMatchResponse(
+            status="riot_key_required",
+            in_game=False,
+            riot_api_configured=False,
+            checked_at=_utc_iso_now(),
+            region=reg_norm,
+            platform=platform,
+            riot_id=clean_rid,
+            puuid=clean_puuid,
+            note=(
+                "Backend chưa cấu hình RIOT_API_KEY để gọi Riot Spectator v5. "
+                "Bạn vẫn có thể bật Theo dõi trận tự động và mở Trình xem Bàn Cờ 4×7 đủ 8 nhà ngay bên dưới."
+            ),
+        )
+
+    cache_key = f"{platform}:{(clean_puuid or clean_rid).lower()}"
+    now_mono = time.monotonic()
+    if not refresh:
+        cached = _LIVE_MATCH_CACHE.get(cache_key)
+        if cached and (now_mono - cached[0]) < cfg.live_match_cache_ttl_seconds:
+            return cached[1]
+
+    riot_headers = {"X-Riot-Token": cfg.riot_api_key, "Accept": "application/json"}
+    async with httpx.AsyncClient(
+        timeout=min(cfg.source_timeout_seconds, 10.0),
+        headers=riot_headers,
+        transport=make_async_transport(),
+    ) as riot_client:
+        # Step 1: Resolve PUUID via Riot account-v1 if not already provided
+        if not clean_puuid and clean_rid:
+            name, tag = parse_riot_id(clean_rid)
+            if name and tag:
+                regional_host = _PLATFORM_TO_REGIONAL.get(platform, "sea")
+                acc_url = (
+                    f"https://{regional_host}.api.riotgames.com/riot/account/v1/accounts/"
+                    f"by-riot-id/{quote(name, safe='')}/{quote(tag, safe='')}"
+                )
+                try:
+                    acc_resp = await riot_client.get(acc_url)
+                    if acc_resp.status_code == 200:
+                        acc_json = acc_resp.json()
+                        clean_puuid = str(acc_json.get("puuid") or "").strip()
+                except Exception as exc:
+                    log.warning("riot account-v1 lookup failed", extra={"error": str(exc)})
+
+        if not clean_puuid:
+            return LiveMatchResponse(
+                status="unavailable",
+                in_game=False,
+                riot_api_configured=True,
+                checked_at=_utc_iso_now(),
+                region=reg_norm,
+                platform=platform,
+                riot_id=clean_rid,
+                note="Không xác định được mã định danh PUUID để kiểm tra trận đang diễn ra.",
+            )
+
+        # Step 2: Query Riot spectator-tft-v5 active-games endpoint
+        spec_url = (
+            f"https://{platform.lower()}.api.riotgames.com/lol/spectator/tft/v5/"
+            f"active-games/by-puuid/{quote(clean_puuid, safe='')}"
+        )
+        try:
+            spec_resp = await riot_client.get(spec_url)
+        except Exception as exc:
+            log.warning("riot spectator-tft-v5 request error", extra={"platform": platform, "error": str(exc)})
+            return LiveMatchResponse(
+                status="unavailable",
+                in_game=False,
+                riot_api_configured=True,
+                checked_at=_utc_iso_now(),
+                region=reg_norm,
+                platform=platform,
+                riot_id=clean_rid,
+                puuid=clean_puuid,
+                note="Không thể kết nối Riot Spectator API lúc này.",
+            )
+
+        if spec_resp.status_code == 404:
+            res = LiveMatchResponse(
+                status="not_in_game",
+                in_game=False,
+                riot_api_configured=True,
+                checked_at=_utc_iso_now(),
+                region=reg_norm,
+                platform=platform,
+                riot_id=clean_rid,
+                puuid=clean_puuid,
+                note="Người chơi hiện không ở trong trận Đấu Trường Chân Lý nào.",
+            )
+            _LIVE_MATCH_CACHE[cache_key] = (now_mono, res)
+            return res
+
+        if spec_resp.status_code in (401, 403):
+            return LiveMatchResponse(
+                status="unavailable",
+                in_game=False,
+                riot_api_configured=True,
+                checked_at=_utc_iso_now(),
+                region=reg_norm,
+                platform=platform,
+                riot_id=clean_rid,
+                puuid=clean_puuid,
+                note="RIOT_API_KEY đã hết hạn hoặc không có quyền truy cập spectator-tft-v5.",
+            )
+
+        if spec_resp.status_code != 200:
+            return LiveMatchResponse(
+                status="unavailable",
+                in_game=False,
+                riot_api_configured=True,
+                checked_at=_utc_iso_now(),
+                region=reg_norm,
+                platform=platform,
+                riot_id=clean_rid,
+                puuid=clean_puuid,
+                note=f"Riot Spectator API tạm thời phản hồi HTTP {spec_resp.status_code}.",
+            )
+
+        active_game = spec_resp.json()
+
+    # Step 3: Enrich lobby opponents concurrently via MetaTFT public lookup_by_puuid
+    opp_puuids = [
+        str(rp.get("puuid") or "").strip()
+        for rp in (active_game.get("participants") or [])
+        if isinstance(rp, dict) and str(rp.get("puuid") or "").strip()
+    ][:8]
+
+    participant_profiles: dict[str, dict[str, Any]] = {}
+    if opp_puuids:
+        async with PoliteHttpClient(timeout=8.0, rate_limit_seconds=0.15, max_retries=0) as mt_client:
+            fetched = await asyncio.gather(
+                *(fetch_metatft_player_by_puuid(mt_client, pid, platform) for pid in opp_puuids),
+                return_exceptions=True,
+            )
+            for pid, payload in zip(opp_puuids, fetched):
+                if isinstance(payload, dict):
+                    participant_profiles[pid] = payload
+
+    result = build_live_match_response(
+        active_game,
+        participant_profiles=participant_profiles,
+        comps=comps,
+        catalog=catalog,
+        region=reg_norm,
+        platform=platform,
+        focus_riot_id=clean_rid,
+        focus_puuid=clean_puuid,
+    )
+    if len(_LIVE_MATCH_CACHE) >= _LIVE_MATCH_CACHE_MAX:
+        oldest = min(_LIVE_MATCH_CACHE, key=lambda k: _LIVE_MATCH_CACHE[k][0])
+        _LIVE_MATCH_CACHE.pop(oldest, None)
+    _LIVE_MATCH_CACHE[cache_key] = (now_mono, result)
+    return result
+
+
 __all__ = [
     "AUTO_REGION_ORDER",
     "PlayerLookupUnavailableError",
     "PlayerNotFoundError",
     "REGION_MAP",
+    "build_live_match_response",
     "build_match_detail_response",
     "build_player_analysis",
+    "estimate_tft_stage",
     "fetch_and_build_match_detail",
+    "fetch_live_match_scout",
+    "fetch_metatft_player_by_puuid",
     "fetch_player_raw",
     "fetch_raw_match_detail",
     "normalize_region",
