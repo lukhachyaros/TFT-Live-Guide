@@ -7,6 +7,7 @@
   <script>
     (function () {
       var loc = window.location;
+      if (new URLSearchParams(loc.search || "").has("__route")) return;
       var host = (loc.hostname || "").toLowerCase();
       var segs = loc.pathname.split("/").filter(Boolean);
       var base = host.endsWith(".github.io") && segs.length > 0 ? "/" + segs[0] + "/" : "/";

@@ -118,6 +118,33 @@
 
   const APP_BASE = detectAppBase();
 
+  function restoreRedirectedRouteFromQuery() {
+    if (IS_FILE_PROTOCOL) return;
+    const qs = new URLSearchParams(window.location.search || "");
+    const route = qs.get("__route");
+    if (!route) return;
+    const clean = route.replace(/^\/+/, "");
+    const targetUrl = `${APP_BASE}${clean}`;
+    try {
+      const resolved = new URL(targetUrl, window.location.origin);
+      if (resolved.origin !== window.location.origin) return;
+      const hash = resolved.hash || window.location.hash || "";
+      window.history.replaceState(null, "", `${resolved.pathname}${resolved.search}${hash}`);
+    } catch {
+      // Ignore replaceState restrictions; extractRelativeRoutePath also reads __route directly.
+    }
+  }
+
+  restoreRedirectedRouteFromQuery();
+
+  function safeDecodeURIComponent(value) {
+    try {
+      return decodeURIComponent(String(value ?? ""));
+    } catch {
+      return String(value ?? "");
+    }
+  }
+
   function dataUrl(relPath) {
     const clean = String(relPath || "").replace(/^\.?\/+/, "");
     return `${APP_BASE}${clean}`;
@@ -152,20 +179,24 @@
     if (!str) return "";
     if (str.includes("~")) {
       const idx = str.lastIndexOf("~");
-      const name = decodeURIComponent(str.slice(0, idx));
-      const tag = decodeURIComponent(str.slice(idx + 1));
+      const name = safeDecodeURIComponent(str.slice(0, idx));
+      const tag = safeDecodeURIComponent(str.slice(idx + 1));
       return name && tag ? `${name}#${tag}` : "";
     }
     if (str.includes("#")) {
-      return decodeURIComponent(str);
+      return safeDecodeURIComponent(str);
+    }
+    const decoded = safeDecodeURIComponent(str);
+    if (decoded.includes("#")) {
+      return decoded;
     }
     const dashIdx = str.lastIndexOf("-");
     if (dashIdx > 0 && dashIdx < str.length - 1) {
-      const name = decodeURIComponent(str.slice(0, dashIdx));
-      const tag = decodeURIComponent(str.slice(dashIdx + 1));
+      const name = safeDecodeURIComponent(str.slice(0, dashIdx));
+      const tag = safeDecodeURIComponent(str.slice(dashIdx + 1));
       return name && tag ? `${name}#${tag}` : "";
     }
-    return decodeURIComponent(str);
+    return decoded;
   }
 
   function isTrustedCdnUrl(url) {
@@ -8852,6 +8883,11 @@
       const rawHash = (window.location.hash || "").replace(/^#/, "");
       return rawHash || "/tier-list";
     }
+    const qs = new URLSearchParams(window.location.search || "");
+    const redirected = qs.get("__route");
+    if (redirected) {
+      return redirected.startsWith("/") ? redirected : `/${redirected}`;
+    }
     let path = window.location.pathname || "/";
     if (APP_BASE !== "/" && path.startsWith(APP_BASE)) {
       path = "/" + path.slice(APP_BASE.length);
@@ -8862,7 +8898,9 @@
   }
 
   function parseRouteFromPath(rawPathAndSearch) {
-    const raw = String(rawPathAndSearch || "/tier-list").trim();
+    const rawWithHash = String(rawPathAndSearch || "/tier-list").trim();
+    const hashIdx = rawWithHash.indexOf("#");
+    const raw = (hashIdx >= 0 ? rawWithHash.slice(0, hashIdx) : rawWithHash).trim() || "/tier-list";
     const qIdx = raw.indexOf("?");
     const pathOnly = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).replace(/\/+$/, "") || "/";
     const searchStr = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
@@ -8912,7 +8950,7 @@
     }
     if (pathOnly.startsWith("/comp/")) {
       const rawSlug = pathOnly.slice("/comp/".length).split("/")[0] || "";
-      const compId = rawSlug ? decodeURIComponent(rawSlug) : "";
+      const compId = rawSlug ? safeDecodeURIComponent(rawSlug) : "";
       if (compId) {
         return {
           name: "comp-detail",
@@ -8935,7 +8973,7 @@
       let region = "vn";
       let riotId = "";
       if (parts.length >= 2) {
-        region = decodeURIComponent(parts[0]).toLowerCase() || "vn";
+        region = safeDecodeURIComponent(parts[0]).toLowerCase() || "vn";
         riotId = parsePlayerRouteSlug(parts.slice(1).join("/"));
       } else if (parts.length === 1) {
         riotId = parsePlayerRouteSlug(parts[0]);

@@ -1939,6 +1939,25 @@ class MultiRouteAndTierListTests(unittest.TestCase):
         self.assertNotIn("http://", text_404)
         self.assertNotIn("https://", text_404)
 
+        # Regression guard: index.html must NOT call history.replaceState in <head> before
+        # relative ./styles.css and ./app.js are resolved (otherwise GitHub Pages 404 redirects
+        # like /player/vn/Name~Tag resolve ./styles.css to /player/vn/styles.css -> 404 unstyled HTML).
+        for html_name in ("index.html", "tft-live-guide.html"):
+            html_body = (ROOT / "web" / html_name).read_text(encoding="utf-8")
+            head_end = html_body.lower().find("</head>")
+            self.assertGreater(head_end, 0)
+            head_part = html_body[:head_end]
+            self.assertNotIn(
+                "replaceState",
+                head_part,
+                f"{html_name} must not rewrite history in <head> before styles.css/app.js load",
+            )
+            self.assertIn('href="./styles.css"', head_part)
+            self.assertIn('src="./app.js"', html_body)
+
+        app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("restoreRedirectedRouteFromQuery", app_js)
+
         for slug in ("tier-list", "emblems", "builder", "patch-notes", "pbe", "player"):
             page = ROOT / "web" / slug / "index.html"
             if page.is_file():
