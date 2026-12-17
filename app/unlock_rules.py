@@ -75,7 +75,7 @@ SET19_UNLOCK_RULES: dict[str, dict[str, Any]] = {
         "requires_collab": True,
         "condition_vi": "Đạt Cấp 10 và tướng Collab được truyền cảm hứng 20 lần trong giao tranh người chơi.",
         "condition_en": "Reach Level 10 and have Collab champions inspired 20 times during player combat.",
-        "tip_vi": "Mỗi trận có 1 nhóm 5–6 tướng Collab cố định. Kích sớm 3–5 Collab với dàn Tank trâu chịu đòn 8 lần để farm đủ 20 cảm hứng rồi lên 10 mở Sona.",
+        "tip_vi": "KHÔNG cần ép 5 Collab tới cuối trận! Mở sớm 3 Collab (hoặc 4–5 nếu bài khỏe thắng chuỗi) ở Cấp 5–7 để in tướng miễn phí mỗi 7 cảm hứng, đủ 20 cảm hứng là xả Collab nhỏ xoay sang Exodia Sona Cấp 10 Flex (3 Collab tùy chọn).",
     },
     "DA_BaronNashor19": {
         "champion_id": "DA_BaronNashor19",
@@ -888,13 +888,148 @@ def _active_bp(breakpoints: list[int], count: int) -> int | None:
     return best
 
 
+# Official 5 playable Set 19 Producer bands for Sona (verified from static_set19.json champion_aliases).
+SONA_PRODUCER_BANDS: tuple[str, ...] = (
+    "DA_KDA19",
+    "DA_Heartsteel19",
+    "DA_Pentakill19",
+    "DA_TrueDamage19",
+    "DA_IonicSpark19",
+)
+
+# Official Set 19 Patch 19.2 shop rolling probabilities (1g / 2g / 3g / 4g / 5g).
+SET19_SHOP_ODDS_VI: dict[int, str] = {
+    5: "Rate Lv.5: 45/33/20/2/0%",
+    6: "Rate Lv.6: 30/40/25/5/0%",
+    7: "Rate Lv.7: 16/30/43/10/1%",
+    8: "Rate Lv.8: 15/20/32/30/3%",
+    9: "Rate Lv.9: 10/17/25/33/15%",
+    10: "Rate Lv.10: 5/10/20/40/25% + 7v",
+}
+
+# Verified Challenger Patch 19.2 Exodia Sona Lv.10 Max Cap Flex core (9 non-unique traits with K/DA Sona -> unlocks Smeech!).
+EXODIA_SONA_FULL_FLEX: tuple[str, ...] = (
+    "DA_Sona19",
+    "DA_Smeech19",
+    "DA_DrMundo19",
+    "DA_Leona19",
+    "DA_Garen19",
+    "DA_Mel19",
+    "DA_19_Ahri",
+    "DA_KSante19",
+    "DA_Galio19",
+    "DA_Swain19",
+)
+
+# Lv.9 Fast-10 bridge leading directly into Exodia Sona Lv.10 (Lucian holds Jazz slot until Sona+Smeech).
+EXODIA_SONA_LV9_BRIDGE: tuple[str, ...] = (
+    "DA_DrMundo19",
+    "DA_Leona19",
+    "DA_Garen19",
+    "DA_Mel19",
+    "DA_19_Ahri",
+    "DA_KSante19",
+    "DA_Galio19",
+    "DA_Swain19",
+    "DA_Lucian19",
+)
+
+EXODIA_CORE_SET: frozenset[str] = frozenset(EXODIA_SONA_FULL_FLEX)
+
+# Premier early-game (1-3 cost) frontline tanks & AP/Flex item holders for Lv.5-6 Sona openers.
+EARLY_SONA_PRIORITY_UNITS: frozenset[str] = frozenset({
+    "DA_KSante19",
+    "DA_Swain19",
+    "DA_Galio19",
+    "DA_Braum19",
+    "DA_Taric19",
+    "DA_Illaoi19",
+    "DA_Nasus19",
+    "DA_Renekton19",
+    "DA_Zoe19",
+    "DA_Lucian19",
+    "DA_Ezreal19",
+    "DA_RenataGlasc19",
+    "DA_Lux19",
+    "DA_Karthus19",
+})
+
+# High-value Set 19 units (3-5g) that legitimately pull weight on a Lv.10 Exodia Sona Flex board.
+EXODIA_WORTHY_COLLAB_UNITS: frozenset[str] = frozenset({
+    "DA_DrMundo19",
+    "DA_Rell19",
+    "DA_Zeri19",
+    "DA_MissFortune19",
+    "DA_Vi19",
+    "DA_Nunu19",
+    "DA_Vladimir19",
+    "DA_TwistedFate19",
+    "DA_Mel19",
+    "DA_19_Ahri",
+    "DA_Garen19",
+    "DA_Leona19",
+    "DA_Shyvana19",
+    "DA_Yuumi19",
+    "DA_Aurora19",
+    "DA_Jinx19",
+    "DA_Xayah19",
+    "DA_Yone19",
+    "DA_Jhin19",
+    "DA_KSante19",
+    "DA_Galio19",
+    "DA_Swain19",
+    "DA_Braum19",
+})
+
+
+def _pick_sona_producer_band(
+    champ_ids: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+) -> tuple[str | None, int | None]:
+    """Return Sona's optimal real in-game Producer band (from SONA_PRODUCER_BANDS) and the breakpoint it hits."""
+    counts: Counter[str] = Counter()
+    for cid in champ_ids:
+        if cid == "DA_Sona19" or cid not in catalog.champions:
+            continue
+        for tid in catalog.champions[cid].traits:
+            if tid in SONA_PRODUCER_BANDS:
+                counts[tid] += 1
+    for tid in SONA_PRODUCER_BANDS:
+        if emblem_trait_counts.get(tid, 0) > 0:
+            counts[tid] += emblem_trait_counts[tid]
+
+    # Priority 1: K/DA if Sona activates a new K/DA breakpoint (3+ K/DA reduces her Mana cost!)
+    kda_tr = catalog.traits.get("DA_KDA19")
+    if kda_tr is not None:
+        kda_cnt = counts.get("DA_KDA19", 0)
+        old_bp = _active_bp(kda_tr.breakpoints or [], kda_cnt)
+        new_bp = _active_bp(kda_tr.breakpoints or [], kda_cnt + 1)
+        if new_bp is not None and (old_bp is None or new_bp > old_bp):
+            return "DA_KDA19", new_bp
+
+    # Priority 2: Any of the 5 real bands that crosses a breakpoint (prefer Heartsteel -> Ionic -> Pentakill -> TD)
+    for tid in ("DA_Heartsteel19", "DA_IonicSpark19", "DA_Pentakill19", "DA_TrueDamage19"):
+        tr = catalog.traits.get(tid)
+        if tr is None:
+            continue
+        cnt = counts.get(tid, 0)
+        old_bp = _active_bp(tr.breakpoints or [], cnt)
+        new_bp = _active_bp(tr.breakpoints or [], cnt + 1)
+        if new_bp is not None and (old_bp is None or new_bp > old_bp):
+            return tid, new_bp
+
+    # Default fallback: Heartsteel (always active at 1 for team stats + Sona +2 Mana/s!)
+    return "DA_Heartsteel19", 1
+
+
 def count_active_non_unique_traits(
     champ_ids: list[str],
     emblem_trait_counts: Counter[str],
     catalog: CatalogProtocol,
     extra_collab_ids: set[str] | None = None,
 ) -> list[CompTraitSummary]:
-    """Return active non-unique trait summaries for a board + emblems (+ optional lobby Collab units)."""
+    """Return active non-unique trait summaries for a board + emblems (+ optional lobby Collab units & Sona Producer)."""
     unique_ids = list(dict.fromkeys(cid for cid in champ_ids if cid in catalog.champions))
     counts: Counter[str] = Counter()
     collab_set = extra_collab_ids or set()
@@ -904,6 +1039,12 @@ def count_active_non_unique_traits(
             tr_list.append("DA_Collab19")
         for tid in tr_list:
             counts[tid] += 1
+
+    # Sona's Producer trait grants her chosen band's non-unique trait (e.g., K/DA Sona activating 3 K/DA for Smeech!)
+    if "DA_Sona19" in unique_ids:
+        prod_tid, _ = _pick_sona_producer_band(unique_ids, emblem_trait_counts, catalog)
+        if prod_tid:
+            counts[prod_tid] += 1
 
     for tid, e_cnt in emblem_trait_counts.items():
         if e_cnt <= 0:
@@ -1103,8 +1244,79 @@ def check_board_unlock_compatibility(
     return (len(violations) == 0), list(dict.fromkeys(violations))
 
 
+def _score_collab_late_unit(cid: str, catalog: CatalogProtocol) -> tuple[int, int, int, int, int, str]:
+    """Ranking key (higher is better) for keeping a Collab unit on a Lv.10 Exodia Sona board."""
+    ch = catalog.champions[cid]
+    in_core = 1 if cid in EXODIA_CORE_SET else 0
+    in_worthy = 1 if cid in EXODIA_WORTHY_COLLAB_UNITS else 0
+    is_tank = 1 if "tank" in (ch.role or "").lower() else 0
+    # Avoid dragging Annie-locked Tibbers into Lv.10 Exodia when any clean 2-5g Collab exists
+    no_unit_lock = 0 if (SET19_UNLOCK_RULES.get(cid) and SET19_UNLOCK_RULES[cid].get("requires_any_units")) else 1
+    return (in_core, no_unit_lock, ch.cost, in_worthy, is_tank, ch.name)
+
+
+def _summarize_collab_group_meta(valid_cids: list[str], catalog: CatalogProtocol) -> dict[str, Any]:
+    """Compute cost curve, early-def feasibility, and Lv.10 Exodia 3-Collab fit for any Collab group."""
+    c12 = [cid for cid in valid_cids if catalog.champions[cid].cost <= 2]
+    c3 = [cid for cid in valid_cids if catalog.champions[cid].cost == 3]
+    c45 = [cid for cid in valid_cids if catalog.champions[cid].cost >= 4]
+    early_le3 = sorted(
+        [cid for cid in valid_cids if catalog.champions[cid].cost <= 3],
+        key=lambda c: (catalog.champions[c].cost, 0 if "tank" in (catalog.champions[c].role or "").lower() else 1, catalog.champions[c].name),
+    )
+    late_ranked = sorted(
+        [
+            cid
+            for cid in valid_cids
+            if not (SET19_UNLOCK_RULES.get(cid) and SET19_UNLOCK_RULES[cid].get("is_hard_commit"))
+        ],
+        key=lambda c: _score_collab_late_unit(c, catalog),
+        reverse=True,
+    )
+    keep2 = late_ranked[:2]
+
+    parts: list[str] = []
+    if c12:
+        parts.append(f"{len(c12)} tướng 1–2v")
+    if c3:
+        parts.append(f"{len(c3)} tướng 3v")
+    if c45:
+        parts.append(f"{len(c45)} tướng 4–5v")
+    cost_summary = " · ".join(parts)
+
+    core_hits = [cid for cid in valid_cids if cid in EXODIA_CORE_SET]
+    early_tanks = sum(1 for cid in early_le3 if "tank" in (catalog.champions[cid].role or "").lower())
+    natural_3collab = len(core_hits) >= 2
+    keep_3collab_late = natural_3collab or (
+        len(keep2) == 2
+        and all(cid in EXODIA_WORTHY_COLLAB_UNITS for cid in keep2)
+        and max(catalog.champions[cid].cost for cid in keep2) >= 4
+        and sum(catalog.champions[cid].cost for cid in keep2) >= 7
+    )
+
+    if natural_3collab or (len(early_le3) >= 5 and early_tanks >= 1 and len(c45) >= 1 and keep_3collab_late):
+        tempo_rating = "S"
+    elif (len(early_le3) >= 4 and early_tanks >= 1) or keep_3collab_late:
+        tempo_rating = "A"
+    else:
+        tempo_rating = "B"
+
+    return {
+        "early_champions": early_le3,
+        "late_champions": sorted(c45, key=lambda c: (-catalog.champions[c].cost, catalog.champions[c].name)),
+        "cost_summary": cost_summary,
+        "exodia_fit_champions": keep2,
+        "exodia_core_hits": core_hits,
+        "natural_3collab_in_exodia": natural_3collab,
+        "keep_3collab_late": keep_3collab_late,
+        "tempo_rating": tempo_rating,
+        "early_cheap_count": len(early_le3),
+        "early_tank_count": early_tanks,
+    }
+
+
 def list_collab_groups(catalog: CatalogProtocol) -> list[dict[str, Any]]:
-    """Return all 40 official Set 19 Collab groups enriched with champion names & shared traits."""
+    """Return all 40 official Set 19 Collab groups enriched with champion names, cost curve & Exodia fit."""
     groups: list[dict[str, Any]] = []
     for idx, cids in enumerate(_RAW_COLLAB_GROUPS, start=1):
         valid_cids = [cid for cid in cids if cid in catalog.champions]
@@ -1123,6 +1335,7 @@ def list_collab_groups(catalog: CatalogProtocol) -> list[dict[str, Any]]:
         # Highlight highest-cost anchor units for fast scanning
         anchors = sorted(valid_cids, key=lambda c: (-catalog.champions[c].cost, catalog.champions[c].name))
         anchor_names = [catalog.champions[c].name for c in anchors[:2]]
+        meta = _summarize_collab_group_meta(valid_cids, catalog)
         groups.append(
             {
                 "id": idx,
@@ -1131,6 +1344,12 @@ def list_collab_groups(catalog: CatalogProtocol) -> list[dict[str, Any]]:
                 "champion_names": names,
                 "shared_traits": shared_traits,
                 "size": len(valid_cids),
+                "early_champions": meta["early_champions"],
+                "late_champions": meta["late_champions"],
+                "cost_summary": meta["cost_summary"],
+                "exodia_fit_champions": meta["exodia_fit_champions"],
+                "keep_3collab_late": meta["keep_3collab_late"],
+                "tempo_rating": meta["tempo_rating"],
             }
         )
     return groups
@@ -1288,59 +1507,156 @@ def solve_dynamic_smeech_board(
     }
 
 
-def solve_collab_sona_boards(
-    collab_champ_ids: list[str],
+def _ensure_collab_unlock_prereqs(
+    seed_board: list[str],
+    target_size: int,
+    *,
+    min_cost: int,
+    max_cost: int,
     emblem_trait_counts: Counter[str],
     catalog: CatalogProtocol,
-    group_label: str = "",
-) -> dict[str, Any]:
-    """Build balanced Mid-Game Collab Inspiration board (Lv.8) + Max Cap Sona (Lv.10) for ANY Collab group."""
-    collab_set = {cid for cid in collab_champ_ids if cid in catalog.champions and cid != "DA_Sona19"}
-    ordered_collab = sorted(
-        collab_set,
-        key=lambda c: (-catalog.champions[c].cost, catalog.champions[c].name),
+    collab_set: set[str],
+    priority_units: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Ensure any trait/unit-gated Collab unit (Tibbers, Evelynn, Jinx, Vayne) has its unlock prereq met."""
+    board = list(dict.fromkeys(cid for cid in seed_board if cid in catalog.champions))[:target_size]
+    board_set = set(board)
+
+    for cid in list(board):
+        rule = SET19_UNLOCK_RULES.get(cid)
+        if not rule or len(board) >= target_size:
+            continue
+
+        req_units = list(rule.get("requires_any_units") or ())
+        if req_units and not any(u in board_set for u in req_units):
+            for u in req_units:
+                uch = catalog.champions.get(u)
+                if uch and uch.cost <= max_cost and u not in board_set and len(board) < target_size:
+                    board.append(u)
+                    board_set.add(u)
+                    break
+
+        req_traits = list(rule.get("requires_traits_any") or ())
+        if req_traits:
+            t_counts: Counter[str] = Counter()
+            for x in board:
+                for tid in catalog.champions[x].traits:
+                    t_counts[tid] += 1
+            for tid, e_cnt in emblem_trait_counts.items():
+                non_n = sum(1 for x in board if tid not in catalog.champions[x].traits)
+                t_counts[tid] += min(e_cnt, non_n)
+
+            if not any(t_counts.get(tid, 0) >= min_cnt for tid, min_cnt in req_traits):
+                req_tids = {tid for tid, _ in req_traits}
+                best_bridge: str | None = None
+                best_bscore = -1e9
+                for ch in catalog.champions.values():
+                    if ch.id in board_set or ch.cost >= 7 or ch.cost > max_cost:
+                        continue
+                    if not any(tid in req_tids for tid in ch.traits):
+                        continue
+                    ul = SET19_UNLOCK_RULES.get(ch.id)
+                    if ul and (ul.get("is_hard_commit") or ul.get("requires_traits_any") or ul.get("requires_any_units")):
+                        continue
+                    is_tank = "tank" in (ch.role or "").lower()
+                    in_prio = 24.0 if ch.id in priority_units else 0.0
+                    in_cost_band = 10.0 if ch.cost >= min_cost else -4.0
+                    bscore = in_prio + in_cost_band + (14.0 if is_tank else 0.0) + ch.cost * 4.0
+                    if bscore > best_bscore:
+                        best_bscore = bscore
+                        best_bridge = ch.id
+                if best_bridge and len(board) < target_size:
+                    board.append(best_bridge)
+                    board_set.add(best_bridge)
+
+    return board
+
+
+def _fill_collab_phase_board(
+    seed_board: list[str],
+    target_size: int,
+    *,
+    min_cost: int,
+    max_cost: int,
+    min_tanks: int,
+    max_tanks: int,
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    collab_set: set[str],
+    priority_units: frozenset[str] = frozenset(),
+    allow_targets: set[str] | None = None,
+    prefer_ap_holder: bool = False,
+) -> list[str]:
+    """Fill a level- and shop-odds-aware board while guaranteeing Tank/Carry balance and unlock legality."""
+    board = _ensure_collab_unlock_prereqs(
+        seed_board,
+        target_size,
+        min_cost=min_cost,
+        max_cost=max_cost,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        collab_set=collab_set,
+        priority_units=priority_units,
     )
+    board_set = set(board)
 
-    # Pick up to 5 strongest Collab units (activate 5 Collab if >= 5, else 3 Collab)
-    use_collab = ordered_collab[:5]
-    chosen_lv8: list[str] = list(use_collab)
-    chosen_set = set(chosen_lv8)
-
-    # Fill to Level 8 with balanced True Tanks + high-synergy Carries (100% unlock-legal!)
-    while len(chosen_lv8) < 8:
-        rem = 8 - len(chosen_lv8)
-        cur_tanks = sum(1 for cid in chosen_lv8 if "tank" in (catalog.champions[cid].role or "").lower())
-        need_tanks = max(0, 3 - cur_tanks)
+    while len(board) < target_size:
+        rem = target_size - len(board)
+        cur_tanks = sum(1 for cid in board if "tank" in (catalog.champions[cid].role or "").lower())
+        cur_carries = len(board) - cur_tanks
+        need_tanks = max(0, min_tanks - cur_tanks)
+        need_carries = max(0, 2 - cur_carries)
+        has_ap_holder = any(
+            "tank" not in (catalog.champions[cid].role or "").lower()
+            and "magic" in (catalog.champions[cid].role or "").lower()
+            for cid in board
+        )
 
         t_counts: Counter[str] = Counter()
-        for cid in chosen_lv8:
+        for cid in board:
             for tid in catalog.champions[cid].traits:
                 t_counts[tid] += 1
+        for tid, e_cnt in emblem_trait_counts.items():
+            non_n = sum(1 for x in board if tid not in catalog.champions[x].traits)
+            t_counts[tid] += min(e_cnt, non_n)
 
         best_cid: str | None = None
         best_score = -1e9
         for ch in catalog.champions.values():
-            if ch.id in chosen_set or ch.cost >= 7:
+            if ch.id in board_set or ch.cost >= 7 or ch.cost < min_cost or ch.cost > max_cost:
                 continue
             ul = SET19_UNLOCK_RULES.get(ch.id)
             if ul and ul.get("is_hard_commit"):
                 continue
-            if not can_add_unit_unlock_safe(ch.id, chosen_lv8, emblem_trait_counts, 8, catalog, allow_collab_ids=collab_set):
+            if not can_add_unit_unlock_safe(
+                ch.id,
+                board,
+                emblem_trait_counts,
+                target_size,
+                catalog,
+                allow_targets=allow_targets,
+                allow_collab_ids=collab_set,
+                strict_final=True,
+            ):
                 continue
 
             is_tank = "tank" in (ch.role or "").lower()
+            is_ap_carry = (not is_tank) and ("magic" in (ch.role or "").lower())
             syn = 0.0
             for tid in ch.traits:
                 tr = catalog.traits.get(tid)
                 if tr is None or not is_non_unique_trait(tr):
                     continue
                 cur = t_counts.get(tid, 0)
+                min_bp = min(tr.breakpoints or [2])
                 if cur == 0:
+                    if min_bp == 1:
+                        syn += 14.0
                     continue
                 old_bp = _active_bp(tr.breakpoints or [], cur)
                 new_bp = _active_bp(tr.breakpoints or [], cur + 1)
                 if new_bp is not None and (old_bp is None or new_bp > old_bp):
-                    syn += 26.0 + new_bp * 2.0
+                    syn += 28.0 + new_bp * 2.0
                 else:
                     syn += 7.0
                 if tid in emblem_trait_counts:
@@ -1348,100 +1664,355 @@ def solve_collab_sona_boards(
 
             role_bonus = 0.0
             if rem <= need_tanks:
-                role_bonus = 140.0 if is_tank else -120.0
+                role_bonus = 150.0 if is_tank else -130.0
+            elif rem <= need_carries:
+                role_bonus = -120.0 if is_tank else 130.0
             elif need_tanks > 0 and is_tank:
-                role_bonus = 60.0
-            elif cur_tanks >= 4 and is_tank:
-                role_bonus = -30.0
+                role_bonus = 58.0
+            elif cur_tanks >= max_tanks and is_tank:
+                role_bonus = -55.0
+            elif prefer_ap_holder and not has_ap_holder and is_ap_carry:
+                role_bonus += 22.0
 
-            cost_pts = {1: 8.0, 2: 14.0, 3: 22.0, 4: 34.0, 5: 42.0}.get(ch.cost, 18.0)
-            score = syn + role_bonus + cost_pts
+            prio_bonus = 16.0 if ch.id in priority_units else 0.0
+            # Avoid adding extra low-synergy unlockables when non-unlockable flex units are available
+            ul_pen = -10.0 if (ul and ul.get("commit_group") != "flex_universal") else 0.0
+            if max_cost <= 3:
+                cost_pts = {1: 8.0, 2: 15.0, 3: 20.0}.get(ch.cost, 10.0)
+            elif max_cost == 4:
+                cost_pts = {1: 4.0, 2: 10.0, 3: 20.0, 4: 34.0}.get(ch.cost, 16.0)
+            else:
+                cost_pts = {1: 2.0, 2: 6.0, 3: 18.0, 4: 32.0, 5: 44.0}.get(ch.cost, 18.0)
+
+            score = syn + role_bonus + prio_bonus + cost_pts + ul_pen
             if score > best_score:
                 best_score = score
                 best_cid = ch.id
 
         if best_cid is None:
             break
-        chosen_lv8.append(best_cid)
-        chosen_set.add(best_cid)
+        board.append(best_cid)
+        board_set.add(best_cid)
 
-    # Build Level 10 Max Cap Sona board: keep best 4 Collab + Sona (5 Collab!) + strong Lv.9-10 Tanks & Carries
-    cap_board = list(chosen_lv8)
-    cap_set = set(cap_board)
-    if "DA_Sona19" in catalog.champions and "DA_Sona19" not in cap_set:
-        cap_board.append("DA_Sona19")
-        cap_set.add("DA_Sona19")
+    return board
 
-    # Add 10th slot: top 5-cost flex tank or carry completing board synergies (Rell, Dr. Mundo, Vi, Zeri, Miss Fortune)
-    while len(cap_board) < 10:
-        cur_tanks = sum(1 for cid in cap_board if "tank" in (catalog.champions[cid].role or "").lower())
-        t_counts = Counter()
-        for cid in cap_board:
-            for tid in catalog.champions[cid].traits:
-                t_counts[tid] += 1
 
-        best_cid = None
-        best_score = -1e9
-        for ch in catalog.champions.values():
-            if ch.id in cap_set or ch.cost >= 7 or ch.cost < 4:
-                continue
-            ul = SET19_UNLOCK_RULES.get(ch.id)
-            if ul and ul.get("is_hard_commit"):
-                continue
-            if not can_add_unit_unlock_safe(
-                ch.id, cap_board, emblem_trait_counts, 10, catalog, allow_targets={"DA_Sona19"}, allow_collab_ids=collab_set
+def _build_sona_producer_tip(
+    board: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+) -> str:
+    """Build accurate Patch 19.2 Sona Producer advice strictly from the 5 real in-game Producer bands."""
+    prod_tid, prod_bp = _pick_sona_producer_band(board, emblem_trait_counts, catalog)
+    has_smeech = "DA_Smeech19" in board
+
+    if prod_tid == "DA_KDA19" and prod_bp and prod_bp >= 3:
+        if has_smeech:
+            return (
+                f"Chọn K/DA Sona để kích {prod_bp} K/DA (giảm năng lượng tung chiêu & đủ 9 tộc/hệ mở Smeech). "
+                "Mở xong Smeech: giữ K/DA nếu Sona cầm 3 đồ carry, hoặc đổi sang Heartsteel Sona (+2 năng lượng/giây & buff đội)."
+            )
+        return (
+            f"Chọn K/DA Sona để kích {prod_bp} K/DA — giảm năng lượng tung chiêu (lựa chọn #1 khi Sona cầm 3 đồ carry); "
+            "hoặc Heartsteel Sona nếu ưu tiên buff chỉ số đội."
+        )
+
+    if prod_tid and prod_tid in catalog.traits and prod_tid != "DA_Heartsteel19" and prod_bp:
+        tname = catalog.traits[prod_tid].name_vi or catalog.traits[prod_tid].name
+        return (
+            f"Chọn {tname} Sona để kích thẳng mốc {prod_bp} {tname}; "
+            "hoặc ưu tiên K/DA Sona (khi kẹp Ahri + Leona kích 3 K/DA giảm năng lượng) / Heartsteel Sona (+2 năng lượng/giây)."
+        )
+
+    return (
+        "Chọn Heartsteel Sona (kích thẳng mốc 1 Heartsteel: +2 năng lượng/giây & buff toàn đội) "
+        "hoặc kẹp Ahri + Leona chọn K/DA Sona (3 K/DA giảm năng lượng tung chiêu & mở Smeech)."
+    )
+
+
+def solve_collab_sona_boards(
+    collab_champ_ids: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    group_label: str = "",
+) -> dict[str, Any]:
+    """Build level- & shop-odds-aware Collab -> Exodia Sona Lv.10 Flex roadmap for ANY Collab group."""
+    collab_set = {cid for cid in collab_champ_ids if cid in catalog.champions and cid != "DA_Sona19"}
+    meta = _summarize_collab_group_meta(sorted(collab_set), catalog)
+
+    # 1. Stage 1A — Early Def Lv.6 (6 units, STRICTLY cost <= 3, 3 Collab core + 3 cheap frontline/holder!)
+    early_le3 = list(meta["early_champions"])
+    # Balance selection of up to 3 cheapest Collab units (avoid 3 glass-cannon carries if a cheap Collab tank exists)
+    early3_collab: list[str] = []
+    if len(early_le3) <= 3:
+        early3_collab = list(early_le3)
+    else:
+        tanks_e = [c for c in early_le3 if "tank" in (catalog.champions[c].role or "").lower()]
+        if tanks_e:
+            early3_collab.append(tanks_e[0])
+        for c in early_le3:
+            if len(early3_collab) >= 3:
+                break
+            if c not in early3_collab:
+                early3_collab.append(c)
+
+    early_def_lv6 = _fill_collab_phase_board(
+        early3_collab,
+        target_size=6,
+        min_cost=1,
+        max_cost=3,
+        min_tanks=3,
+        max_tanks=3,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        collab_set=collab_set,
+        priority_units=EARLY_SONA_PRIORITY_UNITS,
+        prefer_ap_holder=True,
+    )
+
+    # 2. Stage 1B — Early Print Lv.7 (7 units, up to 5 Collab cost <= 4; fillers STRICTLY cost <= 3, ZERO 5-costs!)
+    cheap_le4 = sorted(
+        [cid for cid in collab_set if catalog.champions[cid].cost <= 4],
+        key=lambda c: (catalog.champions[c].cost, 0 if "tank" in (catalog.champions[c].role or "").lower() else 1, catalog.champions[c].name),
+    )
+    print_collab_seed = [
+        cid
+        for cid in cheap_le4
+        if not (SET19_UNLOCK_RULES.get(cid) and SET19_UNLOCK_RULES[cid].get("is_hard_commit"))
+    ][:5]
+    early_print_lv7 = _fill_collab_phase_board(
+        print_collab_seed,
+        target_size=7,
+        min_cost=1,
+        max_cost=3,
+        min_tanks=2,
+        max_tanks=4,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        collab_set=collab_set,
+        priority_units=EARLY_SONA_PRIORITY_UNITS,
+        prefer_ap_holder=True,
+    )
+
+    # 3. Stage 2A — Mid-Game Stabilize Lv.8 (8 units, STRICTLY cost <= 4, keeps 3 strongest <=4g Collab to finish 20/20!)
+    mid_collab_cands = sorted(
+        [
+            cid
+            for cid in collab_set
+            if catalog.champions[cid].cost <= 4
+            and not (SET19_UNLOCK_RULES.get(cid) and SET19_UNLOCK_RULES[cid].get("is_hard_commit"))
+        ],
+        key=lambda c: _score_collab_late_unit(c, catalog),
+        reverse=True,
+    )
+    mid3_collab = mid_collab_cands[:3]
+    mid_lv8_board = _fill_collab_phase_board(
+        mid3_collab,
+        target_size=8,
+        min_cost=2,
+        max_cost=4,
+        min_tanks=3,
+        max_tanks=4,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        collab_set=collab_set,
+        priority_units=EXODIA_CORE_SET,
+        prefer_ap_holder=True,
+    )
+
+    # 4. Stage 2B — Fast-10 Bridge Lv.9 (9 units, post-20/20: drop weak 1-2g Collab bots, pivot into Exodia Bridge!)
+    keep2_collab = list(meta["exodia_fit_champions"])
+    if meta["keep_3collab_late"] and keep2_collab:
+        # Ensure prereqs for keep2_collab FIRST (e.g., Lucian for Jinx!) before filling with Exodia Lv.9 bridge
+        lv9_seed = _ensure_collab_unlock_prereqs(
+            list(keep2_collab),
+            target_size=9,
+            min_cost=2,
+            max_cost=5,
+            emblem_trait_counts=emblem_trait_counts,
+            catalog=catalog,
+            collab_set=collab_set,
+            priority_units=EXODIA_CORE_SET,
+        )
+        for cid in EXODIA_SONA_LV9_BRIDGE:
+            if len(lv9_seed) >= 9:
+                break
+            if cid in catalog.champions and cid not in lv9_seed:
+                if can_add_unit_unlock_safe(
+                    cid, lv9_seed, emblem_trait_counts, 9, catalog, allow_collab_ids=collab_set, strict_final=True
+                ):
+                    lv9_seed.append(cid)
+        mid_lv9_board = _fill_collab_phase_board(
+            lv9_seed,
+            target_size=9,
+            min_cost=3,
+            max_cost=5,
+            min_tanks=4,
+            max_tanks=5,
+            emblem_trait_counts=emblem_trait_counts,
+            catalog=catalog,
+            collab_set=collab_set,
+            priority_units=EXODIA_CORE_SET,
+        )
+    else:
+        # Cleanly pivot off weak low-cost Collab units straight onto the verified Challenger Lv.9 Exodia Bridge
+        mid_lv9_board = [cid for cid in EXODIA_SONA_LV9_BRIDGE if cid in catalog.champions][:9]
+
+    # 5. Stage 3A — Exodia Sona Lv.10 Full Flex (10 units — Challenger Sona Max Cap: Sona + Smeech + 8 Flex Core)
+    exodia_full_flex_lv10 = [cid for cid in EXODIA_SONA_FULL_FLEX if cid in catalog.champions][:10]
+
+    # 6. Stage 3B — Exodia Sona + 3 Collab (Optional) OR Exodia + Rakan 7g Mega Cap when 3 Collab is already free!
+    natural_3collab = bool(meta["natural_3collab_in_exodia"])
+    if natural_3collab:
+        # Exodia Full Flex ALREADY includes 2 Collab units + Sona = 3 Collab FOR FREE!
+        exodia_3collab_lv10 = list(exodia_full_flex_lv10)
+        # Swap Ahri -> Rakan (if Ahri isn't one of the 2 Collab units), else swap Garen -> Rakan (preserves Choreographer & 9/10 traits!)
+        swap_rakan_target = "DA_19_Ahri" if "DA_19_Ahri" not in keep2_collab else "DA_Garen19"
+        exodia_alt_lv10 = [
+            ("DA_Rakan19" if cid == swap_rakan_target and "DA_Rakan19" in catalog.champions else cid)
+            for cid in exodia_full_flex_lv10
+        ]
+    else:
+        # Build a true Lv.10 Exodia Flex shell around Sona (7g) + top 2 Collab units (3 Collab Optional!)
+        seed_3c: list[str] = []
+        if "DA_Sona19" in catalog.champions:
+            seed_3c.append("DA_Sona19")
+        for cid in keep2_collab:
+            if cid not in seed_3c and cid in catalog.champions:
+                seed_3c.append(cid)
+
+        # Fill to 9 units first prioritizing Exodia core & high-cost (3-5g) tanks/carries
+        exodia_3c_9 = _fill_collab_phase_board(
+            seed_3c,
+            target_size=9,
+            min_cost=3,
+            max_cost=5,
+            min_tanks=4,
+            max_tanks=5,
+            emblem_trait_counts=emblem_trait_counts,
+            catalog=catalog,
+            collab_set=collab_set,
+            priority_units=EXODIA_CORE_SET,
+            allow_targets={"DA_Sona19"},
+        )
+
+        # Try Smeech 7g as the 10th Exodia slot if 9+ non-unique traits are satisfied (K/DA Sona + 3 Collab helps hugely!)
+        can_slot_smeech = False
+        if "DA_Smeech19" in catalog.champions and "DA_Smeech19" not in exodia_3c_9:
+            cand_10 = exodia_3c_9 + ["DA_Smeech19"]
+            nu_10 = count_active_non_unique_traits(cand_10, emblem_trait_counts, catalog, collab_set)
+            if len(nu_10) >= 9 and can_add_unit_unlock_safe(
+                "DA_Smeech19",
+                exodia_3c_9,
+                emblem_trait_counts,
+                10,
+                catalog,
+                allow_targets={"DA_Sona19"},
+                allow_collab_ids=collab_set,
+                strict_final=True,
             ):
-                continue
-            is_tank = "tank" in (ch.role or "").lower()
-            syn = 0.0
-            for tid in ch.traits:
-                tr = catalog.traits.get(tid)
-                if tr and is_non_unique_trait(tr) and t_counts.get(tid, 0) > 0:
-                    old_bp = _active_bp(tr.breakpoints or [], t_counts[tid])
-                    new_bp = _active_bp(tr.breakpoints or [], t_counts[tid] + 1)
-                    syn += 28.0 if (new_bp and (not old_bp or new_bp > old_bp)) else 8.0
-            score = syn + (35.0 if (cur_tanks < 4 and is_tank) else 0.0) + ch.cost * 8.0
-            if score > best_score:
-                best_score = score
-                best_cid = ch.id
-        if best_cid is None:
-            break
-        cap_board.append(best_cid)
-        cap_set.add(best_cid)
+                can_slot_smeech = True
 
-    # Recommend best Producer (Nhà Sản Xuất) band for Sona on this board
-    band_traits = ["DA_KDA19", "DA_Pentakill19", "DA_TrueDamage19", "DA_OceanSong19", "DA_IonicSpark19", "DA_Heartsteel19", "DA_Illbeats19", "DA_Virtuosos19"]
-    band_counts = Counter()
-    for cid in cap_board:
-        for tid in catalog.champions[cid].traits:
-            if tid in band_traits:
-                band_counts[tid] += 1
-    best_band_note = "Chọn Nhà Sản Xuất: K/DA (giảm năng lượng tung chiêu cho Sona) hoặc ban nhạc kích mốc gần nhất trên bàn."
-    for tid, cnt in band_counts.most_common():
-        tr = catalog.traits.get(tid)
-        if not tr:
-            continue
-        old_bp = _active_bp(tr.breakpoints or [], cnt)
-        new_bp = _active_bp(tr.breakpoints or [], cnt + 1)
-        if new_bp and (not old_bp or new_bp > old_bp):
-            tname = tr.name_vi or tr.name
-            best_band_note = f"Chọn Nhà Sản Xuất: {tname} để Sona kích thẳng mốc {new_bp} {tname} (nếu đủ mốc ưu tiên K/DA để giảm năng lượng chiêu)."
-            break
+        if can_slot_smeech:
+            exodia_3collab_lv10 = exodia_3c_9 + ["DA_Smeech19"]
+        else:
+            exodia_3collab_lv10 = _fill_collab_phase_board(
+                exodia_3c_9,
+                target_size=10,
+                min_cost=4,
+                max_cost=5,
+                min_tanks=4,
+                max_tanks=5,
+                emblem_trait_counts=emblem_trait_counts,
+                catalog=catalog,
+                collab_set=collab_set,
+                priority_units=EXODIA_CORE_SET,
+                allow_targets={"DA_Sona19"},
+            )
+        exodia_alt_lv10 = list(exodia_full_flex_lv10)
+
+    # Choose which Lv.10 board is the primary recommendation based on honest Exodia value of the group
+    recommend_3collab_late = bool(meta["keep_3collab_late"])
+    primary_lv10 = exodia_3collab_lv10 if recommend_3collab_late else exodia_full_flex_lv10
+    secondary_lv10 = exodia_alt_lv10 if natural_3collab else (exodia_full_flex_lv10 if recommend_3collab_late else exodia_3collab_lv10)
+
+    producer_tip_primary = _build_sona_producer_tip(primary_lv10, emblem_trait_counts, catalog)
+    keep2_names = [catalog.champions[c].name for c in keep2_collab if c in catalog.champions]
+    early3_names = [catalog.champions[c].name for c in early3_collab if c in catalog.champions]
+    early_print_4g = [catalog.champions[c].name for c in print_collab_seed if catalog.champions[c].cost >= 4]
+    collab_on_print = sum(1 for c in early_print_lv7 if c in collab_set)
+
+    if meta["early_cheap_count"] >= 5:
+        early_note_vi = (
+            f"Nhóm này có {meta['early_cheap_count']} tướng 1–3 vàng ({meta['cost_summary']}) — "
+            f"rất dễ mở 3 Collab ({', '.join(early3_names)}) ở Cấp 5–6 để giữ chuỗi thắng, "
+            f"và có thể đẩy lên {collab_on_print} Collab ở Cấp 6–7 in tướng miễn phí mà không cần tướng 4–5 vàng!"
+        )
+    elif meta["early_cheap_count"] >= 3:
+        extra_4g_txt = f" ({', '.join(early_print_4g)} là 4 vàng — chỉ rate 5% ở Lv.6 / 10% ở Lv.7)" if early_print_4g else ""
+        early_note_vi = (
+            f"Cấu trúc giá: {meta['cost_summary']}. Cấp 5–6 def chắc bằng 3 Collab rẻ ({', '.join(early3_names)}) + Tank 2–3 vàng; "
+            f"KHÔNG cố ép 5 Collab sớm{extra_4g_txt} — chỉ kẹp thêm khi bài thắng chuỗi hoặc in ra tự nhiên."
+        )
+    else:
+        early_note_vi = (
+            f"Nhóm này nhiều tướng đắt ({meta['cost_summary']}). Cấp 5–6 def bằng form khỏe nhất giữ chuỗi thắng, "
+            "đợi Cấp 7–8 (rate 3–4 vàng cao) mới chốt 3 Collab farm đủ 20 Cảm Hứng."
+        )
+
+    if natural_3collab:
+        exodia_note_vi = (
+            f"Nhóm Collab này trùng thẳng khung Exodia Sona ({' + '.join(keep2_names)}) → "
+            "lên Cấp 10 kích sẵn 3 Collab MIỄN PHÍ cùng Sona + Smeech 7 vàng mà không tốn slot rác!"
+        )
+    elif recommend_3collab_late:
+        exodia_note_vi = (
+            f"3 Collab Tùy Chọn rất đáng giữ: Sona + {' + '.join(keep2_names)} đều là tướng chất lượng cuối trận "
+            "(+12% SMCK/SMPT & tiếp tục in tướng), hoặc bấm nút chuyển sang Exodia Full Flex nếu roll ra nhiều 5–7 vàng."
+        )
+    else:
+        exodia_note_vi = (
+            f"KHÔNG cần giữ 5 Collab (thậm chí nên bán sạch Collab nhỏ sau khi xong 20 Cảm Hứng) để chốt Exodia Sona Full Flex mạnh nhất! "
+            f"Chỉ chọn biến thể 3 Collab Tùy Chọn (giữ {' + '.join(keep2_names)}) nếu lên sớm 2★ và thiếu carry phụ."
+        )
 
     return {
-        "group_label": group_label or f"Collab ({len(use_collab)} tướng)",
-        "collab_champions": list(use_collab),
-        "midgame_board": chosen_lv8,
-        "sona_cap_board": cap_board,
-        "producer_tip": best_band_note,
+        "group_label": group_label or f"Collab ({len(collab_set)} tướng)",
+        "collab_champions": sorted(collab_set, key=lambda c: (catalog.champions[c].cost, catalog.champions[c].name)),
+        "early_def_lv6": early_def_lv6,
+        "early_print_lv7": early_print_lv7,
+        "early_print_collab_count": collab_on_print,
+        "mid_lv8_board": mid_lv8_board,
+        "mid_lv9_board": mid_lv9_board,
+        "exodia_full_flex_lv10": exodia_full_flex_lv10,
+        "exodia_3collab_lv10": exodia_3collab_lv10,
+        "primary_lv10": primary_lv10,
+        "secondary_lv10": secondary_lv10,
+        "natural_3collab_in_exodia": natural_3collab,
+        "recommend_3collab_late": recommend_3collab_late,
+        "keep2_collab": keep2_collab,
+        "keep2_names": keep2_names,
+        "cost_summary": meta["cost_summary"],
+        "tempo_rating": meta["tempo_rating"],
+        "early_note_vi": early_note_vi,
+        "exodia_note_vi": exodia_note_vi,
+        "producer_tip": producer_tip_primary,
+        # Legacy aliases retained for external compatibility
+        "midgame_board": mid_lv8_board,
+        "sona_cap_board": primary_lv10,
     }
 
 
 __all__ = [
     "COMMIT_GROUP_LABELS_VI",
+    "EXODIA_CORE_SET",
+    "EXODIA_SONA_FULL_FLEX",
+    "EXODIA_SONA_LV9_BRIDGE",
     "HARD_COMMIT_GROUPS",
+    "SET19_SHOP_ODDS_VI",
     "SET19_UNLOCK_RULES",
     "SMEECH_PROVEN_BLUEPRINTS",
+    "SONA_PRODUCER_BANDS",
     "UNLOCK_PLANNER_TARGETS",
     "can_add_unit_unlock_safe",
     "check_board_unlock_compatibility",

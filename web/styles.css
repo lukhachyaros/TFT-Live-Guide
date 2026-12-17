@@ -13077,9 +13077,28 @@ body.has-pinned-hud {
   object-fit: cover;
 }
 
+.collab-group-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .collab-group-traits {
   font-size: 0.73rem;
   color: var(--text-secondary, #b8c4dc);
+}
+
+.collab-fit-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .custom-collab-box {
@@ -13257,6 +13276,16 @@ body.has-pinned-hud {
   border: 1px solid rgba(151, 138, 255, 0.45);
   color: #e4e0ff;
   font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.unlock-odds-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(244, 196, 82, 0.14);
+  border: 1px solid rgba(244, 196, 82, 0.45);
+  color: #fde68a;
+  font-size: 0.74rem;
   font-weight: 700;
 }
 

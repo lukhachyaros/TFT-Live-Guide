@@ -36,6 +36,7 @@ from .static_data import (
 from .suggest import CatalogProtocol
 from .unlock_rules import (
     COMMIT_GROUP_LABELS_VI,
+    SET19_SHOP_ODDS_VI,
     SET19_UNLOCK_RULES,
     SMEECH_PROVEN_BLUEPRINTS,
     UNLOCK_PLANNER_TARGETS,
@@ -3473,7 +3474,7 @@ _CURATED_UNLOCK_BLUEPRINTS: dict[str, list[dict[str, Any]]] = {
 
 _CONFLICT_WARNINGS_VI: dict[str, str] = {
     "smeech": "Lưu ý: Chỉ các tộc/hệ KHÔNG PHẢI duy nhất (≥2 tướng, cộng R&B và Heartsteel kích ở 1) mới tính vào mốc 9 tộc/hệ của Smeech — tộc 1-tướng độc nhất (Indie, Boy Band, Superstar...) KHÔNG được tính!",
-    "sona_collab": "Lưu ý: Mỗi ván đấu hệ thống cố định 1 trong 40 nhóm tướng Collab. Hãy gõ tên 1–2 tướng có tộc Collab trong cửa hàng Stage 1 của bạn vào ô tìm kiếm bên dưới để lấy đúng đội hình!",
+    "sona_collab": "Mẹo đồ & Nhà Sản Xuất: Sona KHÔNG đánh thường (TRÁNH Shojin / Nanh Nashor — ưu tiên Bùa Xanh + Mũ Thích Nghi + SMPT) và chỉ chọn được 5 ban nhạc: K/DA, Heartsteel, Pentakill, True Damage, Ionic Spark.",
     "baron": "Lưu ý: Baron Nashor chiếm 2 ô đội hình và cần Malzahar gây đủ 60.000 sát thương + mua đủ 5 nhạc cụ — không ghép chung với các bài mở khóa dọc khác (Pentakill/Hyperpop/Ionic).",
     "rakan": "Lưu ý: Phân thân Rakan không sao chép Tạo Tác hoặc trang bị Ánh Sáng — hãy lắp đồ thường giá trị cao (Lời Thề Hộ Vệ, Mũ Thích Nghi, Quỷ Thư, Trượng Hư Vô).",
     "mordekaiser": "Xung đột mở khóa: Phải chơi Pentakill từ đầu–giữa trận để đạt 9 cấp sao — KHÔNG thể ghép chung với Teemo/Hyperpop, Gwen/Ionic Spark hay Akali K/DA.",
@@ -3656,6 +3657,10 @@ def _build_unlock_plan_card(
     roadmap: list[str] | None = None,
     notes: list[str] | None = None,
     target_champ_id: str = "",
+    shop_odds_badge: str = "",
+    unlock_phase_label: str = "",
+    final_phase_label: str = "",
+    swap_summary_override: str = "",
 ) -> UnlockPlanCard:
     """Assemble a fully populated UnlockPlanCard with traits, items, stars, positioning & Team Planner codes."""
     u_board = list(dict.fromkeys(c for c in unlock_board if c in catalog.champions))
@@ -3666,13 +3671,14 @@ def _build_unlock_plan_card(
     eval_nu_board = u_board if target_champ_id == "DA_Smeech19" else f_board
     nu_traits = count_active_non_unique_traits(eval_nu_board, emblem_trait_counts, catalog, collab_set)
 
-    # Active traits on the final board (including Collab trait if collab_set present!)
+    # Active traits on the final board (including full lobby Collab count — replacing Sona's native 1-count!)
     traits_final = _compute_traits_with_emblems(f_board, emblem_trait_counts, catalog)
     if collab_set and "DA_Collab19" in catalog.traits:
         collab_on_board = sum(
             1 for cid in f_board if cid in collab_set or cid == "DA_Sona19"
         )
-        if collab_on_board > 0 and not any(t.id == "DA_Collab19" for t in traits_final):
+        if collab_on_board > 0:
+            traits_final = [t for t in traits_final if t.id != "DA_Collab19"]
             tr_c = catalog.traits["DA_Collab19"]
             bp_c = _active_breakpoint(tr_c.breakpoints or [3, 5], collab_on_board)
             bp_styles_c = infer_trait_breakpoint_styles(tr_c)
@@ -3710,19 +3716,35 @@ def _build_unlock_plan_card(
             core_items[h.champion_id] = cur[:3]
     else:
         core_items = _build_core_items_for_board(f_board, holders, bis_map, catalog)
+        # Also populate top carry & tank items for alternate toggle board if distinct
+        if u_board and u_board != f_board:
+            alt_items = _build_core_items_for_board(u_board, [], bis_map, catalog)
+            for cid, its in alt_items.items():
+                if cid not in core_items:
+                    core_items[cid] = its
 
-    # Always ensure Sona & Baron & Smeech have accurate Set 19 BiS items
-    if "DA_Sona19" in f_board and "DA_Sona19" not in core_items:
-        core_items["DA_Sona19"] = [
-            i for i in ("DA_BlueBuff", "DA_AdaptiveHelm", "DA_JeweledGauntlet") if i in catalog.items
-        ]
-    if "DA_Smeech19" in f_board and "DA_Smeech19" not in core_items:
+    # Always enforce accurate Set 19 BiS items for 7-costs (Sona NEVER uses Shojin or Nashor!)
+    if "DA_Sona19" in f_board or "DA_Sona19" in u_board:
+        sona_banned = {"DA_SpearOfShojin", "DA_NashorsTooth"}
+        existing_sona = [i for i in core_items.get("DA_Sona19", []) if i not in sona_banned]
+        sona_bis = [i for i in ("DA_BlueBuff", "DA_AdaptiveHelm", "DA_ArchangelsStaff", "DA_RabadonsDeathcap", "DA_JeweledGauntlet") if i in catalog.items]
+        for iid in sona_bis:
+            if len(existing_sona) >= 3:
+                break
+            if iid not in existing_sona:
+                existing_sona.append(iid)
+        core_items["DA_Sona19"] = existing_sona[:3]
+    if ("DA_Smeech19" in f_board or "DA_Smeech19" in u_board) and "DA_Smeech19" not in core_items:
         core_items["DA_Smeech19"] = [
             i for i in ("DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage") if i in catalog.items
         ]
-    if "DA_BaronNashor19" in f_board and "DA_BaronNashor19" not in core_items:
+    if ("DA_BaronNashor19" in f_board or "DA_BaronNashor19" in u_board) and "DA_BaronNashor19" not in core_items:
         core_items["DA_BaronNashor19"] = [
             i for i in ("DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper") if i in catalog.items
+        ]
+    if ("DA_DrMundo19" in f_board or "DA_DrMundo19" in u_board) and "DA_DrMundo19" not in core_items:
+        core_items["DA_DrMundo19"] = [
+            i for i in ("DA_GargoyleStoneplate", "DA_WarmogsArmor", "DA_SpiritVisage") if i in catalog.items
         ]
 
     u_stars, f_stars, star_req_units, star_req_summary = _infer_unlock_plan_stars(
@@ -3742,8 +3764,8 @@ def _build_unlock_plan_card(
     positioning = _auto_position_board(f_board, catalog, set(core_items.keys()))
     swap_out_name = catalog.champions[swap_out].name if swap_out and swap_out in catalog.champions else ""
     tgt_name = catalog.champions[target_champ_id].name if target_champ_id in catalog.champions else ""
-    swap_summary = ""
-    if swap_out_name and tgt_name and target_champ_id in f_board and swap_out in u_board and swap_out not in f_board:
+    swap_summary = swap_summary_override or ""
+    if not swap_summary and swap_out_name and tgt_name and target_champ_id in f_board and swap_out in u_board and swap_out not in f_board:
         swap_summary = f"Sau khi mở khóa: Thay {swap_out_name} → {tgt_name}"
 
     tanks = sum(1 for c in f_board if _is_true_tank(catalog.champions[c]))
@@ -3757,6 +3779,9 @@ def _build_unlock_plan_card(
         tier=tier,
         target_level=target_level,
         phase_badge=phase_badge,
+        shop_odds_badge=shop_odds_badge,
+        unlock_phase_label=unlock_phase_label,
+        final_phase_label=final_phase_label,
         unlock_board=u_board,
         final_board=f_board,
         unlock_star_levels=u_stars,
@@ -3781,6 +3806,137 @@ def _build_unlock_plan_card(
         tank_count=tanks,
         carry_count=carries,
     )
+
+
+def _build_collab_sona_plan_cards(
+    *,
+    id_prefix: str,
+    group_label: str,
+    shared_traits: list[str],
+    solved: dict[str, Any],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    bis_map: dict[str, list[str]],
+) -> list[UnlockPlanCard]:
+    """Build 3 crisp, level- & shop-odds-aware Collab -> Exodia Sona Lv.10 Flex cards."""
+    early_def = solved["early_def_lv6"]
+    early_print = solved["early_print_lv7"]
+    mid_lv8 = solved["mid_lv8_board"]
+    mid_lv9 = solved["mid_lv9_board"]
+    primary_lv10 = solved["primary_lv10"]
+    secondary_lv10 = solved["secondary_lv10"]
+    collab_list = solved["collab_champions"]
+    collab_on_def = sum(1 for c in early_def if c in set(collab_list))
+    collab_on_print = solved["early_print_collab_count"]
+    keep2_names = solved.get("keep2_names") or []
+    keep2_str = " + ".join(keep2_names) if keep2_names else "2 Collab cao nhất"
+    natural_3c = bool(solved.get("natural_3collab_in_exodia"))
+    rec_3c = bool(solved.get("recommend_3collab_late"))
+    shared_arch = " · ".join(shared_traits[:3]) if shared_traits else "Collab Tempo Flex"
+
+    # Card 1: Stage 2-3 Early Def (Lv.6 3-Collab default, toggle Lv.7 4-5 Collab Print!)
+    card_early = _build_unlock_plan_card(
+        plan_id=f"{id_prefix}-early-def",
+        name=f"Giai Đoạn 1 (Cấp 6) · Form Def Đầu Game — {group_label}",
+        archetype=f"{shared_arch} · Chỉ Tướng 1–3 Vàng",
+        tier=solved.get("tempo_rating") or "S",
+        target_level=6,
+        phase_badge=f"Stage 2–3 · {collab_on_def} Collab Giữ Chuỗi Thắng",
+        shop_odds_badge=SET19_SHOP_ODDS_VI[6],
+        unlock_phase_label=f"Cấp 7 · {collab_on_print} Collab In Tướng",
+        final_phase_label=f"Cấp 6 · {collab_on_def} Collab Def",
+        swap_summary_override="Mặc định: Cấp 6 Def giữ chuỗi (100% tướng 1–3 vàng) · Bật biến thể Cấp 7 nếu bài khỏe muốn in thêm bản sao Collab",
+        unlock_board=early_print,
+        final_board=early_def,
+        swap_out=None,
+        collab_champions=collab_list,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        bis_map=bis_map,
+        producer_tip="",
+        roadmap=[
+            solved["early_note_vi"],
+            "Cơ chế in tướng: Mỗi 7 lần Truyền Cảm Hứng trong giao tranh người chơi sẽ tặng bản sao tướng Collab miễn phí → ưu tiên lắp đồ sớm (Bùa Xanh, Mũ Thích Nghi, Quỷ Thư, Thú Tượng) lên tướng 2★ cầm hộ đồ Sona/Tank để thắng chuỗi giữ máu.",
+        ],
+        target_champ_id="DA_Sona19",
+    )
+
+    # Card 2: Stage 4-5 Stabilize & Fast-10 Bridge (Lv.8 Finish 20 Inspirations <-> Lv.9 Drop Weak Collab & Push 10!)
+    card_bridge = _build_unlock_plan_card(
+        plan_id=f"{id_prefix}-fast10-bridge",
+        name="Giai Đoạn 2 (Cấp 8–9) · Xả Collab Nhỏ & Cầu Nối Fast 10",
+        archetype="Giữ Máu · Bỏ Collab 1–2 Vàng Sau 20 Cảm Hứng",
+        tier="S",
+        target_level=9,
+        phase_badge="Stage 4–5 · Chốt 20 Cảm Hứng → Đẩy Cấp 10",
+        shop_odds_badge=SET19_SHOP_ODDS_VI[9],
+        unlock_phase_label="Cấp 8 · Chốt 20 Cảm Hứng",
+        final_phase_label="Cấp 9 · Cầu Nối Exodia",
+        swap_summary_override="Cấp 8 (30% 4v · 3% 5v): giữ 3 Collab chốt 20 Cảm Hứng · Cấp 9 (15% 5v): XẢ Collab nhỏ, xoay khung Exodia giữ máu lên 10",
+        unlock_board=mid_lv8,
+        final_board=mid_lv9,
+        swap_out=None,
+        collab_champions=collab_list,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        bis_map=bis_map,
+        producer_tip="",
+        roadmap=[
+            "Đủ 20/20 Truyền Cảm Hứng là KHÔNG cần giữ 5 Collab (hay thậm chí 3 Collab 1–2 vàng) nữa — bán ngay tướng Collab yếu để thay bằng khung 4–5 vàng giữ máu.",
+            "Ưu tiên lõi Kinh Tế / XP (Thăng Cấp, Quỹ Phòng Hộ, Chuyên Gia Cuối Trận, Tải Kiến Thức) và kỳ ngộ nhiều tài nguyên để roll nhẹ ở Cấp 9 (rate 15% 5 vàng) rồi up thẳng Cấp 10 (68 XP).",
+            "Mẹo mở Smeech sớm: giữ bộ K'Sante + Galio + Swain + Leona + Garen + Mel + Ahri + Lucian để lên 10 kẹp K/DA Sona là đủ 9/9 tộc/hệ mở luôn Smeech!",
+        ],
+        target_champ_id="DA_Sona19",
+    )
+
+    # Card 3: Stage 5-6+ Endgame Exodia Sona Lv.10 Flex (Full Flex vs 3 Collab Optional!)
+    if natural_3c:
+        lv10_title = f"Giai Đoạn 3 (Cấp 10) · Exodia Sona Flex + 3 Collab Tự Nhiên ({keep2_str})"
+        lv10_badge = "Cấp 10 · Exodia + 3 Collab Miễn Phí"
+        lv10_final_lbl = "Exodia + 3 Collab"
+        lv10_unlock_lbl = "Exodia + Rakan 7v"
+        lv10_swap_txt = f"Nhóm này trùng sẵn khung Exodia ({keep2_str}) → 3 Collab MIỄN PHÍ! Chuyển nút để xem biến thể Max Cap kẹp Rakan 7 vàng"
+    elif rec_3c:
+        lv10_title = f"Giai Đoạn 3 (Cấp 10) · Exodia Sona Flex (3 Collab Tùy Chọn: {keep2_str})"
+        lv10_badge = "Cấp 10 · Exodia Flex + 3 Collab"
+        lv10_final_lbl = "Exodia + 3 Collab"
+        lv10_unlock_lbl = "Exodia Full Flex (0 Collab)"
+        lv10_swap_txt = f"3 Collab Tùy Chọn ({keep2_str}) rất mạnh cuối trận · Hoặc chuyển sang Exodia Full Flex (Sona + Smeech 7v) nếu roll nhiều 5 vàng"
+    else:
+        lv10_title = "Giai Đoạn 3 (Cấp 10) · Exodia Sona Lv.10 Flex (3 Collab Tùy Chọn)"
+        lv10_badge = "Cấp 10 · Exodia Full Flex (Khuyên Dùng)"
+        lv10_final_lbl = "Exodia Full Flex"
+        lv10_unlock_lbl = f"3 Collab Tùy Chọn ({keep2_str})"
+        lv10_swap_txt = f"Khuyên dùng Exodia Full Flex (bán sạch Collab nhỏ, kẹp Sona + Smeech 7v) · Bấm nút bên phải nếu muốn giữ 3 Collab ({keep2_str})"
+
+    card_exodia = _build_unlock_plan_card(
+        plan_id=f"{id_prefix}-lv10-exodia",
+        name=lv10_title,
+        archetype="Exodia Sona 7v · Smeech 7v · 5 Vàng Flex",
+        tier="S",
+        target_level=10,
+        phase_badge=lv10_badge,
+        shop_odds_badge=SET19_SHOP_ODDS_VI[10],
+        unlock_phase_label=lv10_unlock_lbl,
+        final_phase_label=lv10_final_lbl,
+        swap_summary_override=lv10_swap_txt,
+        unlock_board=secondary_lv10,
+        final_board=primary_lv10,
+        swap_out=None,
+        collab_champions=collab_list,
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        bis_map=bis_map,
+        producer_tip=solved["producer_tip"],
+        roadmap=[
+            solved["exodia_note_vi"],
+            "Đồ chuẩn Sona (2 Năng Lượng + 1 SMPT): Bùa Xanh + Mũ Thích Nghi + Quyền Trượng Thiên Thần / Mũ Phù Thủy / Găng Bảo Thạch (Sona KHÔNG đánh thường → TUYỆT ĐỐI TRÁNH Shojin và Nanh Nashor!).",
+            "Linh hoạt cuối trận: Nếu mở được Rakan 7 vàng (thắng 4 / thua 3 ở Cấp 8+), thay thẳng Ahri → Rakan 7v; dàn Tank tuyến trước (Dr. Mundo, Leona, Garen) giúp Sona tung 2–3 đợt sóng âm quét sạch bàn.",
+        ],
+        target_champ_id="DA_Sona19",
+    )
+
+    return [card_early, card_bridge, card_exodia]
 
 
 def build_unlock_planner_response(
@@ -3895,50 +4051,15 @@ def build_unlock_planner_response(
             collab_group_label = f"Nhóm Collab Tùy Chọn ({len(custom_collab)} tướng)"
             collab_champions_out = custom_collab[:6]
             solved = solve_collab_sona_boards(collab_champions_out, emblem_trait_counts, catalog, collab_group_label)
-            plans.append(
-                _build_unlock_plan_card(
-                    plan_id="collab-custom-lv8",
-                    name=f"Giai Đoạn 1 (Cấp 8) · {collab_group_label} Farm 20 Cảm Hứng",
-                    archetype="5 Collab · Farm Cảm Hứng",
-                    tier="S",
-                    target_level=8,
-                    phase_badge="Cấp 8 · Kích 3–5 Collab Farm Cảm Hứng",
-                    unlock_board=solved["midgame_board"],
-                    final_board=solved["midgame_board"],
-                    swap_out=None,
-                    collab_champions=solved["collab_champions"],
+            plans.extend(
+                _build_collab_sona_plan_cards(
+                    id_prefix="collab-custom",
+                    group_label=collab_group_label,
+                    shared_traits=[],
+                    solved=solved,
                     emblem_trait_counts=emblem_trait_counts,
                     catalog=catalog,
                     bis_map=bis_map,
-                    producer_tip=solved["producer_tip"],
-                    roadmap=[
-                        "Stage 2–4: Kẹp sớm 3–5 tướng Collab của trận đấu cùng dàn Tank tuyến trước (≥3 Tank) để mỗi tướng Collab chịu đòn 8 lần kích hoạt Truyền Cảm Hứng.",
-                        "Giữ máu và tích tiền (hoặc lõi XP) đẩy thẳng lên Cấp 10 sau khi tích đủ 20 lần Truyền Cảm Hứng.",
-                    ],
-                    target_champ_id="DA_Sona19",
-                )
-            )
-            plans.append(
-                _build_unlock_plan_card(
-                    plan_id="collab-custom-lv10-sona",
-                    name=f"Giai Đoạn 2 (Cấp 10) · Max Cap Sona (7 Vàng) — {collab_group_label}",
-                    archetype="Collab · Nhà Sản Xuất · Sona Carry",
-                    tier="S",
-                    target_level=10,
-                    phase_badge="Cấp 10 · Mở Khóa Sona 7 Vàng",
-                    unlock_board=solved["midgame_board"],
-                    final_board=solved["sona_cap_board"],
-                    swap_out=None,
-                    collab_champions=solved["collab_champions"],
-                    emblem_trait_counts=emblem_trait_counts,
-                    catalog=catalog,
-                    bis_map=bis_map,
-                    producer_tip=solved["producer_tip"],
-                    roadmap=[
-                        "Cấp 10 + 20 Truyền Cảm Hứng: Mua ngay Sona 7 vàng. Sona không đánh thường mà chuyển toàn bộ AD & Tốc Đánh thành AP — lắp Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (TRÁNH Shojin và Nanh Nashor!).",
-                        solved["producer_tip"],
-                    ],
-                    target_champ_id="DA_Sona19",
                 )
             )
         elif selected_group is not None:
@@ -3946,57 +4067,20 @@ def build_unlock_planner_response(
             collab_group_label = selected_group["label"]
             collab_champions_out = list(selected_group["champions"])
             solved = solve_collab_sona_boards(collab_champions_out, emblem_trait_counts, catalog, collab_group_label)
-            plans.append(
-                _build_unlock_plan_card(
-                    plan_id=f"collab-g{collab_group_id}-lv8",
-                    name=f"Giai Đoạn 1 (Cấp 8) · {collab_group_label} — Farm 20 Cảm Hứng",
-                    archetype=" · ".join(selected_group["shared_traits"][:3]) or "5 Collab Flex",
-                    tier="S",
-                    target_level=8,
-                    phase_badge="Cấp 8 · 5 Collab Cân Bằng Tank/Dame",
-                    unlock_board=solved["midgame_board"],
-                    final_board=solved["midgame_board"],
-                    swap_out=None,
-                    collab_champions=solved["collab_champions"],
+            plans.extend(
+                _build_collab_sona_plan_cards(
+                    id_prefix=f"collab-g{collab_group_id}",
+                    group_label=collab_group_label,
+                    shared_traits=list(selected_group.get("shared_traits") or []),
+                    solved=solved,
                     emblem_trait_counts=emblem_trait_counts,
                     catalog=catalog,
                     bis_map=bis_map,
-                    producer_tip=solved["producer_tip"],
-                    roadmap=[
-                        f"Nhóm Collab #{collab_group_id} gồm: {', '.join(selected_group['champion_names'])}.",
-                        "Giai đoạn Cấp 6–8: Giữ tối thiểu 3 Tank tuyến trước che chắn để nhóm 5 Collab sống lâu & tích đủ 20 lần Truyền Cảm Hứng (mỗi lần tướng chịu 8 đòn/tích đủ mốc sẽ truyền cảm hứng).",
-                        "Tích tiền + chọn lõi kinh tế/XP để chạm Cấp 10 mở Sona.",
-                    ],
-                    target_champ_id="DA_Sona19",
-                )
-            )
-            plans.append(
-                _build_unlock_plan_card(
-                    plan_id=f"collab-g{collab_group_id}-lv10-sona",
-                    name=f"Giai Đoạn 2 (Cấp 10) · Max Cap Sona — {collab_group_label}",
-                    archetype="Sona 7 Vàng · Collab · Nhà Sản Xuất",
-                    tier="S",
-                    target_level=10,
-                    phase_badge="Cấp 10 · Max Cap Sona 7 Vàng",
-                    unlock_board=solved["midgame_board"],
-                    final_board=solved["sona_cap_board"],
-                    swap_out=None,
-                    collab_champions=solved["collab_champions"],
-                    emblem_trait_counts=emblem_trait_counts,
-                    catalog=catalog,
-                    bis_map=bis_map,
-                    producer_tip=solved["producer_tip"],
-                    roadmap=[
-                        "Đạt Cấp 10 + 20 Truyền Cảm Hứng → thả Sona vào kích trọn 5–6 Collab + kẹp thêm 5 vàng chất lượng.",
-                        "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (Sona không đánh thường nên TUYỆT ĐỐI KHÔNG ghép Shojin hoặc Nanh Nashor).",
-                        solved["producer_tip"],
-                    ],
-                    target_champ_id="DA_Sona19",
                 )
             )
         else:
-            # Show 4 strongest featured Collab groups out of the 40 official groups so user gets instant blueprints
-            featured_ids = [19, 1, 15, 31]
+            # Show 4 strongest Exodia-synergy Collab groups (#33 Mel/K'Sante, #36 Mundo/Galio, #19 Zeri/Jinx, #15 Rell/K'Sante)
+            featured_ids = [33, 36, 19, 15]
             for gid in featured_ids:
                 grp = next((g for g in all_groups if g["id"] == gid), None)
                 if grp is None:
@@ -4005,13 +4089,17 @@ def build_unlock_planner_response(
                 plans.append(
                     _build_unlock_plan_card(
                         plan_id=f"collab-featured-g{gid}",
-                        name=f"{grp['label']} → Cấp 10 Sona",
-                        archetype=" · ".join(grp["shared_traits"][:3]) or "Collab → Sona",
-                        tier="S",
+                        name=f"{grp['label']} → Exodia Sona Cấp 10 Flex",
+                        archetype=f"{grp.get('cost_summary', '')} · " + (" · ".join(grp["shared_traits"][:2]) or "Collab → Exodia Sona"),
+                        tier=grp.get("tempo_rating") or "S",
                         target_level=10,
-                        phase_badge=f"Nhóm Collab #{gid} · Cấp 8 → Cấp 10 Sona",
-                        unlock_board=solved["midgame_board"],
-                        final_board=solved["sona_cap_board"],
+                        phase_badge=f"Nhóm #{gid} · Cấp 6 Def → Cấp 10 Exodia Sona",
+                        shop_odds_badge=SET19_SHOP_ODDS_VI[10],
+                        unlock_phase_label="Cấp 6 · 3 Collab Def",
+                        final_phase_label="Cấp 10 · Exodia Sona",
+                        swap_summary_override="Bấm nút để xem Form Def Cấp 6 (chỉ tướng 1–3v) ↔ Form Chốt Exodia Sona Cấp 10 (3 Collab tùy chọn)",
+                        unlock_board=solved["early_def_lv6"],
+                        final_board=solved["primary_lv10"],
                         swap_out=None,
                         collab_champions=solved["collab_champions"],
                         emblem_trait_counts=emblem_trait_counts,
@@ -4019,9 +4107,9 @@ def build_unlock_planner_response(
                         bis_map=bis_map,
                         producer_tip=solved["producer_tip"],
                         roadmap=[
-                            f"Tướng Collab nhóm #{gid}: {', '.join(grp['champion_names'])}.",
-                            "Cấp 8: Giữ khung 5 Collab cân bằng ≥3 Tank để farm nhanh 20 lần Truyền Cảm Hứng.",
-                            f"Cấp 10: Bổ sung Sona (Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch/Vô Cực). {solved['producer_tip']}",
+                            solved["early_note_vi"],
+                            solved["exodia_note_vi"],
+                            "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Quyền Trượng / Mũ Phù Thủy (KHÔNG ghép Shojin hay Nanh Nashor).",
                         ],
                         target_champ_id="DA_Sona19",
                     )

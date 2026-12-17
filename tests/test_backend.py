@@ -4074,14 +4074,31 @@ class UnlockCompatibilityAndPlannerTests(unittest.TestCase):
             self.assertEqual(sm_emb_body["plans"][0]["id"], "smeech-dynamic-custom")
             self.assertGreaterEqual(sm_emb_body["plans"][0]["non_unique_count"], 9)
 
-            # POST /api/unlock-planner: Collab -> Sona (Preset #19 + Custom 5 Collab)
+            # POST /api/unlock-planner: Collab -> Sona (Preset #19 + Preset #27 + Custom 5 Collab)
             g19 = client.post("/api/unlock-planner", json={"target": "sona_collab", "collab_group_id": 19})
             self.assertEqual(g19.status_code, 200)
             g19_body = g19.json()
-            self.assertEqual(len(g19_body["plans"]), 2)
-            self.assertIn("DA_Sona19", g19_body["plans"][1]["final_board"])
-            self.assertTrue(g19_body["plans"][1]["producer_tip"])
-            self.assertGreaterEqual(g19_body["plans"][0]["tank_count"], 3)
+            self.assertEqual(len(g19_body["plans"]), 3)
+            self.assertEqual(g19_body["plans"][0]["target_level"], 6)
+            self.assertEqual(len(g19_body["plans"][0]["final_board"]), 6)
+            self.assertEqual(g19_body["plans"][1]["target_level"], 9)
+            self.assertEqual(g19_body["plans"][2]["target_level"], 10)
+            self.assertIn("DA_Sona19", g19_body["plans"][2]["final_board"])
+            self.assertTrue(g19_body["plans"][2]["producer_tip"])
+            self.assertEqual(g19_body["plans"][0]["producer_tip"], "")
+            self.assertGreaterEqual(g19_body["plans"][0]["tank_count"], 2)
+            self.assertNotIn("DA_SpearOfShojin", g19_body["plans"][2]["core_items"].get("DA_Sona19", []))
+            self.assertNotIn("DA_NashorsTooth", g19_body["plans"][2]["core_items"].get("DA_Sona19", []))
+
+            g27 = client.post("/api/unlock-planner", json={"target": "sona_collab", "collab_group_id": 27})
+            self.assertEqual(g27.status_code, 200)
+            g27_body = g27.json()
+            self.assertEqual(len(g27_body["plans"]), 3)
+            # Group #27 (Graves/Draven): Primary Lv.10 is Exodia Sona Full Flex (Sona + Smeech), Secondary is 3 Collab Optional!
+            self.assertIn("DA_Sona19", g27_body["plans"][2]["final_board"])
+            self.assertIn("DA_Smeech19", g27_body["plans"][2]["final_board"])
+            self.assertNotIn("Illbeats", g27_body["plans"][2]["producer_tip"])
+            self.assertIn("DA_Graves19", g27_body["plans"][2]["unlock_board"])
 
             cust = client.post(
                 "/api/unlock-planner",
@@ -4091,7 +4108,8 @@ class UnlockCompatibilityAndPlannerTests(unittest.TestCase):
                 },
             )
             self.assertEqual(cust.status_code, 200)
-            self.assertIn("DA_Sona19", cust.json()["plans"][1]["final_board"])
+            self.assertEqual(len(cust.json()["plans"]), 3)
+            self.assertIn("DA_Sona19", cust.json()["plans"][2]["final_board"])
 
             # POST /api/unlock-planner: Baron, Rakan, Mordekaiser, Teemo, Gu Feng
             for tgt_id in ("baron", "rakan", "mordekaiser", "teemo", "gufeng"):
@@ -4101,6 +4119,81 @@ class UnlockCompatibilityAndPlannerTests(unittest.TestCase):
                 self.assertTrue(body["plans"], f"Empty plans for {tgt_id}")
                 self.assertGreaterEqual(body["plans"][0]["tank_count"], 2)
                 self.assertTrue(body["plans"][0]["team_planner_code"].startswith("02"))
+
+    def test_collab_sona_all_40_groups_shop_odds_exodia_flex_and_producer_bands(self) -> None:
+        from collections import Counter
+
+        from app.static_data import load_static_snapshot
+        from app.unlock_rules import (
+            check_board_unlock_compatibility,
+            list_collab_groups,
+            solve_collab_sona_boards,
+        )
+
+        catalog = load_static_snapshot(ROOT / "data" / "snapshots" / "static_set19.json", env="live")
+        groups = list_collab_groups(catalog)
+        self.assertEqual(len(groups), 40)
+
+        for grp in groups:
+            solved = solve_collab_sona_boards(grp["champions"], Counter(), catalog, grp["label"])
+            cset = set(grp["champions"])
+
+            # Stage 1A (Lv.6 Early Def): 6 units, strictly <= 3 cost, balanced Tank/Dame, unlock-legal
+            b6 = solved["early_def_lv6"]
+            self.assertEqual(len(b6), 6, f"Group #{grp['id']} Lv.6 size != 6")
+            self.assertTrue(
+                all(catalog.champions[c].cost <= 3 for c in b6),
+                f"Group #{grp['id']} Lv.6 contains >3g unit: {[(c, catalog.champions[c].cost) for c in b6]}",
+            )
+            t6 = sum(1 for c in b6 if "tank" in (catalog.champions[c].role or "").lower())
+            self.assertGreaterEqual(t6, 2, f"Group #{grp['id']} Lv.6 too few tanks ({t6})")
+            self.assertGreaterEqual(6 - t6, 2, f"Group #{grp['id']} Lv.6 too few carries")
+            ok6, iss6 = check_board_unlock_compatibility(b6, Counter(), 6, catalog, allow_collab_ids=cset)
+            self.assertTrue(ok6, f"Group #{grp['id']} Lv.6 unlock violation: {iss6}")
+
+            # Stage 1B (Lv.7 Early Print): 7 units, zero 5-costs, unlock-legal
+            b7 = solved["early_print_lv7"]
+            self.assertEqual(len(b7), 7)
+            self.assertTrue(all(catalog.champions[c].cost <= 4 for c in b7))
+            ok7, iss7 = check_board_unlock_compatibility(b7, Counter(), 7, catalog, allow_collab_ids=cset)
+            self.assertTrue(ok7, f"Group #{grp['id']} Lv.7 unlock violation: {iss7}")
+
+            # Stage 2A (Lv.8 Mid Stabilize): 8 units, strictly <= 4 cost, unlock-legal
+            b8 = solved["mid_lv8_board"]
+            self.assertEqual(len(b8), 8)
+            self.assertTrue(all(catalog.champions[c].cost <= 4 for c in b8))
+            ok8, iss8 = check_board_unlock_compatibility(b8, Counter(), 8, catalog, allow_collab_ids=cset)
+            self.assertTrue(ok8, f"Group #{grp['id']} Lv.8 unlock violation: {iss8}")
+
+            # Stage 2B (Lv.9 Fast-10 Bridge): 9 units, unlock-legal
+            b9 = solved["mid_lv9_board"]
+            self.assertEqual(len(b9), 9)
+            ok9, iss9 = check_board_unlock_compatibility(b9, Counter(), 9, catalog, allow_collab_ids=cset)
+            self.assertTrue(ok9, f"Group #{grp['id']} Lv.9 unlock violation: {iss9}")
+
+            # Stage 3 (Lv.10 Exodia Flex Primary & Secondary): 10 units, Sona present, unlock-legal, valid Producer bands only
+            for key in ("primary_lv10", "secondary_lv10"):
+                b10 = solved[key]
+                self.assertEqual(len(b10), 10)
+                self.assertIn("DA_Sona19", b10)
+                ok10, iss10 = check_board_unlock_compatibility(
+                    b10, Counter(), 10, catalog, allow_targets={"DA_Sona19"}, allow_collab_ids=cset
+                )
+                self.assertTrue(ok10, f"Group #{grp['id']} {key} unlock violation: {iss10}")
+
+            for invalid_band in ("Illbeats", "Ocean", "Beach Pop", "Cổ Điển", "Virtuoso"):
+                self.assertNotIn(
+                    invalid_band,
+                    solved["producer_tip"],
+                    f"Group #{grp['id']} recommended invalid Producer band {invalid_band}: {solved['producer_tip']}",
+                )
+
+        # Natural Exodia 3-Collab groups (#33 Mel/K'Sante, #36 Dr. Mundo/Galio) get 3 Collab naturally on Exodia Lv.10!
+        for natural_gid in (33, 36):
+            s_nat = solve_collab_sona_boards(groups[natural_gid - 1]["champions"], Counter(), catalog)
+            self.assertTrue(s_nat["natural_3collab_in_exodia"])
+            self.assertIn("DA_Smeech19", s_nat["primary_lv10"])
+            self.assertIn("DA_Rakan19", s_nat["secondary_lv10"])
 
 
 class Round2AugmentAndGearEnrichmentTests(unittest.TestCase):

@@ -782,6 +782,9 @@ class UnlockPlanCard(BaseModel):
     tier: str = "S"
     target_level: int = 9
     phase_badge: str = ""
+    shop_odds_badge: str = ""
+    unlock_phase_label: str = ""
+    final_phase_label: str = ""
     unlock_board: list[str] = Field(default_factory=list)
     final_board: list[str] = Field(default_factory=list)
     unlock_star_levels: dict[str, int] = Field(default_factory=dict)

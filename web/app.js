@@ -11457,6 +11457,131 @@
     return !(bps.length === 1 && bps[0] === 1);
   }
 
+  const SONA_PRODUCER_BANDS_CLIENT = [
+    "DA_KDA19",
+    "DA_Heartsteel19",
+    "DA_Pentakill19",
+    "DA_TrueDamage19",
+    "DA_IonicSpark19",
+  ];
+
+  const SET19_SHOP_ODDS_VI_CLIENT = {
+    5: "Rate Lv.5: 45/33/20/2/0%",
+    6: "Rate Lv.6: 30/40/25/5/0%",
+    7: "Rate Lv.7: 16/30/43/10/1%",
+    8: "Rate Lv.8: 15/20/32/30/3%",
+    9: "Rate Lv.9: 10/17/25/33/15%",
+    10: "Rate Lv.10: 5/10/20/40/25% + 7v",
+  };
+
+  const EXODIA_SONA_FULL_FLEX_CLIENT = [
+    "DA_Sona19",
+    "DA_Smeech19",
+    "DA_DrMundo19",
+    "DA_Leona19",
+    "DA_Garen19",
+    "DA_Mel19",
+    "DA_19_Ahri",
+    "DA_KSante19",
+    "DA_Galio19",
+    "DA_Swain19",
+  ];
+
+  const EXODIA_SONA_LV9_BRIDGE_CLIENT = [
+    "DA_DrMundo19",
+    "DA_Leona19",
+    "DA_Garen19",
+    "DA_Mel19",
+    "DA_19_Ahri",
+    "DA_KSante19",
+    "DA_Galio19",
+    "DA_Swain19",
+    "DA_Lucian19",
+  ];
+
+  const EXODIA_CORE_SET_CLIENT = new Set(EXODIA_SONA_FULL_FLEX_CLIENT);
+
+  const EARLY_SONA_PRIORITY_UNITS_CLIENT = new Set([
+    "DA_KSante19",
+    "DA_Swain19",
+    "DA_Galio19",
+    "DA_Braum19",
+    "DA_Taric19",
+    "DA_Illaoi19",
+    "DA_Nasus19",
+    "DA_Renekton19",
+    "DA_Zoe19",
+    "DA_Lucian19",
+    "DA_Ezreal19",
+    "DA_RenataGlasc19",
+    "DA_Lux19",
+    "DA_Karthus19",
+  ]);
+
+  const EXODIA_WORTHY_COLLAB_UNITS_CLIENT = new Set([
+    "DA_DrMundo19",
+    "DA_Rell19",
+    "DA_Zeri19",
+    "DA_MissFortune19",
+    "DA_Vi19",
+    "DA_Nunu19",
+    "DA_Vladimir19",
+    "DA_TwistedFate19",
+    "DA_Mel19",
+    "DA_19_Ahri",
+    "DA_Garen19",
+    "DA_Leona19",
+    "DA_Shyvana19",
+    "DA_Yuumi19",
+    "DA_Aurora19",
+    "DA_Jinx19",
+    "DA_Xayah19",
+    "DA_Yone19",
+    "DA_Jhin19",
+    "DA_KSante19",
+    "DA_Galio19",
+    "DA_Swain19",
+    "DA_Braum19",
+  ]);
+
+  function pickSonaProducerBandClient(champIds, emblemTraitCounts) {
+    const counts = new Map();
+    for (const cid of champIds || []) {
+      if (cid === "DA_Sona19" || !state.champById.has(cid)) continue;
+      for (const tid of state.champById.get(cid)?.traits || []) {
+        if (SONA_PRODUCER_BANDS_CLIENT.includes(tid)) {
+          counts.set(tid, (counts.get(tid) || 0) + 1);
+        }
+      }
+    }
+    if (emblemTraitCounts) {
+      for (const tid of SONA_PRODUCER_BANDS_CLIENT) {
+        const ec = emblemTraitCounts.get(tid) || 0;
+        if (ec > 0) counts.set(tid, (counts.get(tid) || 0) + ec);
+      }
+    }
+    const kdaTr = state.traitById.get("DA_KDA19");
+    if (kdaTr) {
+      const kdaCnt = counts.get("DA_KDA19") || 0;
+      const oldBp = activeBpClient(kdaTr.breakpoints || [], kdaCnt);
+      const newBp = activeBpClient(kdaTr.breakpoints || [], kdaCnt + 1);
+      if (newBp != null && (oldBp == null || newBp > oldBp)) {
+        return { traitId: "DA_KDA19", bp: newBp };
+      }
+    }
+    for (const tid of ["DA_Heartsteel19", "DA_IonicSpark19", "DA_Pentakill19", "DA_TrueDamage19"]) {
+      const tr = state.traitById.get(tid);
+      if (!tr) continue;
+      const cnt = counts.get(tid) || 0;
+      const oldBp = activeBpClient(tr.breakpoints || [], cnt);
+      const newBp = activeBpClient(tr.breakpoints || [], cnt + 1);
+      if (newBp != null && (oldBp == null || newBp > oldBp)) {
+        return { traitId: tid, bp: newBp };
+      }
+    }
+    return { traitId: "DA_Heartsteel19", bp: 1 };
+  }
+
   function countActiveNonUniqueTraitsClient(champIds, emblemTraitCounts, extraCollabSet = null) {
     const uniqueIds = Array.from(new Set((champIds || []).filter((cid) => state.champById.has(cid))));
     const counts = new Map();
@@ -11468,6 +11593,10 @@
       for (const tid of trs) {
         counts.set(tid, (counts.get(tid) || 0) + 1);
       }
+    }
+    if (uniqueIds.includes("DA_Sona19")) {
+      const { traitId } = pickSonaProducerBandClient(uniqueIds, emblemTraitCounts);
+      if (traitId) counts.set(traitId, (counts.get(traitId) || 0) + 1);
     }
     if (emblemTraitCounts) {
       for (const [tid, eCnt] of emblemTraitCounts.entries()) {
@@ -14210,143 +14339,484 @@
     };
   }
 
-  function solveCollabSonaBoardsClient(collabChampIds, emblemTraitCounts, groupLabel = "") {
-    const collabSet = new Set((collabChampIds || []).filter((cid) => state.champById.has(cid) && cid !== "DA_Sona19"));
-    const orderedCollab = Array.from(collabSet).sort(
-      (a, b) => (state.champById.get(b)?.cost || 1) - (state.champById.get(a)?.cost || 1) || a.localeCompare(b)
-    );
-    const useCollab = orderedCollab.slice(0, 5);
-    const chosenLv8 = useCollab.slice();
-    const chosenSet = new Set(chosenLv8);
+  function scoreCollabLateUnitClient(cid) {
+    const ch = state.champById.get(cid);
+    if (!ch) return [0, 0, 0, 0, 0, cid];
+    const inCore = EXODIA_CORE_SET_CLIENT.has(cid) ? 1 : 0;
+    const ul = getUnlockRuleClient(cid);
+    const noUnitLock = ul && (ul.requires_any_units || []).length ? 0 : 1;
+    const inWorthy = EXODIA_WORTHY_COLLAB_UNITS_CLIENT.has(cid) ? 1 : 0;
+    const isTank = isTrueTankClient(ch) ? 1 : 0;
+    return [inCore, noUnitLock, ch.cost || 1, inWorthy, isTank, champDisplayName(ch)];
+  }
 
-    while (chosenLv8.length < 8) {
-      const rem = 8 - chosenLv8.length;
-      const curTanks = chosenLv8.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
-      const needTanks = Math.max(0, 3 - curTanks);
+  function cmpLateUnitDescClient(a, b) {
+    const ka = scoreCollabLateUnitClient(a);
+    const kb = scoreCollabLateUnitClient(b);
+    for (let i = 0; i < 5; i += 1) {
+      if (kb[i] !== ka[i]) return kb[i] - ka[i];
+    }
+    return String(ka[5]).localeCompare(String(kb[5]), "vi");
+  }
+
+  function summarizeCollabGroupMetaClient(validCids) {
+    const c12 = validCids.filter((c) => (state.champById.get(c)?.cost || 1) <= 2);
+    const c3 = validCids.filter((c) => (state.champById.get(c)?.cost || 1) === 3);
+    const c45 = validCids.filter((c) => (state.champById.get(c)?.cost || 1) >= 4);
+    const earlyLe3 = validCids
+      .filter((c) => (state.champById.get(c)?.cost || 1) <= 3)
+      .sort((a, b) => {
+        const ca = state.champById.get(a);
+        const cb = state.champById.get(b);
+        return (
+          (ca?.cost || 1) - (cb?.cost || 1) ||
+          (isTrueTankClient(ca) ? 0 : 1) - (isTrueTankClient(cb) ? 0 : 1) ||
+          champDisplayName(ca).localeCompare(champDisplayName(cb), "vi")
+        );
+      });
+    const lateRanked = validCids
+      .filter((c) => !(getUnlockRuleClient(c)?.is_hard_commit))
+      .slice()
+      .sort(cmpLateUnitDescClient);
+    const keep2 = lateRanked.slice(0, 2);
+
+    const parts = [];
+    if (c12.length) parts.push(`${c12.length} tướng 1–2v`);
+    if (c3.length) parts.push(`${c3.length} tướng 3v`);
+    if (c45.length) parts.push(`${c45.length} tướng 4–5v`);
+    const costSummary = parts.join(" · ");
+
+    const coreHits = validCids.filter((c) => EXODIA_CORE_SET_CLIENT.has(c));
+    const earlyTanks = earlyLe3.filter((c) => isTrueTankClient(state.champById.get(c))).length;
+    const natural3Collab = coreHits.length >= 2;
+    const keep3CollabLate =
+      natural3Collab ||
+      (keep2.length === 2 &&
+        keep2.every((c) => EXODIA_WORTHY_COLLAB_UNITS_CLIENT.has(c)) &&
+        Math.max(...keep2.map((c) => state.champById.get(c)?.cost || 1)) >= 4 &&
+        keep2.reduce((sum, c) => sum + (state.champById.get(c)?.cost || 1), 0) >= 7);
+
+    let tempoRating = "B";
+    if (natural3Collab || (earlyLe3.length >= 5 && earlyTanks >= 1 && c45.length >= 1 && keep3CollabLate)) {
+      tempoRating = "S";
+    } else if ((earlyLe3.length >= 4 && earlyTanks >= 1) || keep3CollabLate) {
+      tempoRating = "A";
+    }
+
+    return {
+      early_champions: earlyLe3,
+      late_champions: c45.slice().sort((a, b) => (state.champById.get(b)?.cost || 1) - (state.champById.get(a)?.cost || 1)),
+      cost_summary: costSummary,
+      exodia_fit_champions: keep2,
+      natural_3collab_in_exodia: natural3Collab,
+      keep_3collab_late: keep3CollabLate,
+      tempo_rating: tempoRating,
+      early_cheap_count: earlyLe3.length,
+    };
+  }
+
+  function ensureCollabUnlockPrereqsClient(
+    seedBoard,
+    targetSize,
+    { minCost = 1, maxCost = 5, emblemTraitCounts = null, priorityUnits = null } = {}
+  ) {
+    const board = Array.from(new Set((seedBoard || []).filter((cid) => state.champById.has(cid)))).slice(0, targetSize);
+    const boardSet = new Set(board);
+
+    for (const cid of board.slice()) {
+      const rule = getUnlockRuleClient(cid);
+      if (!rule || board.length >= targetSize) continue;
+
+      const reqUnits = rule.requires_any_units || [];
+      if (reqUnits.length && !reqUnits.some((u) => boardSet.has(u))) {
+        for (const u of reqUnits) {
+          const uch = state.champById.get(u);
+          if (uch && uch.cost <= maxCost && !boardSet.has(u) && board.length < targetSize) {
+            board.push(u);
+            boardSet.add(u);
+            break;
+          }
+        }
+      }
+
+      const reqTraits = rule.requires_traits_any || [];
+      if (reqTraits.length) {
+        const tCounts = new Map();
+        for (const x of board) {
+          for (const tid of state.champById.get(x)?.traits || []) tCounts.set(tid, (tCounts.get(tid) || 0) + 1);
+        }
+        if (emblemTraitCounts) {
+          for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+            const nonN = board.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+            tCounts.set(tid, (tCounts.get(tid) || 0) + Math.min(eCnt, nonN));
+          }
+        }
+        const satisfied = reqTraits.some(([tid, minCnt]) => (tCounts.get(tid) || 0) >= minCnt);
+        if (!satisfied) {
+          const reqTids = new Set(reqTraits.map(([tid]) => tid));
+          let bestBridge = null;
+          let bestBScore = -1e9;
+          for (const ch of state.champions) {
+            if (boardSet.has(ch.id) || ch.cost >= 7 || ch.cost > maxCost) continue;
+            if (!(ch.traits || []).some((tid) => reqTids.has(tid))) continue;
+            const ul = getUnlockRuleClient(ch.id);
+            if (ul && (ul.is_hard_commit || (ul.requires_traits_any || []).length || (ul.requires_any_units || []).length)) {
+              continue;
+            }
+            const isTank = isTrueTankClient(ch);
+            const inPrio = priorityUnits && priorityUnits.has(ch.id) ? 24 : 0;
+            const inBand = ch.cost >= minCost ? 10 : -4;
+            const bScore = inPrio + inBand + (isTank ? 14 : 0) + ch.cost * 4;
+            if (bScore > bestBScore) {
+              bestBScore = bScore;
+              bestBridge = ch.id;
+            }
+          }
+          if (bestBridge && board.length < targetSize) {
+            board.push(bestBridge);
+            boardSet.add(bestBridge);
+          }
+        }
+      }
+    }
+    return board;
+  }
+
+  function fillCollabPhaseBoardClient(
+    seedBoard,
+    targetSize,
+    {
+      minCost = 1,
+      maxCost = 5,
+      minTanks = 3,
+      maxTanks = 4,
+      emblemTraitCounts = null,
+      collabSet = null,
+      priorityUnits = null,
+      allowTargets = null,
+      preferApHolder = false,
+    } = {}
+  ) {
+    const board = ensureCollabUnlockPrereqsClient(seedBoard, targetSize, {
+      minCost,
+      maxCost,
+      emblemTraitCounts,
+      priorityUnits,
+    });
+    const boardSet = new Set(board);
+
+    while (board.length < targetSize) {
+      const rem = targetSize - board.length;
+      const curTanks = board.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const curCarries = board.length - curTanks;
+      const needTanks = Math.max(0, minTanks - curTanks);
+      const needCarries = Math.max(0, 2 - curCarries);
+      const hasApHolder = board.some((cid) => {
+        const ch = state.champById.get(cid);
+        return ch && !isTrueTankClient(ch) && String(ch.role || "").toLowerCase().includes("magic");
+      });
+
       const tCounts = new Map();
-      for (const cid of chosenLv8) {
+      for (const cid of board) {
         for (const tid of state.champById.get(cid)?.traits || []) tCounts.set(tid, (tCounts.get(tid) || 0) + 1);
       }
+      if (emblemTraitCounts) {
+        for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+          const nonN = board.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+          tCounts.set(tid, (tCounts.get(tid) || 0) + Math.min(eCnt, nonN));
+        }
+      }
+
       let bestCid = null;
       let bestScore = -1e9;
       for (const ch of state.champions) {
-        if (chosenSet.has(ch.id) || ch.cost >= 7) continue;
+        if (boardSet.has(ch.id) || ch.cost >= 7 || ch.cost < minCost || ch.cost > maxCost) continue;
         const ul = getUnlockRuleClient(ch.id);
         if (ul && ul.is_hard_commit) continue;
-        if (!canAddUnitUnlockSafeClient(ch.id, chosenLv8, emblemTraitCounts, 8, { allowCollabIds: collabSet })) continue;
+        if (
+          !canAddUnitUnlockSafeClient(ch.id, board, emblemTraitCounts, targetSize, {
+            allowTargets,
+            allowCollabIds: collabSet,
+            strictFinal: true,
+          })
+        ) {
+          continue;
+        }
 
         const isTank = isTrueTankClient(ch);
+        const isApCarry = !isTank && String(ch.role || "").toLowerCase().includes("magic");
         let syn = 0;
         for (const tid of ch.traits || []) {
           const tr = state.traitById.get(tid);
           if (!tr || !isNonUniqueTraitClient(tr)) continue;
           const cur = tCounts.get(tid) || 0;
-          if (cur === 0) continue;
+          const minBp = Math.min(...(tr.breakpoints && tr.breakpoints.length ? tr.breakpoints : [2]));
+          if (cur === 0) {
+            if (minBp === 1) syn += 14;
+            continue;
+          }
           const oldBp = activeBpClient(tr.breakpoints || [], cur);
           const newBp = activeBpClient(tr.breakpoints || [], cur + 1);
-          if (newBp != null && (oldBp == null || newBp > oldBp)) syn += 26 + newBp * 2;
+          if (newBp != null && (oldBp == null || newBp > oldBp)) syn += 28 + newBp * 2;
           else syn += 7;
-          if (emblemTraitCounts.has(tid)) syn += 14;
+          if (emblemTraitCounts && emblemTraitCounts.has(tid)) syn += 14;
         }
+
         let roleBonus = 0;
-        if (rem <= needTanks) roleBonus = isTank ? 140 : -120;
-        else if (needTanks > 0 && isTank) roleBonus = 60;
-        else if (curTanks >= 4 && isTank) roleBonus = -30;
-        const costPts = { 1: 8, 2: 14, 3: 22, 4: 34, 5: 42 }[ch.cost] || 18;
-        const score = syn + roleBonus + costPts;
+        if (rem <= needTanks) roleBonus = isTank ? 150 : -130;
+        else if (rem <= needCarries) roleBonus = isTank ? -120 : 130;
+        else if (needTanks > 0 && isTank) roleBonus = 58;
+        else if (curTanks >= maxTanks && isTank) roleBonus = -55;
+        else if (preferApHolder && !hasApHolder && isApCarry) roleBonus += 22;
+
+        const prioBonus = priorityUnits && priorityUnits.has(ch.id) ? 16 : 0;
+        const ulPen = ul && ul.commit_group !== "flex_universal" ? -10 : 0;
+        let costPts = 18;
+        if (maxCost <= 3) costPts = { 1: 8, 2: 15, 3: 20 }[ch.cost] || 10;
+        else if (maxCost === 4) costPts = { 1: 4, 2: 10, 3: 20, 4: 34 }[ch.cost] || 16;
+        else costPts = { 1: 2, 2: 6, 3: 18, 4: 32, 5: 44 }[ch.cost] || 18;
+
+        const score = syn + roleBonus + prioBonus + costPts + ulPen;
         if (score > bestScore) {
           bestScore = score;
           bestCid = ch.id;
         }
       }
       if (!bestCid) break;
-      chosenLv8.push(bestCid);
-      chosenSet.add(bestCid);
+      board.push(bestCid);
+      boardSet.add(bestCid);
     }
+    return board;
+  }
 
-    const capBoard = chosenLv8.slice();
-    const capSet = new Set(capBoard);
-    if (state.champById.has("DA_Sona19") && !capSet.has("DA_Sona19")) {
-      capBoard.push("DA_Sona19");
-      capSet.add("DA_Sona19");
-    }
-    const allowTargetsSona = new Set(["DA_Sona19"]);
-    while (capBoard.length < 10) {
-      const curTanks = capBoard.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
-      const tCounts = new Map();
-      for (const cid of capBoard) {
-        for (const tid of state.champById.get(cid)?.traits || []) tCounts.set(tid, (tCounts.get(tid) || 0) + 1);
+  function buildSonaProducerTipClient(board, emblemTraitCounts) {
+    const { traitId, bp } = pickSonaProducerBandClient(board, emblemTraitCounts);
+    const hasSmeech = board.includes("DA_Smeech19");
+    if (traitId === "DA_KDA19" && bp && bp >= 3) {
+      if (hasSmeech) {
+        return `Chọn K/DA Sona để kích ${bp} K/DA (giảm năng lượng tung chiêu & đủ 9 tộc/hệ mở Smeech). Mở xong Smeech: giữ K/DA nếu Sona cầm 3 đồ carry, hoặc đổi sang Heartsteel Sona (+2 năng lượng/giây & buff đội).`;
       }
-      let bestCid = null;
-      let bestScore = -1e9;
-      for (const ch of state.champions) {
-        if (capSet.has(ch.id) || ch.cost >= 7 || ch.cost < 4) continue;
-        const ul = getUnlockRuleClient(ch.id);
-        if (ul && ul.is_hard_commit) continue;
-        if (
-          !canAddUnitUnlockSafeClient(ch.id, capBoard, emblemTraitCounts, 10, {
-            allowTargets: allowTargetsSona,
-            allowCollabIds: collabSet,
-          })
-        ) {
-          continue;
-        }
-        const isTank = isTrueTankClient(ch);
-        let syn = 0;
-        for (const tid of ch.traits || []) {
-          const tr = state.traitById.get(tid);
-          if (tr && isNonUniqueTraitClient(tr) && (tCounts.get(tid) || 0) > 0) {
-            const oldBp = activeBpClient(tr.breakpoints || [], tCounts.get(tid));
-            const newBp = activeBpClient(tr.breakpoints || [], tCounts.get(tid) + 1);
-            syn += newBp != null && (oldBp == null || newBp > oldBp) ? 28 : 8;
+      return `Chọn K/DA Sona để kích ${bp} K/DA — giảm năng lượng tung chiêu (lựa chọn #1 khi Sona cầm 3 đồ carry); hoặc Heartsteel Sona nếu ưu tiên buff chỉ số đội.`;
+    }
+    if (traitId && state.traitById.has(traitId) && traitId !== "DA_Heartsteel19" && bp) {
+      const tn = traitDisplayName(state.traitById.get(traitId));
+      return `Chọn ${tn} Sona để kích thẳng mốc ${bp} ${tn}; hoặc ưu tiên K/DA Sona (khi kẹp Ahri + Leona kích 3 K/DA giảm năng lượng) / Heartsteel Sona (+2 năng lượng/giây).`;
+    }
+    return "Chọn Heartsteel Sona (kích thẳng mốc 1 Heartsteel: +2 năng lượng/giây & buff toàn đội) hoặc kẹp Ahri + Leona chọn K/DA Sona (3 K/DA giảm năng lượng tung chiêu & mở Smeech).";
+  }
+
+  function solveCollabSonaBoardsClient(collabChampIds, emblemTraitCounts, groupLabel = "") {
+    const collabSet = new Set((collabChampIds || []).filter((cid) => state.champById.has(cid) && cid !== "DA_Sona19"));
+    const meta = summarizeCollabGroupMetaClient(Array.from(collabSet));
+
+    // 1. Stage 1A — Early Def Lv.6 (6 units, strictly <= 3g, 3 Collab core + 3 cheap frontline/holder)
+    const earlyLe3 = meta.early_champions.slice();
+    const early3Collab = [];
+    if (earlyLe3.length <= 3) {
+      early3Collab.push(...earlyLe3);
+    } else {
+      const tanksE = earlyLe3.filter((c) => isTrueTankClient(state.champById.get(c)));
+      if (tanksE.length) early3Collab.push(tanksE[0]);
+      for (const c of earlyLe3) {
+        if (early3Collab.length >= 3) break;
+        if (!early3Collab.includes(c)) early3Collab.push(c);
+      }
+    }
+    const earlyDefLv6 = fillCollabPhaseBoardClient(early3Collab, 6, {
+      minCost: 1,
+      maxCost: 3,
+      minTanks: 3,
+      maxTanks: 3,
+      emblemTraitCounts,
+      collabSet,
+      priorityUnits: EARLY_SONA_PRIORITY_UNITS_CLIENT,
+      preferApHolder: true,
+    });
+
+    // 2. Stage 1B — Early Print Lv.7 (7 units, up to 5 Collab <= 4g, fillers strictly <= 3g, zero 5g)
+    const cheapLe4 = Array.from(collabSet)
+      .filter((cid) => (state.champById.get(cid)?.cost || 1) <= 4 && !(getUnlockRuleClient(cid)?.is_hard_commit))
+      .sort((a, b) => {
+        const ca = state.champById.get(a);
+        const cb = state.champById.get(b);
+        return (
+          (ca?.cost || 1) - (cb?.cost || 1) ||
+          (isTrueTankClient(ca) ? 0 : 1) - (isTrueTankClient(cb) ? 0 : 1) ||
+          champDisplayName(ca).localeCompare(champDisplayName(cb), "vi")
+        );
+      });
+    const printCollabSeed = cheapLe4.slice(0, 5);
+    const earlyPrintLv7 = fillCollabPhaseBoardClient(printCollabSeed, 7, {
+      minCost: 1,
+      maxCost: 3,
+      minTanks: 2,
+      maxTanks: 4,
+      emblemTraitCounts,
+      collabSet,
+      priorityUnits: EARLY_SONA_PRIORITY_UNITS_CLIENT,
+      preferApHolder: true,
+    });
+
+    // 3. Stage 2A — Mid-Game Stabilize Lv.8 (8 units, strictly <= 4g, keeps 3 strongest Collab to finish 20/20)
+    const mid3Collab = Array.from(collabSet)
+      .filter((cid) => (state.champById.get(cid)?.cost || 1) <= 4 && !(getUnlockRuleClient(cid)?.is_hard_commit))
+      .sort(cmpLateUnitDescClient)
+      .slice(0, 3);
+    const midLv8Board = fillCollabPhaseBoardClient(mid3Collab, 8, {
+      minCost: 2,
+      maxCost: 4,
+      minTanks: 3,
+      maxTanks: 4,
+      emblemTraitCounts,
+      collabSet,
+      priorityUnits: EXODIA_CORE_SET_CLIENT,
+      preferApHolder: true,
+    });
+
+    // 4. Stage 2B — Fast-10 Bridge Lv.9 (9 units, drops weak 1-2g Collab after 20/20 -> Exodia Bridge)
+    const keep2Collab = meta.exodia_fit_champions.slice();
+    let midLv9Board;
+    if (meta.keep_3collab_late && keep2Collab.length) {
+      const lv9Seed = ensureCollabUnlockPrereqsClient(keep2Collab, 9, {
+        minCost: 2,
+        maxCost: 5,
+        emblemTraitCounts,
+        priorityUnits: EXODIA_CORE_SET_CLIENT,
+      });
+      for (const cid of EXODIA_SONA_LV9_BRIDGE_CLIENT) {
+        if (lv9Seed.length >= 9) break;
+        if (state.champById.has(cid) && !lv9Seed.includes(cid)) {
+          if (canAddUnitUnlockSafeClient(cid, lv9Seed, emblemTraitCounts, 9, { allowCollabIds: collabSet, strictFinal: true })) {
+            lv9Seed.push(cid);
           }
         }
-        const score = syn + (curTanks < 4 && isTank ? 35 : 0) + ch.cost * 8;
-        if (score > bestScore) {
-          bestScore = score;
-          bestCid = ch.id;
-        }
       }
-      if (!bestCid) break;
-      capBoard.push(bestCid);
-      capSet.add(bestCid);
+      midLv9Board = fillCollabPhaseBoardClient(lv9Seed, 9, {
+        minCost: 3,
+        maxCost: 5,
+        minTanks: 4,
+        maxTanks: 5,
+        emblemTraitCounts,
+        collabSet,
+        priorityUnits: EXODIA_CORE_SET_CLIENT,
+      });
+    } else {
+      midLv9Board = EXODIA_SONA_LV9_BRIDGE_CLIENT.filter((cid) => state.champById.has(cid)).slice(0, 9);
     }
 
-    const bandTraits = [
-      "DA_KDA19",
-      "DA_Pentakill19",
-      "DA_TrueDamage19",
-      "DA_OceanSong19",
-      "DA_IonicSpark19",
-      "DA_Heartsteel19",
-      "DA_Illbeats19",
-      "DA_Virtuosos19",
-    ];
-    const bandCounts = new Map();
-    for (const cid of capBoard) {
-      for (const tid of state.champById.get(cid)?.traits || []) {
-        if (bandTraits.includes(tid)) bandCounts.set(tid, (bandCounts.get(tid) || 0) + 1);
+    // 5. Stage 3A — Exodia Sona Lv.10 Full Flex (10 units)
+    const exodiaFullFlexLv10 = EXODIA_SONA_FULL_FLEX_CLIENT.filter((cid) => state.champById.has(cid)).slice(0, 10);
+
+    // 6. Stage 3B — Exodia Sona + 3 Collab (Optional) or Exodia + Rakan 7g Mega Cap
+    const natural3Collab = Boolean(meta.natural_3collab_in_exodia);
+    let exodia3CollabLv10;
+    let exodiaAltLv10;
+    if (natural3Collab) {
+      exodia3CollabLv10 = exodiaFullFlexLv10.slice();
+      const swapRakan = keep2Collab.includes("DA_19_Ahri") ? "DA_Garen19" : "DA_19_Ahri";
+      exodiaAltLv10 = exodiaFullFlexLv10.map((cid) => (cid === swapRakan && state.champById.has("DA_Rakan19") ? "DA_Rakan19" : cid));
+    } else {
+      const seed3c = [];
+      if (state.champById.has("DA_Sona19")) seed3c.push("DA_Sona19");
+      for (const cid of keep2Collab) {
+        if (!seed3c.includes(cid) && state.champById.has(cid)) seed3c.push(cid);
       }
+      const allowSona = new Set(["DA_Sona19"]);
+      const exodia3c9 = fillCollabPhaseBoardClient(seed3c, 9, {
+        minCost: 3,
+        maxCost: 5,
+        minTanks: 4,
+        maxTanks: 5,
+        emblemTraitCounts,
+        collabSet,
+        priorityUnits: EXODIA_CORE_SET_CLIENT,
+        allowTargets: allowSona,
+      });
+      let canSlotSmeech = false;
+      if (state.champById.has("DA_Smeech19") && !exodia3c9.includes("DA_Smeech19")) {
+        const cand10 = exodia3c9.concat("DA_Smeech19");
+        const nu10 = countActiveNonUniqueTraitsClient(cand10, emblemTraitCounts, collabSet);
+        if (
+          nu10.length >= 9 &&
+          canAddUnitUnlockSafeClient("DA_Smeech19", exodia3c9, emblemTraitCounts, 10, {
+            allowTargets: allowSona,
+            allowCollabIds: collabSet,
+            strictFinal: true,
+          })
+        ) {
+          canSlotSmeech = true;
+        }
+      }
+      exodia3CollabLv10 = canSlotSmeech
+        ? exodia3c9.concat("DA_Smeech19")
+        : fillCollabPhaseBoardClient(exodia3c9, 10, {
+            minCost: 4,
+            maxCost: 5,
+            minTanks: 4,
+            maxTanks: 5,
+            emblemTraitCounts,
+            collabSet,
+            priorityUnits: EXODIA_CORE_SET_CLIENT,
+            allowTargets: allowSona,
+          });
+      exodiaAltLv10 = exodiaFullFlexLv10.slice();
     }
-    let producerTip = "Chọn Nhà Sản Xuất: K/DA (giảm năng lượng tung chiêu cho Sona) hoặc ban nhạc kích mốc gần nhất trên bàn.";
-    for (const [tid, cnt] of Array.from(bandCounts.entries()).sort((a, b) => b[1] - a[1])) {
-      const tr = state.traitById.get(tid);
-      if (!tr) continue;
-      const oldBp = activeBpClient(tr.breakpoints || [], cnt);
-      const newBp = activeBpClient(tr.breakpoints || [], cnt + 1);
-      if (newBp != null && (oldBp == null || newBp > oldBp)) {
-        const tn = traitDisplayName(tr);
-        producerTip = `Chọn Nhà Sản Xuất: ${tn} để Sona kích thẳng mốc ${newBp} ${tn} (nếu đủ mốc ưu tiên K/DA để giảm năng lượng chiêu).`;
-        break;
-      }
+
+    const recommend3CollabLate = Boolean(meta.keep_3collab_late);
+    const primaryLv10 = recommend3CollabLate ? exodia3CollabLv10 : exodiaFullFlexLv10;
+    const secondaryLv10 = natural3Collab ? exodiaAltLv10 : recommend3CollabLate ? exodiaFullFlexLv10 : exodia3CollabLv10;
+    const producerTip = buildSonaProducerTipClient(primaryLv10, emblemTraitCounts);
+    const keep2Names = keep2Collab.map((c) => champDisplayName(state.champById.get(c))).filter(Boolean);
+    const early3Names = early3Collab.map((c) => champDisplayName(state.champById.get(c))).filter(Boolean);
+    const earlyPrint4g = printCollabSeed
+      .filter((c) => (state.champById.get(c)?.cost || 1) >= 4)
+      .map((c) => champDisplayName(state.champById.get(c)));
+    const collabOnPrint = earlyPrintLv7.filter((c) => collabSet.has(c)).length;
+
+    let earlyNoteVi;
+    if (meta.early_cheap_count >= 5) {
+      earlyNoteVi = `Nhóm này có ${meta.early_cheap_count} tướng 1–3 vàng (${meta.cost_summary}) — rất dễ mở 3 Collab (${early3Names.join(", ")}) ở Cấp 5–6 để giữ chuỗi thắng, và có thể đẩy lên ${collabOnPrint} Collab ở Cấp 6–7 in tướng miễn phí mà không cần tướng 4–5 vàng!`;
+    } else if (meta.early_cheap_count >= 3) {
+      const extra4g = earlyPrint4g.length ? ` (${earlyPrint4g.join(", ")} là 4 vàng — chỉ rate 5% ở Lv.6 / 10% ở Lv.7)` : "";
+      earlyNoteVi = `Cấu trúc giá: ${meta.cost_summary}. Cấp 5–6 def chắc bằng 3 Collab rẻ (${early3Names.join(", ")}) + Tank 2–3 vàng; KHÔNG cố ép 5 Collab sớm${extra4g} — chỉ kẹp thêm khi bài thắng chuỗi hoặc in ra tự nhiên.`;
+    } else {
+      earlyNoteVi = `Nhóm này nhiều tướng đắt (${meta.cost_summary}). Cấp 5–6 def bằng form khỏe nhất giữ chuỗi thắng, đợi Cấp 7–8 (rate 3–4 vàng cao) mới chốt 3 Collab farm đủ 20 Cảm Hứng.`;
+    }
+
+    let exodiaNoteVi;
+    if (natural3Collab) {
+      exodiaNoteVi = `Nhóm Collab này trùng thẳng khung Exodia Sona (${keep2Names.join(" + ")}) → lên Cấp 10 kích sẵn 3 Collab MIỄN PHÍ cùng Sona + Smeech 7 vàng mà không tốn slot rác!`;
+    } else if (recommend3CollabLate) {
+      exodiaNoteVi = `3 Collab Tùy Chọn rất đáng giữ: Sona + ${keep2Names.join(" + ")} đều là tướng chất lượng cuối trận (+12% SMCK/SMPT & tiếp tục in tướng), hoặc bấm nút chuyển sang Exodia Full Flex nếu roll ra nhiều 5–7 vàng.`;
+    } else {
+      exodiaNoteVi = `KHÔNG cần giữ 5 Collab (thậm chí nên bán sạch Collab nhỏ sau khi xong 20 Cảm Hứng) để chốt Exodia Sona Full Flex mạnh nhất! Chỉ chọn biến thể 3 Collab Tùy Chọn (giữ ${keep2Names.join(" + ")}) nếu lên sớm 2★ và thiếu carry phụ.`;
     }
 
     return {
-      group_label: groupLabel || `Collab (${useCollab.length} tướng)`,
-      collab_champions: useCollab,
-      midgame_board: chosenLv8,
-      sona_cap_board: capBoard,
+      group_label: groupLabel || `Collab (${collabSet.size} tướng)`,
+      collab_champions: Array.from(collabSet).sort(
+        (a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1) || a.localeCompare(b)
+      ),
+      early_def_lv6: earlyDefLv6,
+      early_print_lv7: earlyPrintLv7,
+      early_print_collab_count: collabOnPrint,
+      mid_lv8_board: midLv8Board,
+      mid_lv9_board: midLv9Board,
+      exodia_full_flex_lv10: exodiaFullFlexLv10,
+      exodia_3collab_lv10: exodia3CollabLv10,
+      primary_lv10: primaryLv10,
+      secondary_lv10: secondaryLv10,
+      natural_3collab_in_exodia: natural3Collab,
+      recommend_3collab_late: recommend3CollabLate,
+      keep2_collab: keep2Collab,
+      keep2_names: keep2Names,
+      cost_summary: meta.cost_summary,
+      tempo_rating: meta.tempo_rating,
+      early_note_vi: earlyNoteVi,
+      exodia_note_vi: exodiaNoteVi,
       producer_tip: producerTip,
+      midgame_board: midLv8Board,
+      sona_cap_board: primaryLv10,
     };
   }
 
@@ -14382,6 +14852,10 @@
       tier = "S",
       targetLevel = 9,
       phaseBadge = "",
+      shopOddsBadge = "",
+      unlockPhaseLabel = "",
+      finalPhaseLabel = "",
+      swapSummaryOverride = "",
       unlockBoard = [],
       finalBoard = [],
       swapOut = null,
@@ -14400,10 +14874,11 @@
       const collabSet = new Set(collabChamps.filter((c) => state.champById.has(c)));
       const evalNu = champId === "DA_Smeech19" ? uBoard : fBoard;
       const nuTraits = countActiveNonUniqueTraitsClient(evalNu, embTraitCounts, collabSet);
-      const traitsFinal = computeTraitsWithEmblemsClient(fBoard, embTraitCounts);
+      let traitsFinal = computeTraitsWithEmblemsClient(fBoard, embTraitCounts);
       if (collabSet.size && state.traitById.has("DA_Collab19")) {
         const cCnt = fBoard.filter((cid) => collabSet.has(cid) || cid === "DA_Sona19").length;
-        if (cCnt > 0 && !traitsFinal.some((t) => t.id === "DA_Collab19")) {
+        if (cCnt > 0) {
+          traitsFinal = traitsFinal.filter((t) => t.id !== "DA_Collab19");
           const trC = state.traitById.get("DA_Collab19");
           traitsFinal.unshift({
             id: "DA_Collab19",
@@ -14421,6 +14896,17 @@
         ? assignEmblemsToBoardClient(fBoard, selectedEmbs, null, metaFreq)
         : { holders: [] };
 
+      const populateBoardItems = (boardList, targetMap) => {
+        const champs = boardList.map((cid) => state.champById.get(cid)).filter(Boolean);
+        const carries = champs.filter((c) => isTrueCarryClient(c)).sort((a, b) => b.cost - a.cost);
+        const tanks = champs.filter((c) => isTrueTankClient(c)).sort((a, b) => b.cost - a.cost);
+        for (const c of [...carries.slice(0, 2), ...tanks.slice(0, 1)]) {
+          if (targetMap[c.id]) continue;
+          const its = (bisMap.get(c.id) || []).slice(0, 3);
+          if (its.length) targetMap[c.id] = its;
+        }
+      };
+
       const coreItems = {};
       if (coreItemsOverride) {
         for (const [cid, list] of Object.entries(coreItemsOverride)) {
@@ -14429,12 +14915,9 @@
           }
         }
       } else {
-        const champs = fBoard.map((cid) => state.champById.get(cid)).filter(Boolean);
-        const carries = champs.filter((c) => isTrueCarryClient(c)).sort((a, b) => b.cost - a.cost);
-        const tanks = champs.filter((c) => isTrueTankClient(c)).sort((a, b) => b.cost - a.cost);
-        for (const c of [...carries.slice(0, 2), ...tanks.slice(0, 1)]) {
-          const its = (bisMap.get(c.id) || []).slice(0, 3);
-          if (its.length) coreItems[c.id] = its;
+        populateBoardItems(fBoard, coreItems);
+        if (uBoard.length && uBoard.join(",") !== fBoard.join(",")) {
+          populateBoardItems(uBoard, coreItems);
         }
       }
       for (const h of holders) {
@@ -14444,14 +14927,23 @@
         }
         coreItems[h.champion_id] = cur.slice(0, 3);
       }
-      if (fBoard.includes("DA_Sona19") && !coreItems.DA_Sona19) {
-        coreItems.DA_Sona19 = ["DA_BlueBuff", "DA_AdaptiveHelm", "DA_JeweledGauntlet"].filter((i) => state.itemById.has(i));
+      if (fBoard.includes("DA_Sona19") || uBoard.includes("DA_Sona19")) {
+        const sonaBanned = new Set(["DA_SpearOfShojin", "DA_NashorsTooth"]);
+        const cleanSona = (coreItems.DA_Sona19 || []).filter((i) => !sonaBanned.has(i));
+        for (const iid of ["DA_BlueBuff", "DA_AdaptiveHelm", "DA_ArchangelsStaff", "DA_RabadonsDeathcap", "DA_JeweledGauntlet"]) {
+          if (cleanSona.length >= 3) break;
+          if (state.itemById.has(iid) && !cleanSona.includes(iid)) cleanSona.push(iid);
+        }
+        coreItems.DA_Sona19 = cleanSona.slice(0, 3);
       }
-      if (fBoard.includes("DA_Smeech19") && !coreItems.DA_Smeech19) {
+      if ((fBoard.includes("DA_Smeech19") || uBoard.includes("DA_Smeech19")) && !coreItems.DA_Smeech19) {
         coreItems.DA_Smeech19 = ["DA_Bloodthirster", "DA_TitansResolve", "DA_SteraksGage"].filter((i) => state.itemById.has(i));
       }
-      if (fBoard.includes("DA_BaronNashor19") && !coreItems.DA_BaronNashor19) {
+      if ((fBoard.includes("DA_BaronNashor19") || uBoard.includes("DA_BaronNashor19")) && !coreItems.DA_BaronNashor19) {
         coreItems.DA_BaronNashor19 = ["DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper"].filter((i) => state.itemById.has(i));
+      }
+      if ((fBoard.includes("DA_DrMundo19") || uBoard.includes("DA_DrMundo19")) && !coreItems.DA_DrMundo19) {
+        coreItems.DA_DrMundo19 = ["DA_GargoyleStoneplate", "DA_WarmogsArmor", "DA_SpiritVisage"].filter((i) => state.itemById.has(i));
       }
 
       // Compute exact per-champion unlock & final star levels + summary
@@ -14549,9 +15041,10 @@
       const swapOutName = swapOut && state.champById.has(swapOut) ? champDisplayName(state.champById.get(swapOut)) : "";
       const tgtName = champObj ? champDisplayName(champObj) : "";
       const swapSummary =
-        swapOutName && tgtName && fBoard.includes(champId) && uBoard.includes(swapOut) && !fBoard.includes(swapOut)
+        swapSummaryOverride ||
+        (swapOutName && tgtName && fBoard.includes(champId) && uBoard.includes(swapOut) && !fBoard.includes(swapOut)
           ? `Sau khi mở khóa: Thay ${swapOutName} → ${tgtName}`
-          : "";
+          : "");
       const tankCount = fBoard.filter((c) => isTrueTankClient(state.champById.get(c))).length;
       const carryCount = fBoard.length - tankCount;
       const holderNotes = holders.length
@@ -14564,6 +15057,9 @@
         tier,
         target_level: targetLevel,
         phase_badge: phaseBadge,
+        shop_odds_badge: shopOddsBadge,
+        unlock_phase_label: unlockPhaseLabel,
+        final_phase_label: finalPhaseLabel,
         unlock_board: uBoard,
         final_board: fBoard,
         unlock_star_levels: uStars,
@@ -14588,6 +15084,109 @@
         tank_count: tankCount,
         carry_count: carryCount,
       };
+    };
+
+    const buildCollabThreeStageCards = (idPrefix, grpLabel, sharedTraits, solved) => {
+      const collabList = solved.collab_champions || [];
+      const collabSetLocal = new Set(collabList);
+      const collabOnDef = (solved.early_def_lv6 || []).filter((c) => collabSetLocal.has(c)).length;
+      const collabOnPrint = solved.early_print_collab_count || 0;
+      const keep2Str = (solved.keep2_names || []).length ? solved.keep2_names.join(" + ") : "2 Collab cao nhất";
+      const sharedArch = (sharedTraits || []).slice(0, 3).join(" · ") || "Collab Tempo Flex";
+
+      const cardEarly = makeCard({
+        id: `${idPrefix}-early-def`,
+        name: `Giai Đoạn 1 (Cấp 6) · Form Def Đầu Game — ${grpLabel}`,
+        archetype: `${sharedArch} · Chỉ Tướng 1–3 Vàng`,
+        tier: solved.tempo_rating || "S",
+        targetLevel: 6,
+        phaseBadge: `Stage 2–3 · ${collabOnDef} Collab Giữ Chuỗi Thắng`,
+        shopOddsBadge: SET19_SHOP_ODDS_VI_CLIENT[6],
+        unlockPhaseLabel: `Cấp 7 · ${collabOnPrint} Collab In Tướng`,
+        finalPhaseLabel: `Cấp 6 · ${collabOnDef} Collab Def`,
+        swapSummaryOverride:
+          "Mặc định: Cấp 6 Def giữ chuỗi (100% tướng 1–3 vàng) · Bật biến thể Cấp 7 nếu bài khỏe muốn in thêm bản sao Collab",
+        unlockBoard: solved.early_print_lv7,
+        finalBoard: solved.early_def_lv6,
+        collabChamps: collabList,
+        producerTip: "",
+        roadmap: [
+          solved.early_note_vi,
+          "Cơ chế in tướng: Mỗi 7 lần Truyền Cảm Hứng trong giao tranh người chơi sẽ tặng bản sao tướng Collab miễn phí → ưu tiên lắp đồ sớm (Bùa Xanh, Mũ Thích Nghi, Quỷ Thư, Thú Tượng) lên tướng 2★ cầm hộ đồ Sona/Tank để thắng chuỗi giữ máu.",
+        ],
+      });
+
+      const cardBridge = makeCard({
+        id: `${idPrefix}-fast10-bridge`,
+        name: "Giai Đoạn 2 (Cấp 8–9) · Xả Collab Nhỏ & Cầu Nối Fast 10",
+        archetype: "Giữ Máu · Bỏ Collab 1–2 Vàng Sau 20 Cảm Hứng",
+        tier: "S",
+        targetLevel: 9,
+        phaseBadge: "Stage 4–5 · Chốt 20 Cảm Hứng → Đẩy Cấp 10",
+        shopOddsBadge: SET19_SHOP_ODDS_VI_CLIENT[9],
+        unlockPhaseLabel: "Cấp 8 · Chốt 20 Cảm Hứng",
+        finalPhaseLabel: "Cấp 9 · Cầu Nối Exodia",
+        swapSummaryOverride:
+          "Cấp 8 (30% 4v · 3% 5v): giữ 3 Collab chốt 20 Cảm Hứng · Cấp 9 (15% 5v): XẢ Collab nhỏ, xoay khung Exodia giữ máu lên 10",
+        unlockBoard: solved.mid_lv8_board,
+        finalBoard: solved.mid_lv9_board,
+        collabChamps: collabList,
+        producerTip: "",
+        roadmap: [
+          "Đủ 20/20 Truyền Cảm Hứng là KHÔNG cần giữ 5 Collab (hay thậm chí 3 Collab 1–2 vàng) nữa — bán ngay tướng Collab yếu để thay bằng khung 4–5 vàng giữ máu.",
+          "Ưu tiên lõi Kinh Tế / XP (Thăng Cấp, Quỹ Phòng Hộ, Chuyên Gia Cuối Trận, Tải Kiến Thức) và kỳ ngộ nhiều tài nguyên để roll nhẹ ở Cấp 9 (rate 15% 5 vàng) rồi up thẳng Cấp 10 (68 XP).",
+          "Mẹo mở Smeech sớm: giữ bộ K'Sante + Galio + Swain + Leona + Garen + Mel + Ahri + Lucian để lên 10 kẹp K/DA Sona là đủ 9/9 tộc/hệ mở luôn Smeech!",
+        ],
+      });
+
+      let lv10Title;
+      let lv10Badge;
+      let lv10FinalLbl;
+      let lv10UnlockLbl;
+      let lv10SwapTxt;
+      if (solved.natural_3collab_in_exodia) {
+        lv10Title = `Giai Đoạn 3 (Cấp 10) · Exodia Sona Flex + 3 Collab Tự Nhiên (${keep2Str})`;
+        lv10Badge = "Cấp 10 · Exodia + 3 Collab Miễn Phí";
+        lv10FinalLbl = "Exodia + 3 Collab";
+        lv10UnlockLbl = "Exodia + Rakan 7v";
+        lv10SwapTxt = `Nhóm này trùng sẵn khung Exodia (${keep2Str}) → 3 Collab MIỄN PHÍ! Chuyển nút để xem biến thể Max Cap kẹp Rakan 7 vàng`;
+      } else if (solved.recommend_3collab_late) {
+        lv10Title = `Giai Đoạn 3 (Cấp 10) · Exodia Sona Flex (3 Collab Tùy Chọn: ${keep2Str})`;
+        lv10Badge = "Cấp 10 · Exodia Flex + 3 Collab";
+        lv10FinalLbl = "Exodia + 3 Collab";
+        lv10UnlockLbl = "Exodia Full Flex (0 Collab)";
+        lv10SwapTxt = `3 Collab Tùy Chọn (${keep2Str}) rất mạnh cuối trận · Hoặc chuyển sang Exodia Full Flex (Sona + Smeech 7v) nếu roll nhiều 5 vàng`;
+      } else {
+        lv10Title = "Giai Đoạn 3 (Cấp 10) · Exodia Sona Lv.10 Flex (3 Collab Tùy Chọn)";
+        lv10Badge = "Cấp 10 · Exodia Full Flex (Khuyên Dùng)";
+        lv10FinalLbl = "Exodia Full Flex";
+        lv10UnlockLbl = `3 Collab Tùy Chọn (${keep2Str})`;
+        lv10SwapTxt = `Khuyên dùng Exodia Full Flex (bán sạch Collab nhỏ, kẹp Sona + Smeech 7v) · Bấm nút bên phải nếu muốn giữ 3 Collab (${keep2Str})`;
+      }
+
+      const cardExodia = makeCard({
+        id: `${idPrefix}-lv10-exodia`,
+        name: lv10Title,
+        archetype: "Exodia Sona 7v · Smeech 7v · 5 Vàng Flex",
+        tier: "S",
+        targetLevel: 10,
+        phaseBadge: lv10Badge,
+        shopOddsBadge: SET19_SHOP_ODDS_VI_CLIENT[10],
+        unlockPhaseLabel: lv10UnlockLbl,
+        finalPhaseLabel: lv10FinalLbl,
+        swapSummaryOverride: lv10SwapTxt,
+        unlockBoard: solved.secondary_lv10,
+        finalBoard: solved.primary_lv10,
+        collabChamps: collabList,
+        producerTip: solved.producer_tip,
+        roadmap: [
+          solved.exodia_note_vi,
+          "Đồ chuẩn Sona (2 Năng Lượng + 1 SMPT): Bùa Xanh + Mũ Thích Nghi + Quyền Trượng Thiên Thần / Mũ Phù Thủy / Găng Bảo Thạch (Sona KHÔNG đánh thường → TUYỆT ĐỐI TRÁNH Shojin và Nanh Nashor!).",
+          "Linh hoạt cuối trận: Nếu mở được Rakan 7 vàng (thắng 4 / thua 3 ở Cấp 8+), thay thẳng Ahri → Rakan 7v; dàn Tank tuyến trước (Dr. Mundo, Leona, Garen) giúp Sona tung 2–3 đợt sóng âm quét sạch bàn.",
+        ],
+      });
+
+      return [cardEarly, cardBridge, cardExodia];
     };
 
     const plans = [];
@@ -14654,102 +15253,39 @@
         resolvedCollabLabel = `Nhóm Collab Tùy Chọn (${customClean.length} tướng)`;
         resolvedCollabChamps = customClean.slice(0, 6);
         const solved = solveCollabSonaBoardsClient(resolvedCollabChamps, embTraitCounts, resolvedCollabLabel);
-        plans.push(
-          makeCard({
-            id: "collab-custom-lv8",
-            name: `Giai Đoạn 1 (Cấp 8) · ${resolvedCollabLabel} Farm 20 Cảm Hứng`,
-            archetype: "5 Collab · Farm Cảm Hứng",
-            tier: "S",
-            targetLevel: 8,
-            phaseBadge: "Cấp 8 · 3–5 Collab Farm Cảm Hứng",
-            unlockBoard: solved.midgame_board,
-            finalBoard: solved.midgame_board,
-            collabChamps: solved.collab_champions,
-            producerTip: solved.producer_tip,
-            roadmap: [
-              "Stage 2–4: Kẹp sớm 3–5 tướng Collab cùng dàn Tank tuyến trước (≥3 Tank) để farm đủ 20 lần Truyền Cảm Hứng.",
-              "Giữ máu + tích kinh tế/XP đẩy thẳng lên Cấp 10 mở Sona.",
-            ],
-          }),
-          makeCard({
-            id: "collab-custom-lv10-sona",
-            name: `Giai Đoạn 2 (Cấp 10) · Max Cap Sona (7 Vàng) — ${resolvedCollabLabel}`,
-            archetype: "Collab · Nhà Sản Xuất · Sona Carry",
-            tier: "S",
-            targetLevel: 10,
-            phaseBadge: "Cấp 10 · Mở Khóa Sona 7 Vàng",
-            unlockBoard: solved.midgame_board,
-            finalBoard: solved.sona_cap_board,
-            collabChamps: solved.collab_champions,
-            producerTip: solved.producer_tip,
-            roadmap: [
-              "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (Sona chuyển AD & Tốc Đánh thành AP, TRÁNH Shojin và Nanh Nashor!).",
-              solved.producer_tip,
-            ],
-          })
-        );
+        plans.push(...buildCollabThreeStageCards("collab-custom", resolvedCollabLabel, [], solved));
       } else if (selGroup) {
         resolvedCollabGroupId = selGroup.id;
         resolvedCollabLabel = selGroup.label;
         resolvedCollabChamps = selGroup.champions.slice();
         const solved = solveCollabSonaBoardsClient(resolvedCollabChamps, embTraitCounts, resolvedCollabLabel);
-        plans.push(
-          makeCard({
-            id: `collab-g${selGroup.id}-lv8`,
-            name: `Giai Đoạn 1 (Cấp 8) · ${selGroup.label} — Farm 20 Cảm Hứng`,
-            archetype: (selGroup.shared_traits || []).slice(0, 3).join(" · ") || "5 Collab Flex",
-            tier: "S",
-            targetLevel: 8,
-            phaseBadge: "Cấp 8 · 5 Collab Cân Bằng Tank/Dame",
-            unlockBoard: solved.midgame_board,
-            finalBoard: solved.midgame_board,
-            collabChamps: solved.collab_champions,
-            producerTip: solved.producer_tip,
-            roadmap: [
-              `Nhóm Collab #${selGroup.id}: ${(selGroup.champion_names || []).join(", ")}.`,
-              "Cấp 6–8: Giữ tối thiểu 3 Tank tuyến trước để nhóm 5 Collab chịu đòn & tích nhanh 20 lần Truyền Cảm Hứng.",
-              "Đẩy cấp 10 mở khóa Sona 7 vàng.",
-            ],
-          }),
-          makeCard({
-            id: `collab-g${selGroup.id}-lv10-sona`,
-            name: `Giai Đoạn 2 (Cấp 10) · Max Cap Sona — ${selGroup.label}`,
-            archetype: "Sona 7 Vàng · Collab · Nhà Sản Xuất",
-            tier: "S",
-            targetLevel: 10,
-            phaseBadge: "Cấp 10 · Max Cap Sona 7 Vàng",
-            unlockBoard: solved.midgame_board,
-            finalBoard: solved.sona_cap_board,
-            collabChamps: solved.collab_champions,
-            producerTip: solved.producer_tip,
-            roadmap: [
-              "Cấp 10 + 20 Truyền Cảm Hứng → thả Sona vào sân kích trọn 5–6 Collab.",
-              "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch / Vô Cực (KHÔNG ghép Shojin hay Nanh Nashor).",
-              solved.producer_tip,
-            ],
-          })
-        );
+        plans.push(...buildCollabThreeStageCards(`collab-g${selGroup.id}`, selGroup.label, selGroup.shared_traits || [], solved));
       } else {
-        for (const gid of [19, 1, 15, 31]) {
+        for (const gid of [33, 36, 19, 15]) {
           const grp = groups.find((g) => g.id === gid);
           if (!grp) continue;
           const solved = solveCollabSonaBoardsClient(grp.champions, embTraitCounts, grp.label);
           plans.push(
             makeCard({
               id: `collab-featured-g${gid}`,
-              name: `${grp.label} → Cấp 10 Sona`,
-              archetype: (grp.shared_traits || []).slice(0, 3).join(" · ") || "Collab → Sona",
-              tier: "S",
+              name: `${grp.label} → Exodia Sona Cấp 10 Flex`,
+              archetype: `${grp.cost_summary || solved.cost_summary} · ${(grp.shared_traits || []).slice(0, 2).join(" · ") || "Collab → Exodia Sona"}`,
+              tier: grp.tempo_rating || solved.tempo_rating || "S",
               targetLevel: 10,
-              phaseBadge: `Nhóm Collab #${gid} · Cấp 8 → Cấp 10 Sona`,
-              unlockBoard: solved.midgame_board,
-              finalBoard: solved.sona_cap_board,
+              phaseBadge: `Nhóm #${gid} · Cấp 6 Def → Cấp 10 Exodia Sona`,
+              shopOddsBadge: SET19_SHOP_ODDS_VI_CLIENT[10],
+              unlockPhaseLabel: "Cấp 6 · 3 Collab Def",
+              finalPhaseLabel: "Cấp 10 · Exodia Sona",
+              swapSummaryOverride:
+                "Bấm nút để xem Form Def Cấp 6 (chỉ tướng 1–3v) ↔ Form Chốt Exodia Sona Cấp 10 (3 Collab tùy chọn)",
+              unlockBoard: solved.early_def_lv6,
+              finalBoard: solved.primary_lv10,
               collabChamps: solved.collab_champions,
               producerTip: solved.producer_tip,
               roadmap: [
-                `Tướng Collab nhóm #${gid}: ${(grp.champion_names || []).join(", ")}.`,
-                "Cấp 8: Giữ khung 5 Collab cân bằng ≥3 Tank farm 20 Cảm Hứng.",
-                `Cấp 10: Bổ sung Sona (Bùa Xanh + Mũ Thích Nghi + Găng Bảo Thạch/Vô Cực). ${solved.producer_tip}`,
+                solved.early_note_vi,
+                solved.exodia_note_vi,
+                "Đồ chuẩn Sona: Bùa Xanh + Mũ Thích Nghi + Quyền Trượng / Mũ Phù Thủy (KHÔNG ghép Shojin hay Nanh Nashor).",
               ],
             })
           );
@@ -14941,11 +15477,11 @@
       const its = plan.core_items?.[cid] || [];
       if (its.length) state.builderBoardItems.set(cid, its.slice(0, 3));
     }
-    state.level = Math.min(10, Math.max(6, Number(plan.target_level) || champs.length || 9));
+    state.level = Math.min(10, Math.max(5, champs.length || Number(plan.target_level) || 8));
     if (dom.levelSelect) dom.levelSelect.value = String(state.level);
     onBoardChanged();
     navigateTo("/builder");
-    showSyncToast(`Đã lắp "${plan.name}" kèm cấp sao từng tướng lên bàn cờ 4×7!`);
+    showSyncToast(`Đã lắp "${plan.name}" (${champs.length} tướng kèm cấp sao) lên bàn cờ 4×7!`);
     if (window.innerWidth < 768) switchMobileTab("panelBoard");
   }
 
@@ -15067,6 +15603,10 @@
                     return `<span class="collab-mini-unit"><img src="${escapeHtml(cIcons.src)}" alt="${escapeHtml(cName)}" width="20" height="20" loading="lazy" draggable="false" ${onlineAttrs(cIcons)}><span>${escapeHtml(cName)}</span></span>`;
                   })
                   .join("");
+                const gMeta = g.cost_summary ? g : summarizeCollabGroupMetaClient(g.champions || []);
+                const fitBadge = gMeta.keep_3collab_late
+                  ? `<span class="collab-fit-badge">3 Collab Exodia ✓</span>`
+                  : "";
                 return `
                   <button
                     type="button"
@@ -15080,7 +15620,10 @@
                       <span class="collab-group-size">${g.size} tướng</span>
                     </div>
                     <div class="collab-group-icons">${unitPills}</div>
-                    ${g.shared_traits?.length ? `<span class="collab-group-traits">Hệ trùng: ${escapeHtml(g.shared_traits.join(" · "))}</span>` : ""}
+                    <div class="collab-group-meta-row">
+                      ${gMeta.cost_summary ? `<span class="collab-group-traits">${escapeHtml(gMeta.cost_summary)}</span>` : ""}
+                      ${fitBadge}
+                    </div>
                   </button>
                 `;
               })
@@ -15162,11 +15705,16 @@
 
     const allEmbInfoMap = new Map(listEmblemInfosClient().map((e) => [e.id, e]));
     const STAR_UNLOCK_DEFAULT_TARGETS = new Set(["mordekaiser", "akali_kda", "aphelios"]);
-    const selectedEmbTraitCounts = new Map();
+    const activeEmbTraitCounts = new Map();
     for (const eid of state.unlockEmblems || []) {
       const info = allEmbInfoMap.get(eid);
       if (info?.trait_id) {
-        selectedEmbTraitCounts.set(info.trait_id, (selectedEmbTraitCounts.get(info.trait_id) || 0) + 1);
+        activeEmbTraitCounts.set(info.trait_id, (activeEmbTraitCounts.get(info.trait_id) || 0) + 1);
+      }
+    }
+    if (!activeEmbTraitCounts.size) {
+      for (const e of planData.selected_emblems || []) {
+        if (e.trait_id) activeEmbTraitCounts.set(e.trait_id, (activeEmbTraitCounts.get(e.trait_id) || 0) + 1);
       }
     }
 
@@ -15196,6 +15744,37 @@
 
         const collabSet = new Set(plan.collab_champions || []);
         const holderByChamp = new Map((plan.emblem_holders || []).map((h) => [h.champion_id, h]));
+
+        // Live stats & traits for the currently visible phase (especially when toggling Lv.6<->Lv.7, Lv.8<->Lv.9, Full Flex<->3 Collab!)
+        let displayTraits = plan.traits || [];
+        let displayTanks = plan.tank_count;
+        let displayCarries = plan.carry_count;
+        let displayOdds = plan.shop_odds_badge || "";
+        if (activePhase === "unlock" && hasTwoBoards) {
+          displayTraits = computeTraitsWithEmblemsClient(shownChamps, activeEmbTraitCounts);
+          if (collabSet.size && state.traitById.has("DA_Collab19")) {
+            const cCnt = shownChamps.filter((cid) => collabSet.has(cid) || cid === "DA_Sona19").length;
+            if (cCnt > 0) {
+              displayTraits = displayTraits.filter((t) => t.id !== "DA_Collab19");
+              const trC = state.traitById.get("DA_Collab19");
+              displayTraits.unshift({
+                id: "DA_Collab19",
+                name: traitDisplayName(trC),
+                count: cCnt,
+                active_breakpoint: activeBpClient(trC.breakpoints || [3, 5], cCnt),
+                breakpoints: (trC.breakpoints || [3, 5]).slice(),
+                style: cCnt >= 5 ? 3 : cCnt >= 3 ? 2 : 0,
+                icon_url: trC.icon_url || "",
+                online_icon_url: trC.online_icon_url || "",
+              });
+            }
+          }
+          displayTanks = shownChamps.filter((c) => isTrueTankClient(state.champById.get(c))).length;
+          displayCarries = shownChamps.length - displayTanks;
+          if (displayOdds && SET19_SHOP_ODDS_VI_CLIENT[shownChamps.length]) {
+            displayOdds = SET19_SHOP_ODDS_VI_CLIENT[shownChamps.length];
+          }
+        }
 
         const unitTilesHtml = shownChamps
           .map((cid) => {
@@ -15276,8 +15855,15 @@
           `
           : "";
 
-        const producerHtml = plan.producer_tip
-          ? `<div class="unlock-producer-tip"><strong>Gợi ý Nhà Sản Xuất (Sona):</strong> ${escapeHtml(plan.producer_tip)}</div>`
+        // Show Sona Producer tip ONLY when Sona 7g is actually on the displayed board!
+        const hasSonaOnShown = shownChamps.includes("DA_Sona19");
+        const activeProducerTip = hasSonaOnShown
+          ? activePhase === "unlock" && hasTwoBoards
+            ? buildSonaProducerTipClient(shownChamps, activeEmbTraitCounts)
+            : plan.producer_tip || buildSonaProducerTipClient(shownChamps, activeEmbTraitCounts)
+          : "";
+        const producerHtml = activeProducerTip
+          ? `<div class="unlock-producer-tip"><strong>Gợi ý Nhà Sản Xuất (Sona):</strong> ${escapeHtml(activeProducerTip)}</div>`
           : "";
 
         const totalShownStars = shownChamps.reduce((acc, cid) => acc + resolveUnitStarFromMap(activeStarMap, cid, resolveChamp(cid), 2), 0);
@@ -15294,16 +15880,18 @@
           </div>
         `;
 
+        const unlockBtnLbl = plan.unlock_phase_label || (planData.target === "sona_collab" ? "Biến Thể Phụ" : "Khung Mở Khóa");
+        const finalBtnLbl = plan.final_phase_label || (planData.target === "sona_collab" ? "Khung Chính" : "Khung Chốt");
         const swapOrToggleHtml =
           hasTwoBoards || plan.swap_summary
             ? `
               <div class="unlock-swap-banner">
-                <span>${escapeHtml(plan.swap_summary || (planData.target === "sona_collab" ? "Chuyển đổi giữa khung Cấp 8 Farm Cảm Hứng và khung Cấp 10 Max Cap Sona" : "Chuyển đổi giữa Khung Mở Khóa và Khung Chốt Đội Hình"))}</span>
+                <span>${escapeHtml(plan.swap_summary || "Chuyển đổi giữa các biến thể đội hình")}</span>
                 ${
                   hasTwoBoards
-                    ? `<div class="unlock-board-toggle" role="group" aria-label="Chuyển đổi giữa đội hình mở khóa và đội hình chốt">
-                        <button type="button" class="chip-btn" data-unlock-phase-plan="${escapeHtml(plan.id)}" data-unlock-phase="unlock" aria-pressed="${activePhase === "unlock" ? "true" : "false"}">${planData.target === "sona_collab" ? "Cấp 8 Farm" : "Khung Mở Khóa"}</button>
-                        <button type="button" class="chip-btn" data-unlock-phase-plan="${escapeHtml(plan.id)}" data-unlock-phase="final" aria-pressed="${activePhase === "final" ? "true" : "false"}">${planData.target === "sona_collab" ? "Cấp 10 Sona" : "Khung Chốt"}</button>
+                    ? `<div class="unlock-board-toggle" role="group" aria-label="Chuyển đổi giữa hai biến thể đội hình">
+                        <button type="button" class="chip-btn" data-unlock-phase-plan="${escapeHtml(plan.id)}" data-unlock-phase="final" aria-pressed="${activePhase === "final" ? "true" : "false"}">${escapeHtml(finalBtnLbl)}</button>
+                        <button type="button" class="chip-btn" data-unlock-phase-plan="${escapeHtml(plan.id)}" data-unlock-phase="unlock" aria-pressed="${activePhase === "unlock" ? "true" : "false"}">${escapeHtml(unlockBtnLbl)}</button>
                       </div>`
                     : ""
                 }
@@ -15311,13 +15899,9 @@
             `
             : "";
 
-        const displayTraitsRaw =
-          activePhase === "unlock" && hasTwoBoards
-            ? computeTraitsWithEmblemsClient(shownChamps, selectedEmbTraitCounts)
-            : plan.traits || [];
-        const traitsHtml = normalizeAndSortTraitSummaries(displayTraitsRaw)
+        const traitsHtml = normalizeAndSortTraitSummaries(displayTraits)
           .filter((t) => t.active_breakpoint != null || t.style > 0)
-          .slice(0, 8)
+          .slice(0, 9)
           .map((t) => renderTraitChipHexHtml(t, { compact: true }))
           .join("");
 
@@ -15351,7 +15935,8 @@
               </div>
               <div class="unlock-plan-badges">
                 ${plan.phase_badge ? `<span class="unlock-phase-pill">${escapeHtml(plan.phase_badge)}</span>` : ""}
-                <span class="unlock-balance-pill">${plan.tank_count} Tank · ${plan.carry_count} Dame</span>
+                ${displayOdds ? `<span class="unlock-odds-pill" title="Tỉ lệ ra tướng 1v/2v/3v/4v/5v trong cửa hàng Set 19">${escapeHtml(displayOdds)}</span>` : ""}
+                <span class="unlock-balance-pill">${displayTanks} Tank · ${displayCarries} Dame</span>
               </div>
             </div>
 
