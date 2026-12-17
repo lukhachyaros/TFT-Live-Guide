@@ -17343,6 +17343,13 @@
       const r = el.dataset.route;
       if (r) el.setAttribute("href", routeHref(r));
     }
+    for (const img of document.querySelectorAll('img[src^="./static/assets/"]')) {
+      const rawSrc = img.getAttribute("src");
+      const normalized = normalizeLocalIconPath(rawSrc);
+      if (normalized && normalized !== rawSrc) {
+        img.setAttribute("src", normalized);
+      }
+    }
   }
 
   function syncNavTabIndicator() {
@@ -17532,6 +17539,9 @@
     }
 
     updateDocumentTitle();
+    if (typeof updateMascotRouteContext === "function") {
+      updateMascotRouteContext(info.name);
+    }
   }
 
   function navigateTo(routePath, { replace = false, scrollTop = true } = {}) {
@@ -26193,10 +26203,580 @@
     window.requestAnimationFrame(syncNavTabIndicator);
   });
 
+  // ==========================================================================
+  // TFT Tacticians (Tí Nị / Chibi), Golden Charms & Beginner Companion Helper
+  // ==========================================================================
+  const MASCOT_STORAGE_KEY = "tft_companion_mascot_v1";
+  const MASCOT_STRIP_KEY = "tft_mascot_strip_collapsed_v1";
+
+  const GOLDEN_CHARMS = {
+    spatula: "./static/assets/items/DA_Component_Spatula.webp",
+    pan: "./static/assets/items/DA_Component_FryingPan.webp",
+    crown: "./static/assets/items/DA_TacticiansCrown.webp",
+    cape: "./static/assets/items/DA_TacticiansCape.webp",
+    shield: "./static/assets/items/DA_TacticiansShield.webp",
+  };
+
+  const TFT_MASCOTS = [
+    {
+      id: "pengu",
+      name: "Hiệp Sĩ Pengu",
+      shortName: "Pengu",
+      role: "Hướng dẫn viên · Mẹo người mới",
+      img: "./static/assets/mascots/pengu.webp",
+      charm: "spatula",
+      tip: "Mới chơi ĐTCL? Cứ chọn 1 bài bậc S hoặc A ở dưới, tích đủ 50 vàng lấy lợi tức rồi bấm vào thẻ bài để xem cách xếp đội hình và ghép đồ chuẩn nhé!",
+      ctaLabel: "Mở Bàn Cờ 4×7 →",
+      ctaRoute: "/builder",
+      featured: true,
+    },
+    {
+      id: "choncc",
+      name: "Choncc",
+      shortName: "Choncc",
+      role: "Chuyên gia Eco & Xẻng Vàng",
+      img: "./static/assets/mascots/choncc.webp",
+      charm: "pan",
+      tip: "Nhặt được Xẻng Vàng hay Chảo Vàng? Vào ngay mục Ấn Tộc/Hệ, bấm chọn các Ấn bạn có — Choncc sẽ tính giúp bài thuần hệ mạnh nhất không lo lệch nhịp!",
+      ctaLabel: "Ghép Xẻng / Chảo →",
+      ctaRoute: "/emblems",
+      featured: true,
+    },
+    {
+      id: "poro",
+      name: "Poro",
+      shortName: "Poro",
+      role: "Mẹo Đồ & Xem Tướng",
+      img: "./static/assets/mascots/poro.webp",
+      charm: "crown",
+      tip: "Bấm thẳng vào ảnh bất kỳ vị tướng nào trên web để xem chiêu thức, chỉ số và 3 món trang bị chuẩn nhất — nhớ luôn ghép đồ cho 1 Tank chính + 1 Carry chính trước!",
+      ctaLabel: "Thử Xếp Bàn Cờ →",
+      ctaRoute: "/builder",
+      featured: true,
+    },
+    {
+      id: "gwen_chibi",
+      name: "Gwen Tí Nị",
+      shortName: "Gwen Tí Nị",
+      role: "Bậc Thầy Xếp Vị Trí",
+      img: "./static/assets/mascots/gwen_chibi.webp",
+      charm: "cape",
+      tip: "Đặt tướng Chống chịu (Tank) ở hàng đầu và Chủ lực tay dài ở góc hàng cuối — dùng nút Đảo Cánh trên bàn cờ 4×7 để né khống chế đối thủ cực nhanh!",
+      ctaLabel: "Luyện Xếp Bài →",
+      ctaRoute: "/builder",
+      featured: true,
+    },
+    {
+      id: "yasuo_chibi",
+      name: "Yasuo Tí Nị",
+      shortName: "Yasuo Tí Nị",
+      role: "Nghệ Thuật Xoay Bài",
+      img: "./static/assets/mascots/yasuo_chibi.webp",
+      charm: "spatula",
+      tip: "Thấy nhiều nhà tranh bài? Hãy kéo những tướng bạn đang có lên Bàn Cờ 4×7 — hệ thống sẽ tự tính độ khớp % và gợi ý ngay phương án xoay bài mượt nhất!",
+      ctaLabel: "Tìm Bài Xoay →",
+      ctaRoute: "/builder",
+      featured: true,
+    },
+    {
+      id: "rua_vinh_quang",
+      name: "Rùa Vinh Quang",
+      shortName: "Rùa Vinh Quang",
+      role: "Quán Quân Leo Rank",
+      img: "./static/assets/mascots/rua_vinh_quang.webp",
+      charm: "crown",
+      tip: "Muốn biết mình hay mất điểm ở giai đoạn nào? Nhập tên acc vào Tra Cứu Acc (không cần #Tag) để Rùa Vinh Quang & AI Coach chấm điểm Radar 5 trục cho bạn!",
+      ctaLabel: "Check Acc Ngay →",
+      ctaRoute: "/player",
+      featured: true,
+    },
+    {
+      id: "ossia",
+      name: "Ossia",
+      shortName: "Ossia",
+      role: "Nhịp Điệu Giao Tranh",
+      img: "./static/assets/mascots/ossia.webp",
+      charm: "shield",
+      tip: "Đang đánh trực tiếp hoặc muốn xem bạn bè leo rank? Ghé phòng Xem Trực Tiếp để theo dõi Vàng, Máu, 3 Lõi Công Nghệ và nhận cảnh báo lỗi từng vòng!",
+      ctaLabel: "Vào Phòng Live →",
+      ctaRoute: "/live",
+      featured: true,
+    },
+    {
+      id: "duoi_xu",
+      name: "Đuôi Xù",
+      shortName: "Đuôi Xù",
+      role: "Thợ Rèn Chảo & Xẻng Vàng",
+      img: "./static/assets/mascots/duoi_xu.webp",
+      charm: "pan",
+      tip: "Xẻng + Xẻng ra Vương Miện Chiến Thuật (+1 tướng), Xẻng + Chảo ra Áo Choàng Chiến Thuật (+1 tướng), Chảo + Chảo ra Khiên Chiến Thuật (+1 tướng) — siêu mạnh cuối trận!",
+      ctaLabel: "Xem Ấn Xẻng & Chảo →",
+      ctaRoute: "/emblems",
+      featured: true,
+    },
+    {
+      id: "sona_chibi",
+      name: "Sona Tí Nị",
+      shortName: "Sona Tí Nị",
+      role: "Nhạc Trưởng Collab Set 19",
+      img: "./static/assets/mascots/sona_chibi.webp",
+      charm: "crown",
+      tip: "Muốn chơi đội hình đặc biệt Sona Collab, Smeech 9 Tộc/Hệ hay Baron Nashor? Mở tab Mở Khóa để xem lộ trình Def đầu game → lên Cấp 10 Exodia rõ từng bước!",
+      ctaLabel: "Mở Lộ Trình Sona →",
+      ctaRoute: "/unlocks",
+      featured: true,
+    },
+    {
+      id: "ahri_chibi",
+      name: "Ahri Tí Nị",
+      shortName: "Ahri Tí Nị",
+      role: "Cân Bằng Sát Thương AP/AD",
+      img: "./static/assets/mascots/ahri_chibi.webp",
+      charm: "cape",
+      tip: "Mới ra đồ Gậy Phép / Nước Mắt thì lọc bài Phép (AP), ra Kiếm BF / Cung Gỗ thì lọc Vật Lý (AD) ngay ở thanh lọc Tier List để chọn bài không bị gượng đồ!",
+      ctaLabel: "Xem Lọc Tier List →",
+      ctaRoute: "/tier-list",
+      featured: true,
+    },
+    {
+      id: "dango",
+      name: "Dango",
+      shortName: "Dango",
+      role: "Trinh Sát Bản Cập Nhật",
+      img: "./static/assets/mascots/dango.webp",
+      charm: "shield",
+      tip: "Trước khi vào xếp hạng sau mỗi bản mới, lướt qua tab Bản Cập Nhật & PBE 30 giây để biết tướng nào vừa được Buff mạnh hoặc bị Nerf nhẹ nhé!",
+      ctaLabel: "Xem Buff / Nerf →",
+      ctaRoute: "/patch-notes",
+      featured: true,
+    },
+    {
+      id: "cao_tien",
+      name: "Cáo Tiên Bụi Sao",
+      shortName: "Cáo Tiên",
+      role: "Trợ Thủ Ghim Đội Hình",
+      img: "./static/assets/mascots/cao_tien.webp",
+      charm: "spatula",
+      tip: "Bấm nút Mã Team Planner trên bất kỳ đội hình nào để sao chép và dán thẳng vào game ĐTCL — hoặc ghim bài để theo dõi chủ lực ngay lúc đang chơi!",
+      ctaLabel: "Xem Chi Tiết Bài →",
+      ctaRoute: "/tier-list",
+      featured: true,
+    },
+    {
+      id: "pengu_birthday",
+      name: "Pengu Sinh Nhật",
+      shortName: "Pengu Lễ Hội",
+      role: "Tiệc Vui Đấu Trường",
+      img: "./static/assets/mascots/pengu_birthday.webp",
+      charm: "crown",
+      tip: "Chúc bạn chuỗi thắng dài và sớm lên Cao Thủ! Nhớ giữ chuỗi thắng hoặc chuỗi thua sạch ở Vòng 2 để tối ưu lượng vàng đầu game nhé!",
+      ctaLabel: "Lên Bàn Cờ →",
+      ctaRoute: "/builder",
+      featured: false,
+    },
+    {
+      id: "choncc_disco",
+      name: "Choncc Disco",
+      shortName: "Choncc Disco",
+      role: "Vũ Điệu Fast 9",
+      img: "./static/assets/mascots/choncc_disco.webp",
+      charm: "pan",
+      tip: "Bài Fast 8/9 cần giữ máu tốt ở đầu game bằng tướng 2 sao bất kỳ cầm hộ đồ Carry — đừng cố giữ hàng chờ quá đắt làm mất mốc lợi tức 10/20/30 vàng!",
+      ctaLabel: "Lọc Bài Fast 9 →",
+      ctaRoute: "/tier-list",
+      featured: false,
+    },
+    {
+      id: "gwen_cafe",
+      name: "Gwen Tiệm Trà Tí Nị",
+      shortName: "Gwen Tiệm Trà",
+      role: "Hàng Hiệu Ngọt Ngào",
+      img: "./static/assets/mascots/gwen_cafe.webp",
+      charm: "cape",
+      tip: "Khi chơi đội hình sát thương Phép (AP), hãy ghép Nỏ Sét (Ionic Spark) hoặc Dao Điện để giảm kháng phép đối thủ — sát thương tăng rõ rệt ngay lập tức!",
+      ctaLabel: "Mở Khóa Set 19 →",
+      ctaRoute: "/unlocks",
+      featured: false,
+    },
+    {
+      id: "dj_ossia",
+      name: "DJ Ossia",
+      shortName: "DJ Ossia",
+      role: "Host Phòng Live Telemetry",
+      img: "./static/assets/mascots/dj_ossia.webp",
+      charm: "shield",
+      tip: "Bật PC Companion siêu nhẹ trong tab Xem Trực Tiếp để bạn bè vào xem bàn cờ 4×7 của bạn theo thời gian thực và nghe AI phân tích lỗi từng round!",
+      ctaLabel: "Mở Phòng Live →",
+      ctaRoute: "/live",
+      featured: false,
+    },
+  ];
+
+  const MASCOT_ROUTE_TIPS = {
+    "tier-list": {
+      tag: "Mẹo Tier List",
+      tips: [
+        "Mới chơi? Bấm vào bất kỳ thẻ đội hình bậc S hoặc A nào để xem đầy đủ tướng, đồ chuẩn và hướng dẫn chơi từng giai đoạn!",
+        "Dùng bộ lọc Vật Lý (AD) / Phép (AP) ngay phía trên để chọn bài khớp với mảnh trang bị bạn vừa nhặt ở vòng quái.",
+        "Bấm nút Mã Team Planner trên bài đấu để dán thẳng vào game ĐTCL — shop sẽ tự sáng đèn báo tướng cần mua!",
+      ],
+    },
+    emblems: {
+      tag: "Mẹo Xẻng & Chảo Vàng",
+      tips: [
+        "Chọn 1 hoặc nhiều Ấn bạn vừa nhận (kể cả trùng hệ) để tìm đội hình thuần hệ mạnh nhất — không lo bị ép flex rối mắt.",
+        "Lọc nhanh theo Ghép Xẻng Vàng hoặc Ghép Chảo Vàng để tra công thức ghép Ấn ngay trong vòng đi chợ!",
+        "Đừng quên: Xẻng + Xẻng, Xẻng + Chảo hoặc Chảo + Chảo đều cho thêm +1 ô tướng cực mạnh về cuối trận.",
+      ],
+    },
+    unlocks: {
+      tag: "Mẹo Mở Khóa Set 19",
+      tips: [
+        "Chọn Smeech, Collab → Sona, Baron hoặc Rakan để xem lộ trình Def đầu game → lên Cấp 9/10 chuẩn điều kiện mở khóa.",
+        "Với Collab Sona: chỉ cần gõ 1–2 tướng Collab thấy trong shop Stage 1 để nhận ngay form Def Cấp 6 (≤3 vàng) và lộ trình Exodia Cấp 10!",
+      ],
+    },
+    builder: {
+      tag: "Mẹo Bàn Cờ 4×7",
+      tips: [
+        "Kéo hoặc bấm tướng bên trái để thả lên bàn cờ 4×7 — cột bên phải sẽ tự gợi ý những đội hình khớp nhất theo tướng bạn đang có!",
+        "Dùng nút Đảo Cánh để lật nhanh đội hình trái ↔ phải, và bấm vào sao dưới chân tướng để đổi 1★ / 2★ / 3★.",
+      ],
+    },
+    "comp-detail": {
+      tag: "Mẹo Đọc Bài Đấu",
+      tips: [
+        "Bạn có thể bấm Sao chép Mã Team Planner để dán thẳng vào game, hoặc bấm Lắp thử lên bàn cờ để tùy biến thêm tướng!",
+        "Di chuột vào từng tướng, tộc/hệ hoặc trang bị để xem chi tiết hiệu ứng mà không cần mở thêm tab khác.",
+      ],
+    },
+    "patch-notes": {
+      tag: "Mẹo Bản Cập Nhật",
+      tips: [
+        "Lọc nhanh nút Buff để săn các bài đấu vừa được tăng sức mạnh trước khi cả lobby kịp biết!",
+        "Gõ tên tướng hoặc trang bị yêu thích vào ô tìm kiếm để kiểm tra ngay có bị chỉnh sửa ở bản mới không.",
+      ],
+    },
+    pbe: {
+      tag: "Mẹo Máy Chủ PBE",
+      tips: [
+        "Đây là bảng so sánh 1:1 giữa Live và PBE — giúp bạn nắm trước xu hướng meta của bản cập nhật tiếp theo!",
+      ],
+    },
+    player: {
+      tag: "Mẹo Tra Cứu Acc",
+      tips: [
+        "Chỉ cần gõ tên trong game (không cần #Tag) rồi chọn máy chủ VN — hệ thống sẽ tự gợi ý đúng tài khoản và phân tích 20 trận gần nhất!",
+        "Xem biểu đồ Radar 5 trục và phần AI Coach để biết chính xác điểm mạnh và điểm cần cải thiện khi leo rank.",
+      ],
+    },
+    live: {
+      tag: "Mẹo Xem Trực Tiếp",
+      tips: [
+        "Nhập mã phòng dạng TFT-XXXX để vào xem trực tiếp bàn cờ 4×7, Vàng, Máu và 3 Lõi Công Nghệ của bạn bè theo thời gian thực!",
+        "Muốn tự phát trận đấu của mình? Nhập Riot ID để tạo phòng rồi chạy file PC Companion (.py) siêu nhẹ.",
+      ],
+    },
+  };
+
+  let activeMascotId = "pengu";
+  let mascotRouteTipIdx = 0;
+  let activeMascotRoute = "tier-list";
+
+  function getMascotById(id) {
+    return TFT_MASCOTS.find((m) => m.id === id) || TFT_MASCOTS[0];
+  }
+
+  function resolveMascotImg(path) {
+    return normalizeLocalIconPath(path) || path;
+  }
+
+  function spawnMascotSparkles(anchorEl) {
+    if (!anchorEl || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    const rect = anchorEl.getBoundingClientRect();
+    if (!rect.width && !rect.height) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const glyphs = ["✦", "★", "✧", "✦", "★", "✧"];
+    for (let i = 0; i < glyphs.length; i += 1) {
+      const angle = (Math.PI * 2 * i) / glyphs.length + (Math.random() * 0.45 - 0.22);
+      const dist = 26 + Math.random() * 20;
+      const sx = `${Math.round(Math.cos(angle) * dist)}px`;
+      const sy = `${Math.round(Math.sin(angle) * dist - 10)}px`;
+      const spark = document.createElement("span");
+      spark.className = "tft-sparkle-burst";
+      spark.setAttribute("aria-hidden", "true");
+      spark.textContent = glyphs[i];
+      spark.style.left = `${cx}px`;
+      spark.style.top = `${cy}px`;
+      spark.style.setProperty("--sx", sx);
+      spark.style.setProperty("--sy", sy);
+      document.body.appendChild(spark);
+      window.setTimeout(() => spark.remove(), 700);
+    }
+  }
+
+  function triggerHopAnimation(el) {
+    if (!el) return;
+    el.classList.remove("is-hopping");
+    void el.offsetWidth;
+    el.classList.add("is-hopping");
+    window.setTimeout(() => el.classList.remove("is-hopping"), 600);
+  }
+
+  function renderMascotCompanionState({ hop = false, sparkleEl = null } = {}) {
+    const m = getMascotById(activeMascotId);
+    const imgUrl = resolveMascotImg(m.img);
+    const charmUrl = resolveMascotImg(GOLDEN_CHARMS[m.charm] || GOLDEN_CHARMS.spatula);
+    const altCharmUrl = resolveMascotImg(m.charm === "pan" ? GOLDEN_CHARMS.spatula : GOLDEN_CHARMS.pan);
+
+    const brandImg = document.getElementById("brandMascotImg");
+    if (brandImg) {
+      brandImg.setAttribute("src", imgUrl);
+      if (hop) triggerHopAnimation(brandImg.closest(".brand-icon"));
+    }
+
+    const tipAvatar = document.getElementById("mascotTipAvatar");
+    const tipName = document.getElementById("mascotTipName");
+    const tipRole = document.getElementById("mascotTipRole");
+    const tipText = document.getElementById("mascotTipText");
+    const tipAction = document.getElementById("mascotTipActionLink");
+    if (tipAvatar) {
+      tipAvatar.setAttribute("src", imgUrl);
+      tipAvatar.setAttribute("alt", m.name);
+      if (hop) triggerHopAnimation(tipAvatar.parentElement);
+    }
+    if (tipName) tipName.textContent = m.name;
+    if (tipRole) tipRole.textContent = m.role;
+    if (tipText) tipText.textContent = m.tip;
+    if (tipAction) {
+      tipAction.textContent = m.ctaLabel;
+      tipAction.dataset.route = m.ctaRoute;
+      tipAction.setAttribute("href", routeHref(m.ctaRoute));
+    }
+
+    const buddyAvatar = document.getElementById("tacticianBuddyAvatar");
+    const buddyName = document.getElementById("tacticianBuddyName");
+    const buddyCharm = document.getElementById("tacticianBuddyCharm");
+    const buddyFabCharm = document.getElementById("tacticianBuddyFabCharm");
+    if (buddyAvatar) {
+      buddyAvatar.setAttribute("src", imgUrl);
+      buddyAvatar.setAttribute("alt", `Linh Thú đồng hành ${m.name}`);
+      if (hop) triggerHopAnimation(buddyAvatar);
+    }
+    if (buddyName) buddyName.textContent = m.name;
+    if (buddyCharm) buddyCharm.setAttribute("src", charmUrl);
+    if (buddyFabCharm) buddyFabCharm.setAttribute("src", altCharmUrl);
+
+    for (const btn of document.querySelectorAll("[data-select-mascot]")) {
+      const isActive = btn.dataset.selectMascot === m.id;
+      btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+    }
+
+    if (sparkleEl) spawnMascotSparkles(sparkleEl);
+  }
+
+  function updateMascotRouteContext(routeName) {
+    const nextRoute = routeName || state.activeRoute || "tier-list";
+    if (nextRoute !== activeMascotRoute) {
+      activeMascotRoute = nextRoute;
+      mascotRouteTipIdx = 0;
+    }
+    const routeEntry = MASCOT_ROUTE_TIPS[activeMascotRoute] || MASCOT_ROUTE_TIPS["tier-list"];
+    const tagEl = document.getElementById("tacticianBuddyTag");
+    const tipEl = document.getElementById("tacticianBuddyTip");
+    if (tagEl) tagEl.textContent = routeEntry.tag;
+    if (tipEl && routeEntry.tips.length) {
+      tipEl.textContent = routeEntry.tips[mascotRouteTipIdx % routeEntry.tips.length];
+    }
+  }
+
+  function selectCompanionMascot(mascotId, { hop = true, sparkleEl = null } = {}) {
+    const resolved = getMascotById(mascotId);
+    activeMascotId = resolved.id;
+    try {
+      window.localStorage.setItem(MASCOT_STORAGE_KEY, activeMascotId);
+    } catch (_) {
+      // ignore storage errors in private browsing
+    }
+    renderMascotCompanionState({ hop, sparkleEl });
+  }
+
+  function initMascotDecorations() {
+    try {
+      const savedId = window.localStorage.getItem(MASCOT_STORAGE_KEY);
+      if (savedId && TFT_MASCOTS.some((m) => m.id === savedId)) {
+        activeMascotId = savedId;
+      }
+    } catch (_) {
+      // ignore storage errors
+    }
+
+    const squadGrid = document.getElementById("mascotSquadGrid");
+    if (squadGrid) {
+      const featured = TFT_MASCOTS.filter((m) => m.featured);
+      squadGrid.innerHTML = featured
+        .map(
+          (m, idx) => `
+        <button
+          type="button"
+          class="mascot-card-btn"
+          data-select-mascot="${escapeHtml(m.id)}"
+          aria-pressed="${m.id === activeMascotId ? "true" : "false"}"
+          aria-label="Chọn ${escapeHtml(m.name)} làm Linh Thú đồng hành và xem mẹo người mới"
+        >
+          <span class="mascot-card-avatar-ring" style="--mascot-delay:${((idx % 6) * 0.28).toFixed(2)}s">
+            <img
+              class="mascot-card-avatar"
+              src="${escapeHtml(resolveMascotImg(m.img))}"
+              alt="${escapeHtml(m.name)}"
+              width="44"
+              height="44"
+              loading="lazy"
+            >
+          </span>
+          <span class="mascot-card-name">${escapeHtml(m.shortName)}</span>
+        </button>`
+        )
+        .join("");
+
+      squadGrid.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-select-mascot]");
+        if (!btn) return;
+        const ring = btn.querySelector(".mascot-card-avatar-ring");
+        triggerHopAnimation(ring || btn);
+        selectCompanionMascot(btn.dataset.selectMascot, { hop: true, sparkleEl: btn });
+      });
+    }
+
+    const footerParade = document.getElementById("mascotFooterParade");
+    if (footerParade) {
+      footerParade.innerHTML = TFT_MASCOTS.map(
+        (m, idx) => `
+        <button
+          type="button"
+          class="mascot-parade-btn"
+          data-select-mascot="${escapeHtml(m.id)}"
+          aria-pressed="${m.id === activeMascotId ? "true" : "false"}"
+          aria-label="Chọn Linh Thú ${escapeHtml(m.name)} làm bạn đồng hành"
+        >
+          <img
+            class="mascot-parade-img"
+            style="--mascot-delay:${((idx % 8) * 0.24).toFixed(2)}s"
+            src="${escapeHtml(resolveMascotImg(m.img))}"
+            alt="${escapeHtml(m.name)}"
+            width="28"
+            height="28"
+            loading="lazy"
+          >
+          <span>${escapeHtml(m.shortName)}</span>
+        </button>`
+      ).join("");
+
+      footerParade.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-select-mascot]");
+        if (!btn) return;
+        triggerHopAnimation(btn.querySelector("img") || btn);
+        selectCompanionMascot(btn.dataset.selectMascot, { hop: true, sparkleEl: btn });
+      });
+    }
+
+    // Allow clicking decorative mascot avatars in any route hero to hop + adopt them
+    document.addEventListener("click", (e) => {
+      const trigger = e.target.closest("[data-mascot-trigger]");
+      if (!trigger) return;
+      triggerHopAnimation(trigger);
+      selectCompanionMascot(trigger.dataset.mascotTrigger, { hop: true, sparkleEl: trigger });
+    });
+
+    // Collapsible Beginner Ribbon on /tier-list
+    const strip = document.getElementById("mascotWelcomeStrip");
+    const stripBody = document.getElementById("mascotStripBody");
+    const stripToggle = document.getElementById("mascotStripToggleBtn");
+    if (strip && stripBody && stripToggle) {
+      const applyStripCollapsed = (collapsed) => {
+        strip.classList.toggle("is-collapsed", collapsed);
+        stripBody.hidden = collapsed;
+        stripToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        stripToggle.textContent = collapsed ? "Mở Góc Tí Nị" : "Thu gọn";
+      };
+      let savedCollapsed = false;
+      try {
+        savedCollapsed = window.localStorage.getItem(MASCOT_STRIP_KEY) === "1";
+      } catch (_) {
+        savedCollapsed = false;
+      }
+      applyStripCollapsed(savedCollapsed);
+      stripToggle.addEventListener("click", () => {
+        const nextCollapsed = !stripBody.hidden;
+        applyStripCollapsed(nextCollapsed);
+        try {
+          window.localStorage.setItem(MASCOT_STRIP_KEY, nextCollapsed ? "1" : "0");
+        } catch (_) {
+          // ignore
+        }
+      });
+    }
+
+    // Interactive Floating Tactician Buddy Widget
+    const buddy = document.getElementById("tacticianBuddy");
+    const bubble = document.getElementById("tacticianBuddyBubble");
+    const fab = document.getElementById("tacticianBuddyFab");
+    const closeBtn = document.getElementById("tacticianBuddyCloseBtn");
+    const cycleBtn = document.getElementById("tacticianBuddyCycleBtn");
+    const nextTipBtn = document.getElementById("tacticianBuddyNextTipBtn");
+
+    const setBuddyOpen = (open) => {
+      if (!buddy || !bubble || !fab) return;
+      buddy.classList.toggle("is-collapsed", !open);
+      bubble.hidden = !open;
+      fab.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+
+    if (fab) {
+      fab.addEventListener("click", () => {
+        const isOpen = bubble ? !bubble.hidden : false;
+        setBuddyOpen(!isOpen);
+        triggerHopAnimation(document.getElementById("tacticianBuddyAvatar"));
+        if (!isOpen) spawnMascotSparkles(fab);
+      });
+    }
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => setBuddyOpen(false));
+    }
+    if (cycleBtn) {
+      cycleBtn.addEventListener("click", () => {
+        const curIdx = TFT_MASCOTS.findIndex((m) => m.id === activeMascotId);
+        const nextMascot = TFT_MASCOTS[(curIdx + 1) % TFT_MASCOTS.length];
+        selectCompanionMascot(nextMascot.id, {
+          hop: true,
+          sparkleEl: document.getElementById("tacticianBuddyFab") || cycleBtn,
+        });
+      });
+    }
+    if (nextTipBtn) {
+      nextTipBtn.addEventListener("click", () => {
+        mascotRouteTipIdx += 1;
+        updateMascotRouteContext(activeMascotRoute);
+        triggerHopAnimation(document.getElementById("tacticianBuddyAvatar"));
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && bubble && !bubble.hidden) {
+        setBuddyOpen(false);
+      }
+    });
+
+    renderMascotCompanionState({ hop: false });
+    updateMascotRouteContext(state.activeRoute || "tier-list");
+  }
+
   syncStaticRouteLinks();
+  initMascotDecorations();
   const initialRoute = parseRouteFromPath(extractRelativeRoutePath());
   // Normalize root "/" cleanly to "/tier-list" in address bar without adding an extra history entry
   navigateTo(initialRoute.canonical, { replace: true, scrollTop: false });
   loadInitialData();
   window.setTimeout(syncNavTabIndicator, 80);
 })();
+

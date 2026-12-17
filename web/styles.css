@@ -17051,6 +17051,782 @@ img[data-item-id]:hover {
   border-top: 1px solid var(--border-subtle);
 }
 
+/* ============================================================================
+   TFT Tacticians (Tí Nị / Chibi), Golden Spatula & Pan Charms & Animations
+   ============================================================================ */
+
+@keyframes tftMascotFloat {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(1.5deg);
+  }
+}
+
+@keyframes tftMascotHop {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  22% {
+    transform: translateY(2px) scale(1.08, 0.92);
+  }
+  52% {
+    transform: translateY(-11px) scale(0.95, 1.07);
+  }
+  78% {
+    transform: translateY(1px) scale(1.04, 0.96);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+@keyframes tftGoldGleam {
+  0%, 100% {
+    filter: drop-shadow(0 0 3px rgba(255, 196, 48, 0.48)) brightness(1);
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 9px rgba(255, 224, 120, 0.85)) brightness(1.16);
+    transform: translateY(-2px) scale(1.06);
+  }
+}
+
+@keyframes tftBuddySlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tftSparklePop {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, -26px))) scale(1.15) rotate(140deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, -36px))) scale(0.35) rotate(220deg);
+  }
+}
+
+/* Header Brand Mascot Medallion */
+.brand-icon.brand-icon--mascot {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  padding: 2px;
+  background: linear-gradient(135deg, #F5DF9D 0%, #C8AA6E 48%, #785A28 100%);
+  box-shadow: 0 2px 10px rgba(255, 196, 48, 0.25);
+  overflow: visible;
+  transition: transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.brand-link:hover .brand-icon--mascot {
+  transform: translateY(-1px) rotate(-3deg) scale(1.05);
+  box-shadow: 0 4px 16px rgba(255, 196, 48, 0.42);
+}
+
+.brand-mascot-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  object-fit: cover;
+  display: block;
+  background: var(--bg-canvas);
+}
+
+.brand-spatula-charm {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1.5px solid #F5DF9D;
+  background: #1A150D;
+  object-fit: cover;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  animation: tftGoldGleam 3.2s ease-in-out infinite;
+}
+
+/* Nav & Filter Golden Charms */
+.nav-charm-icon,
+.chip-charm-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(245, 223, 157, 0.65);
+  box-shadow: 0 0 6px rgba(255, 196, 48, 0.35);
+}
+
+.chip-btn--with-charm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gold-charm-icon {
+  display: inline-block;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(245, 223, 157, 0.72);
+  background: #1A150D;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+}
+
+.gold-charm-icon.is-gleaming {
+  animation: tftGoldGleam 3.4s ease-in-out infinite;
+}
+
+.is-delay-1 {
+  animation-delay: 0.45s !important;
+}
+
+.is-delay-2 {
+  animation-delay: 0.9s !important;
+}
+
+.is-delay-3 {
+  animation-delay: 1.35s !important;
+}
+
+.hero-title-with-mascots {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hero-relic-duo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Route Mascot Hosts in Page Banners */
+.has-route-mascot {
+  align-items: center;
+}
+
+.route-mascot-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 170, 110, 0.45);
+  background: linear-gradient(135deg, rgba(27, 34, 50, 0.95) 0%, rgba(30, 32, 62, 0.85) 100%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  flex-shrink: 0;
+}
+
+.route-mascot-pair {
+  display: inline-flex;
+  align-items: center;
+}
+
+.route-mascot-avatar {
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid #F5DF9D;
+  background: var(--bg-canvas);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.route-mascot-avatar.is-secondary {
+  margin-left: -12px;
+  border-color: var(--accent);
+}
+
+.route-mascot-avatar.is-victorious {
+  border-color: #FFC430;
+  box-shadow: 0 0 14px rgba(255, 196, 48, 0.42);
+}
+
+.route-mascot-avatar.is-float,
+.panel-mascot-mini.is-float {
+  animation: tftMascotFloat 3.8s ease-in-out infinite;
+}
+
+.route-mascot-avatar:hover,
+.panel-mascot-mini:hover {
+  transform: translateY(-3px) scale(1.08);
+  box-shadow: 0 5px 14px rgba(255, 196, 48, 0.45);
+}
+
+.route-mascot-caption {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #F5DF9D;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.panel-title-with-mascots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.panel-mascot-mini-pair {
+  display: inline-flex;
+  align-items: center;
+}
+
+.panel-mascot-mini {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid #F5DF9D;
+  background: var(--bg-canvas);
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s ease;
+}
+
+.panel-mascot-mini + .panel-mascot-mini {
+  margin-left: -6px;
+  border-color: var(--accent);
+}
+
+.player-landing-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.player-landing-banner .player-landing-head {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* Interactive Beginner Mascot Companion Ribbon (/tier-list) */
+.mascot-welcome-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(200, 170, 110, 0.48);
+  background: linear-gradient(135deg, #151C2C 0%, #181E34 55%, #1D1A2B 100%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(245, 223, 157, 0.14);
+}
+
+.mascot-welcome-strip.is-collapsed {
+  gap: 0;
+  padding: 9px 14px;
+}
+
+.mascot-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mascot-strip-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.mascot-golden-trio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 10px;
+  background: rgba(26, 21, 13, 0.88);
+  border: 1px solid rgba(200, 170, 110, 0.55);
+  flex-shrink: 0;
+}
+
+.mascot-strip-heading-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mascot-strip-title {
+  font-family: var(--font-hextech-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: #F5DF9D;
+  letter-spacing: 0.01em;
+}
+
+.mascot-strip-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mascot-strip-toggle {
+  flex-shrink: 0;
+}
+
+.mascot-strip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.mascot-strip-body[hidden] {
+  display: none;
+}
+
+.mascot-squad-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.mascot-card-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 5px 6px;
+  border-radius: 11px;
+  border: 1px solid rgba(108, 125, 152, 0.55);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.mascot-card-btn:hover {
+  transform: translateY(-3px);
+  border-color: #F5DF9D;
+  background-color: var(--bg-elevated-hover);
+  box-shadow: 0 5px 14px rgba(255, 196, 48, 0.2);
+}
+
+.mascot-card-btn[aria-pressed="true"] {
+  border-color: #FFC430;
+  background: linear-gradient(180deg, rgba(46, 38, 22, 0.92) 0%, rgba(27, 34, 50, 0.96) 100%);
+  box-shadow: 0 0 0 1px rgba(255, 196, 48, 0.45), 0 6px 16px rgba(255, 196, 48, 0.22);
+}
+
+.mascot-card-avatar-ring {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  padding: 2px;
+  background: linear-gradient(135deg, rgba(157, 139, 255, 0.65), rgba(245, 223, 157, 0.85));
+  animation: tftMascotFloat 4s ease-in-out infinite;
+  animation-delay: var(--mascot-delay, 0s);
+}
+
+.mascot-card-btn[aria-pressed="true"] .mascot-card-avatar-ring {
+  background: linear-gradient(135deg, #FFF0B8, #FFC430, #C8AA6E);
+}
+
+.mascot-card-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: var(--bg-canvas);
+}
+
+.mascot-card-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.18;
+  text-align: center;
+  color: var(--text-primary);
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.mascot-card-btn[aria-pressed="true"] .mascot-card-name {
+  color: #F5DF9D;
+}
+
+.is-hopping {
+  animation: tftMascotHop 0.56s cubic-bezier(0.22, 1, 0.36, 1) both !important;
+}
+
+/* Mascot Beginner Tip Banner */
+.mascot-tip-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(157, 139, 255, 0.42);
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+  flex-wrap: wrap;
+}
+
+.mascot-tip-avatar-wrap {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  padding: 2px;
+  background: linear-gradient(135deg, #F5DF9D, #FFC430);
+  flex-shrink: 0;
+}
+
+.mascot-tip-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.mascot-tip-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.mascot-tip-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.mascot-tip-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #F5DF9D;
+}
+
+.mascot-tip-role {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.mascot-tip-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-primary);
+}
+
+.mascot-tip-cta {
+  flex-shrink: 0;
+  border-color: rgba(245, 223, 157, 0.65);
+  color: #F5DF9D;
+  background-color: var(--bg-elevated);
+}
+
+.mascot-tip-cta:hover {
+  border-color: #FFC430;
+  background-color: var(--bg-elevated-hover);
+}
+
+/* Cozy TFT Mascot Parade Footer */
+.tft-mascot-footer {
+  max-width: 1520px;
+  margin: 18px auto 34px;
+  padding: 18px 18px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(108, 125, 152, 0.45);
+  background: linear-gradient(180deg, rgba(18, 23, 34, 0.94) 0%, rgba(11, 14, 20, 0.98) 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.tft-footer-relics-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.tft-footer-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(200, 170, 110, 0.55) 50%, transparent 100%);
+}
+
+.tft-footer-relic-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 170, 110, 0.52);
+  background: rgba(26, 21, 13, 0.9);
+}
+
+.mascot-footer-parade {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.mascot-parade-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(108, 125, 152, 0.5);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mascot-parade-btn:hover {
+  transform: translateY(-3px);
+  border-color: #F5DF9D;
+  box-shadow: 0 4px 12px rgba(255, 196, 48, 0.24);
+}
+
+.mascot-parade-btn[aria-pressed="true"] {
+  border-color: #FFC430;
+  background-color: #262013;
+  color: #F5DF9D;
+}
+
+.mascot-parade-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(245, 223, 157, 0.7);
+  animation: tftMascotFloat 4.2s ease-in-out infinite;
+  animation-delay: var(--mascot-delay, 0s);
+}
+
+.tft-footer-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: center;
+  line-height: 1.5;
+}
+
+.tft-footer-note strong {
+  color: #F5DF9D;
+}
+
+/* Interactive Floating Tactician Buddy Widget */
+.tactician-buddy {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+  transition: bottom 0.22s ease;
+}
+
+/* Automatically lift above Pinned Comp HUD when pinned comp is active */
+#pinned-comp-hud:not([hidden]) ~ .tactician-buddy {
+  bottom: 92px;
+}
+
+.tactician-buddy-bubble {
+  pointer-events: auto;
+  width: min(312px, calc(100vw - 28px));
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 223, 157, 0.65);
+  background: linear-gradient(160deg, #161D2F 0%, #121722 100%);
+  color: var(--text-primary);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 196, 48, 0.16);
+  animation: tftBuddySlideIn 0.24s ease both;
+}
+
+.tactician-buddy-bubble[hidden] {
+  display: none;
+}
+
+.tactician-buddy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.tactician-buddy-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.tactician-buddy-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #F5DF9D;
+}
+
+.tactician-buddy-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.tactician-buddy-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tactician-buddy-close:hover {
+  border-color: #F5DF9D;
+  background-color: var(--bg-elevated-hover);
+}
+
+.tactician-buddy-tip {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.tactician-buddy-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.tactician-buddy-btn {
+  font-size: 11.5px;
+  padding: 4px 10px;
+}
+
+.tactician-buddy-fab {
+  pointer-events: auto;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  border: 2px solid #F5DF9D;
+  background: linear-gradient(135deg, #1E2538 0%, #151B28 100%);
+  color: #F5DF9D;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 14px rgba(255, 196, 48, 0.25);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.tactician-buddy-fab:hover {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62), 0 0 20px rgba(255, 196, 48, 0.42);
+}
+
+.tactician-buddy-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid #FFC430;
+  background: var(--bg-canvas);
+  animation: tftMascotFloat 3.6s ease-in-out infinite;
+}
+
+.tactician-buddy-fab-charm {
+  position: absolute;
+  left: -3px;
+  top: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid #F5DF9D;
+  background: #1A150D;
+  object-fit: cover;
+  animation: tftGoldGleam 3s ease-in-out infinite;
+}
+
+.tactician-buddy-pill-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #F5DF9D;
+  padding-right: 2px;
+}
+
+/* Transient Golden Sparkle Burst */
+.tft-sparkle-burst {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1300;
+  font-size: 13px;
+  line-height: 1;
+  color: #FFE58F;
+  text-shadow: 0 0 8px rgba(255, 196, 48, 0.9);
+  animation: tftSparklePop 0.66s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Subtle interactive polish on tier rows */
+.ta-row {
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ta-row:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
 @media (max-width: 980px) {
   .live-broadcast-grid {
     grid-template-columns: 1fr;
@@ -17058,10 +17834,62 @@ img[data-item-id]:hover {
   .live-augs-row {
     grid-template-columns: 1fr;
   }
+  .route-mascot-host {
+    padding: 5px 10px 5px 6px;
+  }
+}
+
+@media (max-width: 680px) {
+  .mascot-squad-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .mascot-card-avatar-ring {
+    width: 42px;
+    height: 42px;
+  }
+  .mascot-card-name {
+    font-size: 10.5px;
+  }
+  .mascot-welcome-strip {
+    padding: 10px 10px;
+  }
+  .route-mascot-caption {
+    display: none;
+  }
+  .route-mascot-host {
+    padding: 4px 6px;
+  }
+  .tactician-buddy {
+    right: 12px;
+    bottom: 12px;
+  }
+  .tactician-buddy-fab {
+    padding: 3px;
+  }
+  .tactician-buddy-pill-label {
+    display: none;
+  }
+  .tactician-buddy-avatar {
+    width: 44px;
+    height: 44px;
+  }
+  .tft-mascot-footer {
+    margin: 14px 8px 72px;
+    padding: 14px 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aug-tier-prismatic .aug-modal-bevel {
+  .aug-tier-prismatic .aug-modal-bevel,
+  .gold-charm-icon.is-gleaming,
+  .brand-spatula-charm,
+  .route-mascot-avatar.is-float,
+  .panel-mascot-mini.is-float,
+  .mascot-card-avatar-ring,
+  .mascot-parade-img,
+  .tactician-buddy-avatar,
+  .tactician-buddy-fab-charm {
     animation: none !important;
   }
 
@@ -17074,3 +17902,4 @@ img[data-item-id]:hover {
     scroll-behavior: auto !important;
   }
 }
+
