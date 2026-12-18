@@ -5314,8 +5314,62 @@ class StatsAndExplorerTests(unittest.TestCase):
         self.assertEqual(len(items_js["items"]), 176)
         self.assertGreaterEqual(sum(1 for i in items_js["items"] if i["has_stats"]), 130)
         self.assertEqual(len({t["trait_id"] for t in traits_js["tiers"]}), 50)
-        for key in ("total_games", "baseline_avg", "summary", "units", "items", "traits", "unit_items", "unit_builds", "level", "comps"):
+        for key in ("total_games", "baseline_avg", "summary", "units", "unit_tier", "items", "traits", "unit_items", "unit_builds", "level", "comps"):
             self.assertIn(key, exp_js)
+        self.assertGreaterEqual(len(exp_js["unit_tier"]), 200)
+
+    def test_explorer_v2_star_tiers_elo_curve_or_groups_and_placement_slices(self) -> None:
+        application = create_app()
+        with TestClient(application) as client:
+            # 1. Star-level breakdown (unit_tier) with 95% CI, worst_case & summary volatility
+            r_stars = client.post(
+                "/api/explorer/query",
+                json={"include_units": ["DA_Jax19"], "tab": "unit_tier"},
+            )
+            self.assertEqual(r_stars.status_code, 200, r_stars.text)
+            d_stars = r_stars.json()
+            self.assertEqual(d_stars["mode"], "live")
+            self.assertIsNotNone(d_stars["summary"]["std_dev"])
+            self.assertIsNotNone(d_stars["summary"]["ci95"])
+            self.assertIsNotNone(d_stars["summary"]["top2_rate"])
+            self.assertIsNotNone(d_stars["summary"]["bot2_rate"])
+            jax_tiers = {r["star"]: r for r in d_stars["rows"] if r["id"] == "DA_Jax19"}
+            self.assertTrue({1, 2, 3}.issubset(jax_tiers.keys()))
+            self.assertLess(jax_tiers[3]["avg_place"], jax_tiers[2]["avg_place"])
+            self.assertIsNotNone(jax_tiers[3]["ci95"])
+            self.assertIsNotNone(jax_tiers[3]["worst_case"])
+
+            # 2. ELO Skill Curve (Platinum -> Challenger) via tab="rank"
+            r_rank = client.post(
+                "/api/explorer/query",
+                json={"include_units": ["DA_Jax19"], "tab": "rank"},
+            )
+            self.assertEqual(r_rank.status_code, 200, r_rank.text)
+            d_rank = r_rank.json()
+            self.assertEqual(d_rank["mode"], "live")
+            rk_ids = [r["id"] for r in d_rank["rows"]]
+            self.assertIn("DIAMOND", rk_ids)
+            self.assertIn("CHALLENGER", rk_ids)
+
+            # 3. Boolean OR group + Multi-level OR + Placement Top-1 slice
+            r_or = client.post(
+                "/api/explorer/query",
+                json={
+                    "rank": "master_plus",
+                    "days": 1,
+                    "or_units": [["DA_Garen19", "DA_Alistar19"]],
+                    "levels": [8, 9],
+                    "placement": "1",
+                    "min_games": 10,
+                    "tab": "items",
+                },
+            )
+            self.assertEqual(r_or.status_code, 200, r_or.text)
+            d_or = r_or.json()
+            self.assertEqual(d_or["mode"], "live")
+            self.assertGreater(d_or["summary"]["games"], 50)
+            self.assertAlmostEqual(d_or["summary"]["avg_place"], 1.0, places=2)
+            self.assertGreater(len(d_or["rows"]), 5)
 
 
 if __name__ == "__main__":

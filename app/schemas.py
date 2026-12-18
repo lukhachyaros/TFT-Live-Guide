@@ -1419,21 +1419,43 @@ class ExplorerTraitFilter(BaseModel):
 
 
 class ExplorerQueryRequest(BaseModel):
-    """Input payload for POST /api/explorer/query (unlimited include/exclude filters)."""
+    """Input payload for POST /api/explorer/query (unlimited AND/OR/NOT filters & statistical slices)."""
 
-    rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = "diamond_plus"
-    days: Literal[2, 7] = 2
+    rank: Literal[
+        "platinum_plus",
+        "emerald_plus",
+        "diamond_plus",
+        "master_plus",
+        "gm_plus",
+        "challenger",
+    ] = "diamond_plus"
+    days: Literal[1, 2, 7] = 2
+    queue: Literal["1100", "1160"] = "1100"
     include_units: list[str] = Field(default_factory=list, max_length=12)
     exclude_units: list[str] = Field(default_factory=list, max_length=12)
+    or_units: list[list[str]] = Field(default_factory=list, max_length=6)
     include_items: list[str] = Field(default_factory=list, max_length=12)
     exclude_items: list[str] = Field(default_factory=list, max_length=12)
+    or_items: list[list[str]] = Field(default_factory=list, max_length=6)
     include_unit_items: list[ExplorerUnitItemFilter] = Field(default_factory=list, max_length=12)
     exclude_unit_items: list[ExplorerUnitItemFilter] = Field(default_factory=list, max_length=12)
     include_traits: list[ExplorerTraitFilter] = Field(default_factory=list, max_length=12)
     exclude_traits: list[ExplorerTraitFilter] = Field(default_factory=list, max_length=12)
     level: int | None = Field(default=None, ge=4, le=11)
+    levels: list[int] = Field(default_factory=list, max_length=8)
+    exclude_levels: list[int] = Field(default_factory=list, max_length=8)
+    placement: str | None = Field(default=None, max_length=32)
     min_games: int = Field(default=0, ge=0, le=50000)
-    tab: Literal["units", "items", "traits", "unit_items", "unit_builds", "level"] = "units"
+    tab: Literal[
+        "units",
+        "unit_tier",
+        "items",
+        "traits",
+        "unit_items",
+        "unit_builds",
+        "level",
+        "rank",
+    ] = "units"
 
 
 class ExplorerSummary(BaseModel):
@@ -1447,6 +1469,10 @@ class ExplorerSummary(BaseModel):
     win_rate: float = 12.5
     places: list[int] = Field(default_factory=lambda: [0] * 8)
     avg_level: float | None = None
+    std_dev: float | None = None
+    ci95: float | None = None
+    top2_rate: float | None = None
+    bot2_rate: float | None = None
 
 
 class ExplorerRow(BaseModel):
@@ -1454,6 +1480,7 @@ class ExplorerRow(BaseModel):
 
     id: str
     secondary_id: str | None = None
+    star: int | None = None
     build_items: list[str] | None = None
     build_item_names: list[str] | None = None
     build_item_icons: list[str] | None = None
@@ -1473,6 +1500,8 @@ class ExplorerRow(BaseModel):
     delta: float = 0.0
     top4_rate: float = 50.0
     win_rate: float = 12.5
+    ci95: float | None = None
+    worst_case: float | None = None
     places: list[int] = Field(default_factory=lambda: [0] * 8)
 
 

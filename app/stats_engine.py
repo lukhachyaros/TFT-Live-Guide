@@ -53,18 +53,43 @@ TACTICS_TOOLS_UNITS_URL = "https://tactics.tools/units"
 BASELINE_AVG = 4.5
 
 RANK_CONFIG: dict[str, dict[str, str]] = {
-    "diamond_plus": {
-        "param": "CHALLENGER,DIAMOND,GRANDMASTER,MASTER",
-        "label": "Kim Cương+",
+    "platinum_plus": {
+        "param": "CHALLENGER,DIAMOND,EMERALD,GRANDMASTER,MASTER,PLATINUM",
+        "label": "Bạch Kim+",
     },
     "emerald_plus": {
         "param": "CHALLENGER,DIAMOND,EMERALD,GRANDMASTER,MASTER",
         "label": "Lục Bảo+",
     },
+    "diamond_plus": {
+        "param": "CHALLENGER,DIAMOND,GRANDMASTER,MASTER",
+        "label": "Kim Cương+",
+    },
+    "master_plus": {
+        "param": "CHALLENGER,GRANDMASTER,MASTER",
+        "label": "Cao Thủ+",
+    },
     "gm_plus": {
         "param": "CHALLENGER,GRANDMASTER",
         "label": "Đại Cao Thủ+",
     },
+    "challenger": {
+        "param": "CHALLENGER",
+        "label": "Thách Đấu",
+    },
+}
+
+RANK_TIER_META: dict[str, tuple[int, str]] = {
+    "IRON": (0, "Sắt"),
+    "BRONZE": (1, "Đồng"),
+    "SILVER": (2, "Bạc"),
+    "GOLD": (3, "Vàng"),
+    "PLATINUM": (4, "Bạch Kim"),
+    "EMERALD": (5, "Lục Bảo"),
+    "DIAMOND": (6, "Kim Cương"),
+    "MASTER": (7, "Cao Thủ"),
+    "GRANDMASTER": (8, "Đại Cao Thủ"),
+    "CHALLENGER": (9, "Thách Đấu"),
 }
 
 _NEXT_DATA_RE = re.compile(
@@ -118,7 +143,36 @@ def _normalize_rank(rank: str | None) -> str:
 
 
 def _normalize_days(days: int | None) -> int:
-    return 7 if days == 7 else 2
+    if days in (1, 2, 7):
+        return int(days)
+    return 2
+
+
+def _places_rigor(
+    places: list[int],
+    games: int,
+    avg_place: float,
+) -> tuple[float | None, float | None, float | None, float | None, float | None]:
+    """Compute (std_dev, ci95, worst_case, top2_rate, bot2_rate) from an 8-element placement histogram."""
+    if not isinstance(places, list) or len(places) < 8:
+        return None, None, None, None, None
+    total = sum(max(0, int(c)) for c in places[:8])
+    n = total if total > 0 else games
+    if n <= 0:
+        return None, None, None, None, None
+    if total > 0:
+        mean = sum((idx + 1) * max(0, int(c)) for idx, c in enumerate(places[:8])) / total
+        var = sum(max(0, int(c)) * ((idx + 1) - mean) ** 2 for idx, c in enumerate(places[:8])) / total
+        std = math.sqrt(max(var, 0.0))
+        top2 = round((places[0] + places[1]) / total * 100.0, 2)
+        bot2 = round((places[6] + places[7]) / total * 100.0, 2)
+    else:
+        std = 2.29
+        top2 = None
+        bot2 = None
+    ci95 = round(1.96 * std / math.sqrt(max(n, 1)), 2)
+    worst = round(min(8.0, avg_place + ci95), 2)
+    return round(std, 2), ci95, worst, top2, bot2
 
 
 def _places_metrics(raw_places: Any) -> tuple[int, float, float, float, list[int]]:
@@ -506,11 +560,21 @@ class StatsEngine:
                 client.get_json(f"{METATFT_EXPLORER_BASE}/unit_items", params=params),
                 client.get_json(f"{METATFT_EXPLORER_BASE}/unit_builds", params=params),
                 client.get_json(f"{METATFT_EXPLORER_BASE}/level", params=params),
+                client.get_json(f"{METATFT_EXPLORER_BASE}/unit_tier", params=params),
                 client.get_text(TACTICS_TOOLS_UNITS_URL),
                 return_exceptions=True,
             )
 
-        stat_units_raw, stat_items_raw, stat_traits_raw, exp_ui_raw, exp_ub_raw, exp_lv_raw, tt_html = results
+        (
+            stat_units_raw,
+            stat_items_raw,
+            stat_traits_raw,
+            exp_ui_raw,
+            exp_ub_raw,
+            exp_lv_raw,
+            exp_ut_raw,
+            tt_html,
+        ) = results
 
         mt_units_ok = isinstance(stat_units_raw, dict) and _is_set19_metatft(stat_units_raw) and bool(stat_units_raw.get("results"))
         mt_items_ok = isinstance(stat_items_raw, dict) and _is_set19_metatft(stat_items_raw) and bool(stat_items_raw.get("results"))
@@ -1278,6 +1342,7 @@ class StatsEngine:
             unit_items_raw=explorer_unit_items_rows,
             unit_builds_raw=explorer_unit_builds_rows,
             level_raw=exp_lv_raw if isinstance(exp_lv_raw, list) else [],
+            unit_tier_raw=exp_ut_raw if isinstance(exp_ut_raw, list) else [],
         )
 
         return StatsBundleData(
@@ -1299,6 +1364,7 @@ class StatsEngine:
         unit_items_raw: list[dict[str, Any]],
         unit_builds_raw: list[dict[str, Any]],
         level_raw: list[dict[str, Any]],
+        unit_tier_raw: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         total_games = max(units_resp.total_games, 1)
         avg_level = _compute_avg_level(level_raw)
@@ -1433,6 +1499,14 @@ class StatsEngine:
             )
 
         exp_levels = self._map_explorer_level_rows(level_raw, summary.games, BASELINE_AVG)
+        exp_unit_tiers = self._map_explorer_tab_rows(
+            "unit_tier",
+            unit_tier_raw or [],
+            catalog,
+            summary.games,
+            BASELINE_AVG,
+            0,
+        )
 
         compact_comps = []
         for c in comps:
@@ -1472,6 +1546,7 @@ class StatsEngine:
             "baseline_avg": BASELINE_AVG,
             "summary": summary.model_dump(),
             "units": exp_units,
+            "unit_tier": [r.model_dump() for r in exp_unit_tiers],
             "items": exp_items,
             "traits": exp_traits,
             "unit_items": exp_unit_items,
@@ -2124,13 +2199,16 @@ class StatsEngine:
         self,
         req: ExplorerQueryRequest,
         catalog: StaticCatalog,
+        *,
+        override_rank_param: str | None = None,
     ) -> list[tuple[str, str]]:
         rank_cfg = RANK_CONFIG[_normalize_rank(req.rank)]
+        queue_code = "1160" if getattr(req, "queue", "1100") == "1160" else "1100"
         params: list[tuple[str, str]] = [
-            ("queue", "1100"),
+            ("queue", queue_code),
             ("patch", "current"),
             ("days", str(_normalize_days(req.days))),
-            ("rank", rank_cfg["param"]),
+            ("rank", override_rank_param or rank_cfg["param"]),
             ("permit_filter_adjustment", "true"),
         ]
 
@@ -2144,6 +2222,15 @@ class StatsEngine:
             uid = ch.id if ch is not None else raw_u.strip()
             if uid:
                 params.append(("unit", f"!{uid}"))
+        for group in getattr(req, "or_units", None) or []:
+            resolved_grp: list[str] = []
+            for raw_u in group:
+                ch = catalog.resolve_champion(raw_u)
+                uid = ch.id if ch is not None else raw_u.strip()
+                if uid and uid not in resolved_grp:
+                    resolved_grp.append(uid)
+            if resolved_grp:
+                params.append(("unit", ",".join(resolved_grp)))
 
         for raw_i in req.include_items:
             it = catalog.resolve_item(raw_i)
@@ -2155,6 +2242,15 @@ class StatsEngine:
             iid = it.id if it is not None else raw_i.strip()
             if iid:
                 params.append(("item", f"!{iid}"))
+        for group in getattr(req, "or_items", None) or []:
+            resolved_igrp: list[str] = []
+            for raw_i in group:
+                it = catalog.resolve_item(raw_i)
+                iid = it.id if it is not None else raw_i.strip()
+                if iid and iid not in resolved_igrp:
+                    resolved_igrp.append(iid)
+            if resolved_igrp:
+                params.append(("item", ",".join(resolved_igrp)))
 
         for pair in req.include_unit_items:
             ch = catalog.resolve_champion(pair.unit_id)
@@ -2194,8 +2290,25 @@ class StatsEngine:
                 for i in range(1, max_t + 1):
                     params.append(("trait", f"!{tid}_{i}"))
 
-        if req.level is not None:
+        lvl_list = [lv for lv in (getattr(req, "levels", None) or []) if 4 <= int(lv) <= 11]
+        if lvl_list:
+            params.append(("level", ",".join(str(int(lv)) for lv in sorted(set(lvl_list)))))
+        elif req.level is not None:
             params.append(("level", str(req.level)))
+
+        for ex_lv in getattr(req, "exclude_levels", None) or []:
+            if 4 <= int(ex_lv) <= 11:
+                params.append(("level", f"!{int(ex_lv)}"))
+
+        raw_place = getattr(req, "placement", None)
+        if raw_place:
+            clean_p = ",".join(
+                tok.strip()
+                for tok in str(raw_place).split(",")
+                if tok.strip().lstrip("!").isdigit() and 1 <= int(tok.strip().lstrip("!")) <= 8
+            )
+            if clean_p:
+                params.append(("placement", clean_p))
 
         return params
 
@@ -2224,6 +2337,7 @@ class StatsEngine:
             top4 = round(_safe_float(row.get("top4_percentage"), 50.0), 2)
             win = round(_safe_float(row.get("win_percentage"), 12.5), 2)
             _, _, _, _, places = _places_metrics(row.get("placement_count"))
+            _, ci95, worst_case, _, _ = _places_rigor(places, games, avg_p)
             out.append(
                 ExplorerRow(
                     id=lv_str,
@@ -2235,6 +2349,8 @@ class StatsEngine:
                     delta=round(avg_p - cohort_avg, 2),
                     top4_rate=top4,
                     win_rate=win,
+                    ci95=ci95,
+                    worst_case=worst_case,
                     places=places,
                 )
             )
@@ -2268,6 +2384,7 @@ class StatsEngine:
             top4 = round(_safe_float(row.get("top4_percentage"), 50.0), 2)
             win = round(_safe_float(row.get("win_percentage"), 12.5), 2)
             _, _, _, _, places = _places_metrics(row.get("placement_count"))
+            _, ci95, worst_case, _, _ = _places_rigor(places, games, avg_p)
             pick_pct = round(games / denom * 100.0, 2)
             delta = round(avg_p - cohort_avg, 2)
 
@@ -2292,6 +2409,64 @@ class StatsEngine:
                         delta=delta,
                         top4_rate=top4,
                         win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
+                        places=places,
+                    )
+                )
+            elif tab == "unit_tier":
+                raw_ut = row.get("unit_tier")
+                if not raw_ut or "_" not in str(raw_ut):
+                    continue
+                u_part, star_part = str(raw_ut).rsplit("_", 1)
+                if not star_part.isdigit():
+                    continue
+                star_num = int(star_part)
+                if star_num < 1 or star_num > 4:
+                    continue
+                ch = catalog.resolve_champion(u_part)
+                if ch is None:
+                    continue
+                out.append(
+                    ExplorerRow(
+                        id=ch.id,
+                        secondary_id=str(raw_ut),
+                        star=star_num,
+                        name=ch.name,
+                        sub_label="★" * star_num,
+                        cost=ch.cost,
+                        icon_url=ch.icon_url,
+                        online_icon_url=ch.online_icon_url,
+                        games=games,
+                        pick_rate=pick_pct,
+                        avg_place=avg_p,
+                        delta=delta,
+                        top4_rate=top4,
+                        win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
+                        places=places,
+                    )
+                )
+            elif tab == "rank":
+                raw_rk = str(row.get("rank") or "").strip().upper()
+                if raw_rk not in RANK_TIER_META:
+                    continue
+                rk_order, rk_label = RANK_TIER_META[raw_rk]
+                out.append(
+                    ExplorerRow(
+                        id=raw_rk,
+                        tier_index=rk_order,
+                        name=rk_label,
+                        sub_label=raw_rk.title(),
+                        games=games,
+                        pick_rate=pick_pct,
+                        avg_place=avg_p,
+                        delta=round(avg_p - BASELINE_AVG, 2),
+                        top4_rate=top4,
+                        win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
                         places=places,
                     )
                 )
@@ -2315,6 +2490,8 @@ class StatsEngine:
                         delta=delta,
                         top4_rate=top4,
                         win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
                         places=places,
                     )
                 )
@@ -2344,6 +2521,8 @@ class StatsEngine:
                         delta=delta,
                         top4_rate=top4,
                         win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
                         places=places,
                     )
                 )
@@ -2373,6 +2552,8 @@ class StatsEngine:
                         delta=delta,
                         top4_rate=top4,
                         win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
                         places=places,
                     )
                 )
@@ -2410,11 +2591,16 @@ class StatsEngine:
                         delta=delta,
                         top4_rate=top4,
                         win_rate=win,
+                        ci95=ci95,
+                        worst_case=worst_case,
                         places=places,
                     )
                 )
 
-        out.sort(key=lambda r: (-r.games, r.delta, r.name))
+        if tab == "rank":
+            out.sort(key=lambda r: (r.tier_index or 0))
+        else:
+            out.sort(key=lambda r: (-r.games, r.delta, r.name))
         return out
 
     async def _get_baseline_total_games(
@@ -2423,15 +2609,16 @@ class StatsEngine:
         rank: str,
         days: int,
         fallback_patch: str,
+        queue: str = "1100",
     ) -> tuple[int, str]:
-        cache_key = (rank, days)
+        cache_key = (f"{rank}:{queue}", days)
         cached = self._baseline_total_cache.get(cache_key)
         if cached is not None and (time.monotonic() - cached[0]) < self.stats_ttl_seconds:
             return cached[1], cached[2]
 
         rank_cfg = RANK_CONFIG[rank]
         params = [
-            ("queue", "1100"),
+            ("queue", queue),
             ("patch", "current"),
             ("days", str(days)),
             ("rank", rank_cfg["param"]),
@@ -2453,20 +2640,26 @@ class StatsEngine:
         *,
         force_local: bool = False,
     ) -> ExplorerQueryResponse:
-        """Execute an arbitrary include/exclude Explorer cohort query against live MetaTFT (5m TTL) with honest local fallback."""
+        """Execute an arbitrary AND/OR/NOT Explorer cohort query against live telemetry (5m TTL) with honest local fallback."""
         norm_rank = _normalize_rank(req.rank)
         norm_days = _normalize_days(req.days)
+        queue_code = "1160" if getattr(req, "queue", "1100") == "1160" else "1100"
         rank_cfg = RANK_CONFIG[norm_rank]
         has_filters = bool(
             req.include_units
             or req.exclude_units
+            or getattr(req, "or_units", None)
             or req.include_items
             or req.exclude_items
+            or getattr(req, "or_items", None)
             or req.include_unit_items
             or req.exclude_unit_items
             or req.include_traits
             or req.exclude_traits
             or req.level is not None
+            or getattr(req, "levels", None)
+            or getattr(req, "exclude_levels", None)
+            or getattr(req, "placement", None)
         )
 
         cache_key = json.dumps(req.model_dump(), sort_keys=True, ensure_ascii=False)
@@ -2478,15 +2671,32 @@ class StatsEngine:
         if not force_local:
             try:
                 params = self._build_explorer_query_params(req, catalog)
+                tab_params = (
+                    self._build_explorer_query_params(
+                        req,
+                        catalog,
+                        override_rank_param=RANK_CONFIG["platinum_plus"]["param"],
+                    )
+                    if req.tab == "rank"
+                    else params
+                )
                 async with self._make_client() as client:
                     tasks: list[Any] = [
                         client.get_json(f"{METATFT_EXPLORER_BASE}/total", params=params),
-                        client.get_json(f"{METATFT_EXPLORER_BASE}/{req.tab}", params=params),
+                        client.get_json(f"{METATFT_EXPLORER_BASE}/{req.tab}", params=tab_params),
                     ]
                     if req.tab != "level":
                         tasks.append(client.get_json(f"{METATFT_EXPLORER_BASE}/level", params=params))
                     if has_filters:
-                        tasks.append(self._get_baseline_total_games(client, norm_rank, norm_days, catalog.patch or "19.2"))
+                        tasks.append(
+                            self._get_baseline_total_games(
+                                client,
+                                norm_rank,
+                                norm_days,
+                                catalog.patch or "19.2",
+                                queue=queue_code,
+                            )
+                        )
 
                     results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -2507,6 +2717,7 @@ class StatsEngine:
                 cohort_top4 = round(_safe_float(summary_obj.get("top4_percentage"), 50.0), 2) if cohort_games > 0 else 0.0
                 cohort_win = round(_safe_float(summary_obj.get("win_percentage"), 12.5), 2) if cohort_games > 0 else 0.0
                 _, _, _, _, cohort_places = _places_metrics(summary_obj.get("placement_count"))
+                std_dev, ci95, _, top2_rate, bot2_rate = _places_rigor(cohort_places, cohort_games, cohort_avg)
 
                 baseline_total = cohort_games
                 patch = catalog.patch or self.settings.tft_patch or "19.2"
@@ -2516,7 +2727,11 @@ class StatsEngine:
                         baseline_total = max(base_res[0], cohort_games)
                         patch = base_res[1] or patch
                 elif cohort_games > 0:
-                    self._baseline_total_cache[(norm_rank, norm_days)] = (time.monotonic(), cohort_games, patch)
+                    self._baseline_total_cache[(f"{norm_rank}:{queue_code}", norm_days)] = (
+                        time.monotonic(),
+                        cohort_games,
+                        patch,
+                    )
 
                 avg_level = float(req.level) if req.level is not None else _compute_avg_level(level_raw)
                 summary = ExplorerSummary(
@@ -2528,6 +2743,10 @@ class StatsEngine:
                     win_rate=cohort_win,
                     places=cohort_places,
                     avg_level=avg_level,
+                    std_dev=std_dev,
+                    ci95=ci95,
+                    top2_rate=top2_rate,
+                    bot2_rate=bot2_rate,
                 )
 
                 rows = self._map_explorer_tab_rows(
@@ -2622,7 +2841,41 @@ class StatsEngine:
             for tf in req.exclude_traits
         ]
 
-        has_filters = bool(inc_u or exc_u or inc_i or exc_i or inc_ui or exc_ui or inc_t or exc_t or req.level is not None)
+        or_u_groups = [
+            {
+                (ch.id if (ch := catalog.resolve_champion(u)) else u.strip())
+                for u in grp
+                if u.strip()
+            }
+            for grp in (getattr(req, "or_units", None) or [])
+        ]
+        or_u_groups = [g for g in or_u_groups if g]
+        or_i_groups = [
+            {
+                (it.id if (it := catalog.resolve_item(i)) else i.strip())
+                for i in grp
+                if i.strip()
+            }
+            for grp in (getattr(req, "or_items", None) or [])
+        ]
+        or_i_groups = [g for g in or_i_groups if g]
+
+        has_filters = bool(
+            inc_u
+            or exc_u
+            or or_u_groups
+            or inc_i
+            or exc_i
+            or or_i_groups
+            or inc_ui
+            or exc_ui
+            or inc_t
+            or exc_t
+            or req.level is not None
+            or getattr(req, "levels", None)
+            or getattr(req, "exclude_levels", None)
+            or getattr(req, "placement", None)
+        )
 
         # Unfiltered fallback returns the precomputed baseline tab directly
         if not has_filters:
@@ -2655,10 +2908,14 @@ class StatsEngine:
                 continue
             if exc_u & c_units:
                 continue
+            if any(not (grp & c_units) for grp in or_u_groups):
+                continue
             c_items = {iid for lst in (comp.core_items or {}).values() for iid in lst}
             if not inc_i.issubset(c_items):
                 continue
             if exc_i & c_items:
+                continue
+            if any(not (grp & c_items) for grp in or_i_groups):
                 continue
             if any(uid not in comp.core_items or iid not in comp.core_items.get(uid, []) for uid, iid in inc_ui):
                 continue
@@ -2791,6 +3048,18 @@ class StatsEngine:
                     st["avg"] += comp.avg_placement
                     st["t4"] += t4
                     st["win"] += comp.win_rate
+            elif tab == "unit_tier":
+                for cid in comp.champions:
+                    if cid not in catalog.champions:
+                        continue
+                    star = int((comp.star_levels or {}).get(cid) or 2)
+                    star = max(1, min(3, star))
+                    k = f"{cid}_{star}"
+                    st = acc.setdefault(k, {"cnt": 0, "avg": 0.0, "t4": 0.0, "win": 0.0, "cid": cid, "star": star})
+                    st["cnt"] += 1
+                    st["avg"] += comp.avg_placement
+                    st["t4"] += t4
+                    st["win"] += comp.win_rate
             elif tab == "items":
                 for iid in {i for lst in (comp.core_items or {}).values() for i in lst}:
                     if iid not in catalog.items:
@@ -2863,6 +3132,10 @@ class StatsEngine:
             if tab == "units":
                 ch = catalog.champions[key]
                 out.append(ExplorerRow(id=ch.id, name=ch.name, cost=ch.cost, icon_url=ch.icon_url, online_icon_url=ch.online_icon_url, games=cnt, pick_rate=pick, avg_place=avg_p, delta=delta, top4_rate=t4, win_rate=wr))
+            elif tab == "unit_tier":
+                ch = catalog.champions[st["cid"]]
+                star = st["star"]
+                out.append(ExplorerRow(id=ch.id, secondary_id=key, star=star, name=ch.name, sub_label="★" * star, cost=ch.cost, icon_url=ch.icon_url, online_icon_url=ch.online_icon_url, games=cnt, pick_rate=pick, avg_place=avg_p, delta=delta, top4_rate=t4, win_rate=wr))
             elif tab == "items":
                 it = catalog.items[key]
                 out.append(ExplorerRow(id=it.id, name=it.name, category=it.category, icon_url=it.icon_url, online_icon_url=it.online_icon_url, games=cnt, pick_rate=pick, avg_place=avg_p, delta=delta, top4_rate=t4, win_rate=wr))

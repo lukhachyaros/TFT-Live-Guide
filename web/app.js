@@ -27954,6 +27954,8 @@
     hideTraitTooltip: (immediate = true) => hideTraitTooltip(immediate),
     renderStaticHexBoardHtml: renderStaticHexBoardHtmlFromBridge,
     openBoardInBuilder: openBoardInBuilderFromBridge,
+    buildTeamPlannerCode: (championRefs, precomputedCode = "") => buildTeamPlannerCode(championRefs, precomputedCode),
+    copyTeamPlannerCode: (code, compName = "", triggerBtn = null) => copyTeamPlannerCode(code, compName, triggerBtn),
     showToast: (msg, durationMs) => showSyncToast(msg, durationMs),
     getActiveRoute: () => state.activeRoute,
     resolveChamp,
