@@ -3454,7 +3454,8 @@ async def _fetch_riot_live_standing(
             pass
 
     total_games = wins + losses
-    win_rate = round((wins / total_games) * 100.0, 1) if total_games > 0 else 0.0
+    # Riot tft-league-v1 counts Top 4 placements as wins and 5th-8th as losses.
+    top4_rate = round((wins / total_games) * 100.0, 1) if total_games > 0 else 0.0
     tier_vi = _TIER_TIERS_VI.get(tier, tier.title()) if tier else ""
     if tier in {"MASTER", "GRANDMASTER", "CHALLENGER"}:
         rank_label = f"{tier_vi} · {lp} LP"
@@ -3483,7 +3484,8 @@ async def _fetch_riot_live_standing(
         lp=lp,
         wins=wins,
         losses=losses,
-        win_rate=win_rate,
+        win_rate=top4_rate,
+        top4_rate=top4_rate,
         hot_streak=hot_streak,
         last_match_id=last_match_id,
         last_match_ended_at=last_ended_iso,
@@ -4238,7 +4240,7 @@ async def fetch_live_match_scout(
                 telemetry_phase=tel_phase,
                 telemetry_verified=tel_verified,
                 note=(
-                    "Đã xác thực Riot API chính thức (đọc trực tiếp Rank/LP, Win Rate & trận vừa kết thúc). "
+                    "Đã xác thực Riot API chính thức (đọc trực tiếp Rank/LP, tỉ lệ Top 4 & trận vừa kết thúc). "
                     "Quyền check 'Đang trong trận' từ xa (spectator-tft-v5) đang chờ Riot duyệt Production Key — "
                     "hiện tại bạn có thể mở Phòng Live Telemetry + PC Companion để chiếu trực tiếp từng vòng đấu ngay lập tức."
                 ),

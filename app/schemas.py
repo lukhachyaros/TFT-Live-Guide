@@ -708,7 +708,10 @@ class RiotLiveStanding(BaseModel):
     lp: int = 0
     wins: int = 0
     losses: int = 0
+    # Riot tft-league-v1 counts Top 4 as `wins` and Bot 4 (5-8) as `losses`.
+    # Keep `win_rate` alongside `top4_rate` for backward compatibility.
     win_rate: float = 0.0
+    top4_rate: float = 0.0
     hot_streak: bool = False
     last_match_id: str = ""
     last_match_ended_at: str = ""

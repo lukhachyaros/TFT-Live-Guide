@@ -755,6 +755,7 @@
     liveWatchNextPollAtMs: 0,
     spectatorMatchId: null,
     spectatorPlayerIdx: 0,
+    pendingSpectatorScrollMatchId: null,
     liveRoomCode: "",
     liveRoomHostToken: "",
     liveRoomState: null,
@@ -23553,6 +23554,12 @@
     } finally {
       state.matchDetailLoadingIds.delete(mid);
       renderPlayerCoach();
+      if (state.pendingSpectatorScrollMatchId === mid && state.spectatorMatchId === mid && dom.playerSpectatorCard) {
+        state.pendingSpectatorScrollMatchId = null;
+        window.requestAnimationFrame(() => {
+          scrollSpectatorCardIntoView(dom.playerSpectatorCard);
+        });
+      }
     }
   }
 
@@ -24022,6 +24029,37 @@
     return idx >= 0 ? idx : 0;
   }
 
+  function getStickyTopClearance(extraGap = 14) {
+    let stickyBottom = 0;
+    if (!cachedAppHeaderEl) cachedAppHeaderEl = document.querySelector(".app-header");
+    const stickyEls = [cachedAppHeaderEl, document.querySelector(".mobile-route-nav")];
+    for (const el of stickyEls) {
+      if (!el) continue;
+      const st = window.getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden") continue;
+      if (st.position !== "sticky" && st.position !== "fixed") continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 0) continue;
+      const topCss = Number.parseFloat(st.top) || 0;
+      stickyBottom = Math.max(stickyBottom, Math.ceil(topCss + rect.height));
+    }
+    return stickyBottom + extraGap;
+  }
+
+  function scrollSpectatorCardIntoView(el) {
+    if (!el || el.hidden) return;
+    const clearance = getStickyTopClearance(14);
+    const cardAbsTop = el.getBoundingClientRect().top + window.scrollY;
+    const targetTop = Math.max(0, Math.round(cardAbsTop - clearance));
+    const prefersReduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({
+      top: targetTop,
+      behavior: prefersReduced ? "auto" : "smooth",
+    });
+  }
+
   function openSpectatorMatch(matchId, { scroll = true, playerIdx = null } = {}) {
     const p = state.playerAnalysis;
     if (!p || !Array.isArray(p.matches) || !p.matches.length) return;
@@ -24031,6 +24069,7 @@
     state.spectatorMatchId = targetMatch.id;
     state.liveWatchNewMatchAlert = null;
     const cached = state.matchDetailCache.get(targetMatch.id);
+    state.pendingSpectatorScrollMatchId = scroll && !cached ? targetMatch.id : null;
     if (cached) {
       state.spectatorPlayerIdx =
         playerIdx != null ? Math.max(0, Math.min(cached.participants.length - 1, Number(playerIdx))) : findFocusedParticipantIdx(cached, p, targetMatch);
@@ -24046,7 +24085,7 @@
 
     if (scroll && dom.playerSpectatorCard) {
       window.requestAnimationFrame(() => {
-        dom.playerSpectatorCard.scrollIntoView({ behavior: "smooth", block: "start" });
+        scrollSpectatorCardIntoView(dom.playerSpectatorCard);
       });
     }
   }
@@ -24054,6 +24093,7 @@
   function closeSpectatorMatch() {
     state.spectatorMatchId = null;
     state.spectatorPlayerIdx = 0;
+    state.pendingSpectatorScrollMatchId = null;
     renderPlayerCoach();
   }
 
@@ -24095,7 +24135,7 @@
                 <span class="live-pulse-dot" aria-hidden="true"></span>
                 PHÒNG LIVE TELEMETRY ĐÃ XÁC THỰC · ${escapeHtml(telCode)}
               </span>
-              <span>Đang đồng bộ trực tiếp từ PC Companion từng vòng đấu, vàng, 3 lõi, đồ &amp; bàn cờ 4×7 (${escapeHtml(telPhase || "online")}).</span>
+              <span>PC Companion đã xác thực trạng thái trận (${escapeHtml(telPhase || "online")}) và truyền trực tiếp cùng Host Dock qua WebSocket.</span>
             </div>
             <button
               type="button"
@@ -24125,16 +24165,22 @@
         `
       : "";
 
+    const standingGames = standing ? Number(standing.wins || 0) + Number(standing.losses || 0) : 0;
+    const standingTop4Rate = standing
+      ? standing.top4_rate != null && (standing.top4_rate > 0 || !standing.win_rate)
+        ? standing.top4_rate
+        : standing.win_rate
+      : 0;
     const riotStandingStripHtml = standing
       ? `
         <div class="live-standing-strip" aria-label="Thông số trực tiếp từ Riot API">
           ${standing.rank_label ? `<span class="live-standing-chip is-rank"><strong>${escapeHtml(standing.rank_label)}</strong></span>` : ""}
           ${
-            standing.wins + standing.losses > 0
-              ? `<span class="live-standing-chip">Win Rate <strong>${formatPercent(standing.win_rate, 1)}</strong> (${escapeHtml(standing.wins)}T - ${escapeHtml(standing.losses)}B)</span>`
+            standingGames > 0
+              ? `<span class="live-standing-chip" title="Riot tft-league-v1 tính hạng 1–4 là Top 4 và hạng 5–8 là Bot 4">Top 4 <strong>${formatPercent(standingTop4Rate, 1)}</strong> (${escapeHtml(standing.wins)} Top 4 - ${escapeHtml(standing.losses)} Bot 4)</span>`
               : ""
           }
-          ${standing.hot_streak ? `<span class="live-standing-chip is-streak">Chuỗi Thắng Nóng</span>` : ""}
+          ${standing.hot_streak ? `<span class="live-standing-chip is-streak">Chuỗi Top 4 Nóng</span>` : ""}
           ${standing.activity_hint ? `<span class="live-standing-chip is-activity">${escapeHtml(standing.activity_hint)}</span>` : ""}
         </div>
       `

@@ -4121,6 +4121,11 @@ a.btn {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  #playerSpectatorCard,
+  .player-spectator-card {
+    scroll-margin-top: 132px;
+  }
+
   .coach-col-matches {
     grid-column: 1 / -1;
   }
@@ -9808,7 +9813,10 @@ a.btn {
   display: none;
 }
 
+#playerSpectatorCard,
 .player-spectator-card {
+  scroll-margin-top: 92px;
+  overflow-anchor: none;
   padding: 14px;
   border-color: var(--accent);
   background: linear-gradient(180deg, rgba(200, 170, 110, 0.09), var(--bg-panel) 110px);
@@ -10504,7 +10512,9 @@ a.btn {
     width: 100%;
   }
 
+  #playerSpectatorCard,
   .player-spectator-card {
+    scroll-margin-top: 64px;
     padding: 10px;
     gap: 10px;
   }
@@ -16578,6 +16588,25 @@ img[data-item-id]:hover {
   border-radius: 14px;
   border: 1px solid var(--border-subtle);
   background: linear-gradient(135deg, var(--bg-panel) 0%, var(--bg-accent-tint) 100%);
+}
+
+.live-hub-hero-copy {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.live-hub-hero-copy .tier-list-subtitle {
+  line-height: 1.55;
+}
+
+.live-hub-hero-copy code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .live-hub-eyebrow {

@@ -5371,6 +5371,104 @@ class StatsAndExplorerTests(unittest.TestCase):
             self.assertAlmostEqual(d_or["summary"]["avg_place"], 1.0, places=2)
             self.assertGreater(len(d_or["rows"]), 5)
 
+    def test_riot_standing_top4_label_spectator_scroll_and_live_hero_copy(self) -> None:
+        from unittest.mock import patch
+        import app.player as player_mod
+
+        def _riot_handler(request: httpx.Request) -> httpx.Response:
+            url_str = str(request.url)
+            if "/tft/league/v1/by-puuid/" in url_str:
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "queueType": "RANKED_TFT",
+                            "tier": "MASTER",
+                            "rank": "I",
+                            "leaguePoints": 319,
+                            "wins": 104,
+                            "losses": 78,
+                            "hotStreak": True,
+                        }
+                    ],
+                )
+            if "/tft/match/v1/matches/by-puuid/" in url_str:
+                return httpx.Response(200, json=["NA1_5700643636"])
+            if "/tft/match/v1/matches/NA1_5700643636" in url_str:
+                now_ms = int((time.time() - 720) * 1000)
+                return httpx.Response(200, json={"info": {"game_datetime": now_ms, "game_length": 1800.0}})
+            if "/riot/account/v1/accounts/by-riot-id/" in url_str:
+                return httpx.Response(200, json={"puuid": "RIOT-PUUID-ROBIN", "gameName": "robinsongz", "tagLine": "888"})
+            if "/lol/spectator/tft/v5/active-games/by-puuid/" in url_str:
+                return httpx.Response(403, json={"status": {"status_code": 403}})
+            return httpx.Response(404, json={})
+
+        async def _run_standing() -> tuple[object, object]:
+            transport = httpx.MockTransport(_riot_handler)
+            async with httpx.AsyncClient(transport=transport) as client:
+                standing = await player_mod._fetch_riot_live_standing(client, "NA1", "RIOT-PUUID-ROBIN")
+
+            cfg = Settings.from_env()
+            cfg.riot_api_key = "RGAPI-test-top4-key"
+            orig_client_cls = player_mod.httpx.AsyncClient
+
+            def _mock_client_factory(*args, **kwargs):
+                kwargs["transport"] = httpx.MockTransport(_riot_handler)
+                return orig_client_cls(*args, **kwargs)
+
+            orig_live_cache = dict(player_mod._LIVE_MATCH_CACHE)
+            orig_puuid_cache = dict(player_mod._RIOT_PUUID_CACHE)
+            try:
+                player_mod._LIVE_MATCH_CACHE.clear()
+                player_mod._RIOT_PUUID_CACHE.clear()
+                with patch.object(player_mod.httpx, "AsyncClient", side_effect=_mock_client_factory):
+                    live_res = await player_mod.fetch_live_match_scout(
+                        "robinsongz#888",
+                        "na",
+                        [],
+                        load_static_snapshot(),
+                        refresh=True,
+                        settings=cfg,
+                    )
+            finally:
+                player_mod._LIVE_MATCH_CACHE.clear()
+                player_mod._LIVE_MATCH_CACHE.update(orig_live_cache)
+                player_mod._RIOT_PUUID_CACHE.clear()
+                player_mod._RIOT_PUUID_CACHE.update(orig_puuid_cache)
+            return standing, live_res
+
+        standing, live_res = asyncio.run(_run_standing())
+        self.assertIsNotNone(standing)
+        self.assertEqual(standing.wins, 104)
+        self.assertEqual(standing.losses, 78)
+        self.assertAlmostEqual(standing.top4_rate, 57.1, places=1)
+        self.assertAlmostEqual(standing.win_rate, 57.1, places=1)
+        self.assertIn("319 LP", standing.rank_label)
+
+        self.assertEqual(live_res.status, "dev_key_limited")
+        self.assertIsNotNone(live_res.riot_standing)
+        self.assertAlmostEqual(live_res.riot_standing.top4_rate, 57.1, places=1)
+        self.assertAlmostEqual(live_res.riot_standing.win_rate, 57.1, places=1)
+        self.assertIn("tỉ lệ Top 4", live_res.note)
+        self.assertNotIn("Win Rate", live_res.note)
+
+        # Frontend UX fixes contract checks
+        app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("Top 4 <strong>${formatPercent(standingTop4Rate, 1)}</strong>", app_js)
+        self.assertNotIn('<span class="live-standing-chip">Win Rate', app_js)
+        self.assertIn("scrollSpectatorCardIntoView(dom.playerSpectatorCard)", app_js)
+        self.assertIn("getStickyTopClearance", app_js)
+
+        styles_css = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn("#playerSpectatorCard,\n.player-spectator-card {\n  scroll-margin-top:", styles_css)
+
+        index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        guide_html = (ROOT / "web" / "tft-live-guide.html").read_text(encoding="utf-8")
+        self.assertEqual(index_html, guide_html)
+        self.assertIn("tft_live_bridge.py", index_html)
+        self.assertIn("Host Dock", index_html)
+        self.assertIn("--state-file", index_html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
