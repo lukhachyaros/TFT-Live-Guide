@@ -79,6 +79,7 @@
       sortKey: "pick_rate",
       sortDir: "desc",
       expandedId: null,
+      drawerBuildSort: "delta",
     },
     items: {
       mounted: false,
@@ -621,15 +622,20 @@
       3: [0, 0, 0, 0, 0, 0, 0, 0],
     };
     const totalPlaces = [0, 0, 0, 0, 0, 0, 0, 0];
+    const anyItemPlaces = [0, 0, 0, 0, 0, 0, 0, 0];
+    const threeItemPlaces = [0, 0, 0, 0, 0, 0, 0, 0];
     if (Array.isArray(raw.levels)) {
       for (const row of raw.levels) {
         const star = Number(Array.isArray(row.lvl_items) ? row.lvl_items[0] : row.star);
+        const itemCnt = Array.isArray(row.lvl_items) && row.lvl_items.length >= 2 ? Number(row.lvl_items[1]) || 0 : 0;
         const places = Array.isArray(row.places) ? row.places : [];
         if (places.length >= 8) {
           for (let i = 0; i < 8; i++) {
             const c = Number(places[i]) || 0;
             totalPlaces[i] += c;
             if (starAcc[star]) starAcc[star][i] += c;
+            if (itemCnt >= 1) anyItemPlaces[i] += c;
+            if (itemCnt >= 3) threeItemPlaces[i] += c;
           }
         } else if (star >= 1 && star <= 3 && !starStats[String(star)] && (row.avg_place || row.games)) {
           starStats[String(star)] = {
@@ -651,8 +657,29 @@
     }
 
     const overallStats = computeStatsFromPlaces(totalPlaces);
+    const anyItemStats = computeStatsFromPlaces(anyItemPlaces);
+    const threeItemStats = computeStatsFromPlaces(threeItemPlaces);
+
     const totalUnitGames = overallStats?.games || Number(raw.games) || Number(unitBaseline?.games) || 0;
     const baseAvg = overallStats?.avg_place || Number(raw.avg_place) || Number(unitBaseline?.avg_place) || 4.5;
+    const itemAvgPlace =
+      anyItemStats && anyItemStats.games >= 20
+        ? anyItemStats.avg_place
+        : Number(raw.item_avg_place) > 0
+          ? Number(raw.item_avg_place)
+          : Number(unitBaseline?.item_avg_place) > 0
+            ? Number(unitBaseline.item_avg_place)
+            : null;
+    const threeItemAvgPlace =
+      threeItemStats && threeItemStats.games >= 20
+        ? threeItemStats.avg_place
+        : Number(raw.three_item_avg_place) > 0
+          ? Number(raw.three_item_avg_place)
+          : Number(unitBaseline?.three_item_avg_place) > 0
+            ? Number(unitBaseline.three_item_avg_place)
+            : null;
+    const effItemBase = itemAvgPlace ?? baseAvg;
+    const effThreeBase = threeItemAvgPlace ?? effItemBase;
 
     for (const s of [1, 2, 3]) {
       if (starStats[String(s)]) continue;
@@ -676,16 +703,19 @@
         const iid = row.item_id || row.itemName || row.id;
         if (!iid) continue;
         const meta = itemById.get(iid);
+        if ((row.category || meta?.category) === "component") continue;
         if (Array.isArray(row.places) && row.places.length >= 8 && !row.avg_place) {
           const st = computeStatsFromPlaces(row.places);
           if (!st || st.games < 15) continue;
           topItems.push({
             item_id: iid,
             name: meta?.name_vi || meta?.name || iid,
+            category: meta?.category || "craftable",
             icon_url: meta?.icon_url || `/static/assets/items/${iid}.webp`,
             games: st.games,
             avg_place: st.avg_place,
-            delta: st.avg_place - baseAvg,
+            delta: st.avg_place - effItemBase,
+            delta_overall: st.avg_place - baseAvg,
             top4_rate: st.top4_rate,
             win_rate: st.win_rate,
           });
@@ -693,20 +723,25 @@
           topItems.push({
             item_id: iid,
             name: row.name || meta?.name_vi || meta?.name || iid,
+            category: row.category || meta?.category || "craftable",
             icon_url: row.icon_url || meta?.icon_url || `/static/assets/items/${iid}.webp`,
             games: Number(row.games) || 0,
             avg_place: Number(row.avg_place),
-            delta: Number.isFinite(Number(row.delta)) ? Number(row.delta) : Number(row.avg_place) - baseAvg,
+            delta: Number.isFinite(Number(row.delta)) ? Number(row.delta) : Number(row.avg_place) - effItemBase,
+            delta_overall: Number.isFinite(Number(row.delta_overall))
+              ? Number(row.delta_overall)
+              : Number(row.avg_place) - baseAvg,
             top4_rate: Number(row.top4_rate) || 0,
             win_rate: Number(row.win_rate) || 0,
           });
         }
       }
-      topItems.sort((a, b) => a.delta - b.delta);
+      topItems.sort((a, b) => a.delta - b.delta || b.games - a.games);
     }
 
     const rawBuilds = Array.isArray(raw.top_builds) && raw.top_builds.length ? raw.top_builds : raw.builds;
     const topBuilds = [];
+    const seenBuilds = new Set();
     if (Array.isArray(rawBuilds)) {
       for (const row of rawBuilds) {
         const parts = Array.isArray(row.items)
@@ -715,7 +750,12 @@
               .split("|")
               .map((s) => s.trim())
               .filter(Boolean);
-        if (!parts.length) continue;
+        if (parts.length < 2) continue;
+        if (parts.some((iid) => itemById.get(iid)?.category === "component")) continue;
+        const bKey = [...parts].slice(0, 3).sort().join("|");
+        if (seenBuilds.has(bKey)) continue;
+        seenBuilds.add(bKey);
+        const bBase = parts.length >= 3 ? effThreeBase : effItemBase;
         if (Array.isArray(row.places) && row.places.length >= 8 && !row.avg_place) {
           const st = computeStatsFromPlaces(row.places);
           if (!st || st.games < 10) continue;
@@ -723,7 +763,8 @@
             items: parts.slice(0, 3),
             games: st.games,
             avg_place: st.avg_place,
-            delta: st.avg_place - baseAvg,
+            delta: st.avg_place - bBase,
+            delta_overall: st.avg_place - baseAvg,
             win_rate: st.win_rate,
             top4_rate: st.top4_rate,
           });
@@ -732,21 +773,27 @@
             items: parts.slice(0, 3),
             games: Number(row.games) || 0,
             avg_place: Number(row.avg_place),
-            delta: Number.isFinite(Number(row.delta)) ? Number(row.delta) : Number(row.avg_place) - baseAvg,
+            delta: Number.isFinite(Number(row.delta)) ? Number(row.delta) : Number(row.avg_place) - bBase,
+            delta_overall: Number.isFinite(Number(row.delta_overall))
+              ? Number(row.delta_overall)
+              : Number(row.avg_place) - baseAvg,
             win_rate: Number(row.win_rate) || 0,
             top4_rate: Number(row.top4_rate) || 0,
           });
         }
       }
-      topBuilds.sort((a, b) => b.games - a.games);
+      topBuilds.sort((a, b) => a.delta - b.delta || b.games - a.games);
     }
 
     return {
       games: totalUnitGames,
+      avg_place: baseAvg,
+      item_avg_place: itemAvgPlace,
+      three_item_avg_place: threeItemAvgPlace,
       places: (Array.isArray(raw.places) && raw.places.length === 8 ? raw.places : overallStats?.places) || unitBaseline?.places || [],
       star_stats: Object.keys(starStats).length ? starStats : null,
-      top_items: topItems.slice(0, 12),
-      top_builds: topBuilds.slice(0, 6),
+      top_items: topItems.slice(0, 30),
+      top_builds: topBuilds.slice(0, 24),
     };
   }
 
@@ -958,7 +1005,15 @@
       })
       .join("");
 
-    const itemsRowsHtml = topItems.slice(0, 6).length
+    const threeBaseRef =
+      Number(detail?.three_item_avg_place) > 0
+        ? Number(detail.three_item_avg_place)
+        : Number(unit.three_item_avg_place) > 0
+          ? Number(unit.three_item_avg_place)
+          : Number(detail?.item_avg_place || unit.item_avg_place || unit.avg_place || 0);
+    const buildSortMode = uiState.units.drawerBuildSort || "delta";
+
+    const itemsRowsHtml = topItems.slice(0, 8).length
       ? `
         <table class="stats-mini-table">
           <thead>
@@ -967,20 +1022,22 @@
               <th>Hạng TB</th>
               <th>Delta Δ</th>
               <th>Top 4%</th>
+              <th>Trận</th>
             </tr>
           </thead>
           <tbody>
             ${topItems
-              .slice(0, 6)
+              .slice(0, 8)
               .map((it) => {
                 const meta = itemById.get(it.item_id);
                 const iconUrl = resolveAssetUrl(it.icon_url || meta?.icon_url || `/static/assets/items/${it.item_id}.webp`);
                 const iName = it.name || meta?.name_vi || meta?.name || it.item_id;
+                const uiParam = encodeURIComponent(`${unit.id}:${it.item_id}`);
                 return `
                   <tr
                     class="stats-mini-row-btn"
-                    data-stats-nav="/explorer?u=${encodeURIComponent(unit.id)}&i=${encodeURIComponent(it.item_id)}"
-                    title="Phân tích ${escapeHtml(unit.name_vi || unit.name)} cầm ${escapeHtml(iName)} trong Explorer"
+                    data-stats-nav="/explorer?u=${encodeURIComponent(unit.id)}&ui=${uiParam}"
+                    title="Phân tích ${escapeHtml(unit.name_vi || unit.name)} cầm ${escapeHtml(iName)} trong Explorer · Hạng TB ${fmtPlace(it.avg_place)} · Δ ${fmtDelta(it.delta)}"
                   >
                     <td>
                       <span class="stats-mini-entity" data-item-id="${escapeHtml(it.item_id)}">
@@ -998,6 +1055,7 @@
                     <td class="num-tabular ${placeClass(it.avg_place)}">${fmtPlace(it.avg_place)}</td>
                     <td class="num-tabular ${deltaClass(it.delta)}">${fmtDelta(it.delta)}</td>
                     <td class="num-tabular ${top4Class(it.top4_rate)}">${fmtPct(it.top4_rate)}</td>
+                    <td class="num-tabular stat-pick-sub">${it.games > 0 ? fmtGames(it.games) : "—"}</td>
                   </tr>
                 `;
               })
@@ -1007,34 +1065,67 @@
       `
       : `<div class="stats-results-count">Đang tải chi tiết trang bị tối ưu…</div>`;
 
-    const buildsHtml = topBuilds.slice(0, 3).length
+    const sortedBuilds = [...topBuilds]
+      .filter((b) => Array.isArray(b.items) && b.items.length >= 2)
+      .sort((a, b) =>
+        buildSortMode === "games"
+          ? (Number(b.games) || 0) - (Number(a.games) || 0) || (Number(a.delta) || 0) - (Number(b.delta) || 0)
+          : (Number(a.delta) || 0) - (Number(b.delta) || 0) || (Number(b.games) || 0) - (Number(a.games) || 0)
+      );
+
+    const buildsHtml = sortedBuilds.slice(0, 8).length
       ? `
-        <div class="stats-build-list">
-          ${topBuilds
-            .slice(0, 3)
-            .map((b) => {
-              const bItems = Array.isArray(b.items) ? b.items : [];
-              const iconsHtml = bItems
-                .map((iid) => {
-                  const meta = itemById.get(iid);
-                  const iconUrl = resolveAssetUrl(meta?.icon_url || `/static/assets/items/${iid}.webp`);
-                  const iName = meta?.name_vi || meta?.name || iid;
-                  return `<img class="stats-bis-item" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(iid)}" width="26" height="26" loading="lazy" decoding="async">`;
-                })
-                .join("");
-              return `
-                <div class="stats-build-row">
-                  <div class="stats-build-icons">${iconsHtml}</div>
-                  <div class="stats-build-metrics">
-                    <span class="${placeClass(b.avg_place)}">${fmtPlace(b.avg_place)}</span>
-                    <span class="${deltaClass(b.delta)}">${fmtDelta(b.delta)}</span>
-                    ${Number.isFinite(Number(b.win_rate)) && Number(b.win_rate) > 0 ? `<span class="${winClass(b.win_rate)}">Top1 ${fmtPct(b.win_rate)}</span>` : ""}
-                  </div>
-                </div>
-              `;
-            })
-            .join("")}
-        </div>
+        <table class="stats-mini-table stats-builds-table">
+          <thead>
+            <tr>
+              <th>Tổ hợp trang bị</th>
+              <th>Hạng TB</th>
+              <th>Delta Δ</th>
+              <th>Top 4%</th>
+              <th>Top 1%</th>
+              <th>Trận</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sortedBuilds
+              .slice(0, 8)
+              .map((b) => {
+                const bItems = Array.isArray(b.items) ? b.items : [];
+                const bNames = bItems
+                  .map((iid) => {
+                    const meta = itemById.get(iid);
+                    return meta?.name_vi || meta?.name || iid;
+                  })
+                  .join(" + ");
+                const iconsHtml = bItems
+                  .map((iid) => {
+                    const meta = itemById.get(iid);
+                    const iconUrl = resolveAssetUrl(meta?.icon_url || `/static/assets/items/${iid}.webp`);
+                    const iName = meta?.name_vi || meta?.name || iid;
+                    return `<img class="stats-bis-item" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(iid)}" width="24" height="24" loading="lazy" decoding="async">`;
+                  })
+                  .join("");
+                const uiQuery = bItems.map((iid) => `ui=${encodeURIComponent(`${unit.id}:${iid}`)}`).join("&");
+                return `
+                  <tr
+                    class="stats-mini-row-btn"
+                    data-stats-nav="/explorer?u=${encodeURIComponent(unit.id)}&${uiQuery}"
+                    title="${escapeHtml(bNames)} · Hạng TB ${fmtPlace(b.avg_place)} · Delta ${fmtDelta(b.delta)} (mốc 3 đồ ${fmtPlace(threeBaseRef)}) · Bấm để mở trong Explorer"
+                  >
+                    <td>
+                      <div class="stats-build-icons">${iconsHtml}</div>
+                    </td>
+                    <td class="num-tabular ${placeClass(b.avg_place)}">${fmtPlace(b.avg_place)}</td>
+                    <td class="num-tabular ${deltaClass(b.delta)}"><strong>${fmtDelta(b.delta)}</strong></td>
+                    <td class="num-tabular ${top4Class(b.top4_rate)}">${Number(b.top4_rate) > 0 ? fmtPct(b.top4_rate) : "—"}</td>
+                    <td class="num-tabular ${winClass(b.win_rate)}">${Number(b.win_rate) > 0 ? fmtPct(b.win_rate) : "—"}</td>
+                    <td class="num-tabular stat-pick-sub">${b.games > 0 ? fmtGames(b.games) : "—"}</td>
+                  </tr>
+                `;
+              })
+              .join("")}
+          </tbody>
+        </table>
       `
       : "";
 
@@ -1098,6 +1189,7 @@
             <span class="stats-meta-pill stats-meta-pill--accent">${escapeHtml(unit.name_vi || unit.name)} · ${unit.cost} Vàng</span>
             ${roleLabel ? `<span class="stats-meta-pill">${escapeHtml(roleLabel)}</span>` : ""}
             ${unit.games ? `<span class="stats-meta-pill">${fmtGames(unit.games)} trận (${pick.perLobby.toFixed(2)}/8)</span>` : ""}
+            ${threeBaseRef > 0 ? `<span class="stats-meta-pill" title="Hạng trung bình của tướng khi cầm đủ 3 trang bị — dùng làm mốc tính Delta Δ tổ hợp">Mốc 3 đồ: ${fmtPlace(threeBaseRef)}</span>` : ""}
           </div>
           <div class="stats-drawer-actions">
             <button
@@ -1106,6 +1198,12 @@
               data-open-champ="${escapeHtml(unit.id)}"
               aria-label="Xem kỹ năng và chỉ số chi tiết của ${escapeHtml(unit.name_vi || unit.name)}"
             >Xem kỹ năng</button>
+            <button
+              type="button"
+              class="stats-cta-btn"
+              data-open-champ-items-tab="${escapeHtml(unit.id)}"
+              aria-label="Mở bộ thử tổ hợp 1 đến 3 trang bị và bảng Delta của ${escapeHtml(unit.name_vi || unit.name)}"
+            >Thử tổ hợp đồ (Δ)</button>
             <a
               class="stats-cta-btn stats-cta-btn--primary"
               href="${escapeHtml(resolveRouteHref(`/explorer?u=${encodeURIComponent(unit.id)}`))}"
@@ -1121,13 +1219,26 @@
             ${places.length === 8 ? `<h4 class="stats-drawer-heading">Phân bổ Thứ Hạng (#1–#8)</h4>${renderPlaceHistogramHtml(places)}` : ""}
           </section>
 
-          <section class="stats-drawer-section" aria-label="Trang bị và bộ 3 tối ưu của ${escapeHtml(unit.name_vi || unit.name)}">
+          <section class="stats-drawer-section" aria-label="Trang bị và tổ hợp tối ưu của ${escapeHtml(unit.name_vi || unit.name)}">
             <h4 class="stats-drawer-heading">
-              <span>Top 6 Trang Bị Tối Ưu</span>
-              ${!detail ? `<span class="stats-pill-count">Đang cập nhật chi tiết…</span>` : ""}
+              <span>Top Trang Bị (Hạng TB &amp; Δ)</span>
+              ${!detail ? `<span class="stats-pill-count">Đang cập nhật…</span>` : ""}
             </h4>
             ${itemsRowsHtml}
-            ${buildsHtml ? `<h4 class="stats-drawer-heading">Bộ 3 Trang Bị Chuẩn</h4>${buildsHtml}` : ""}
+            ${
+              buildsHtml
+                ? `
+                  <div class="stats-drawer-subhead">
+                    <h4 class="stats-drawer-heading">Tổ Hợp Trang Bị Tối Ưu (${sortedBuilds.length})</h4>
+                    <div class="stats-mini-sort-group" role="group" aria-label="Sắp xếp tổ hợp trang bị">
+                      <button type="button" class="stats-mini-sort-btn${buildSortMode === "delta" ? " is-active" : ""}" data-unit-build-sort="delta">Δ tốt nhất</button>
+                      <button type="button" class="stats-mini-sort-btn${buildSortMode === "games" ? " is-active" : ""}" data-unit-build-sort="games">Phổ biến</button>
+                    </div>
+                  </div>
+                  ${buildsHtml}
+                `
+                : ""
+            }
           </section>
 
           <section class="stats-drawer-section" aria-label="Tướng đi kèm và đội hình tiêu biểu của ${escapeHtml(unit.name_vi || unit.name)}">
@@ -1321,9 +1432,24 @@
             const meta = itemById.get(it.item_id);
             const iUrl = resolveAssetUrl(it.icon_url || meta?.icon_url || `/static/assets/items/${it.item_id}.webp`);
             const iName = it.name || meta?.name_vi || meta?.name || it.item_id;
-            return `<img class="stats-bis-item" src="${escapeHtml(iUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it.item_id)}" width="26" height="26" loading="lazy" decoding="async">`;
+            const hasStat = Number(it.avg_place) > 0 && Number.isFinite(Number(it.delta));
+            const tip = hasStat ? `${iName} · Hạng TB ${fmtPlace(it.avg_place)} · Δ ${fmtDelta(it.delta)}` : iName;
+            return `
+              <span class="stats-bis-chip" title="${escapeHtml(tip)}">
+                <img class="stats-bis-item" src="${escapeHtml(iUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it.item_id)}" width="26" height="26" loading="lazy" decoding="async">
+                ${hasStat ? `<span class="stats-bis-delta num-tabular ${deltaClass(it.delta)}">${fmtDelta(it.delta)}</span>` : ""}
+              </span>
+            `;
           })
           .join("");
+        const bestUnitBuild = Array.isArray(unit.top_builds)
+          ? [...unit.top_builds]
+              .filter((b) => Array.isArray(b.items) && b.items.length >= 2 && Number(b.avg_place) > 0)
+              .sort((a, b) => (Number(a.delta) || 0) - (Number(b.delta) || 0))[0] || null
+          : null;
+        const comboDeltaChip = bestUnitBuild
+          ? `<span class="stats-combo-delta-pill num-tabular ${deltaClass(bestUnitBuild.delta)}" title="Tổ hợp ${bestUnitBuild.items.length} đồ mạnh nhất: Hạng TB ${fmtPlace(bestUnitBuild.avg_place)} · Δ ${fmtDelta(bestUnitBuild.delta)} (${fmtGames(bestUnitBuild.games)} trận)">3đ ${fmtDelta(bestUnitBuild.delta)}</span>`
+          : "";
         const top4BarW = Math.max(0, Math.min(100, Number(m.top4_rate) || 0));
 
         return `
@@ -1380,6 +1506,7 @@
             <td>
               <div class="stats-bis-cell">
                 <span class="stats-bis-strip">${bisIcons || '<span class="stat-pick-sub">—</span>'}</span>
+                ${comboDeltaChip}
                 <span class="stats-row-chevron" aria-hidden="true">▾</span>
               </div>
             </td>
@@ -2930,7 +3057,18 @@
       const statsPanel = e.target.closest?.("#panelUnits, #panelItems, #panelTraits");
       if (!statsPanel) return;
 
-      // Champion modal trigger
+      // Champion modal trigger (default tab or Trang bị & Tổ hợp tab)
+      const champItemsBtn = e.target.closest?.("[data-open-champ-items-tab]");
+      if (champItemsBtn) {
+        e.stopPropagation();
+        const cid = champItemsBtn.dataset.openChampItemsTab;
+        const b = getBridge();
+        if (cid && b && typeof b.openChampionModal === "function") {
+          b.openChampionModal(cid, champItemsBtn, { tab: "items" });
+        }
+        return;
+      }
+
       const champBtn = e.target.closest?.("[data-open-champ]");
       if (champBtn) {
         e.stopPropagation();
@@ -2956,6 +3094,14 @@
       if (statsPanel.id === "panelUnits") {
         const payload = dataStore.units.payload;
         if (!payload) return;
+
+        const buildSortBtn = e.target.closest?.("[data-unit-build-sort]");
+        if (buildSortBtn) {
+          e.stopPropagation();
+          uiState.units.drawerBuildSort = buildSortBtn.dataset.unitBuildSort === "games" ? "games" : "delta";
+          renderUnitsResults(statsPanel, payload);
+          return;
+        }
 
         const viewBtn = e.target.closest?.("[data-units-view]");
         if (viewBtn) {

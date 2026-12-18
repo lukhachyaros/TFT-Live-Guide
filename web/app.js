@@ -661,6 +661,11 @@
       star: 2,
       tab: "ability",
       heroMode: false,
+      buildFilter: "all",
+      buildSort: "delta",
+      itemCatFilter: "all",
+      comboSlots: [],
+      comboResult: null,
       lastTrigger: null,
     },
     augmentModal: {
@@ -6653,18 +6658,51 @@
     const arVal = st.armor != null ? Math.round(st.armor) : "—";
     const mrVal = st.magicResist != null ? Math.round(st.magicResist) : "—";
 
+    const ttUnitAnalytics = getUnitItemAnalytics(champ.id);
+    const ttTopBuild = ttUnitAnalytics.builds.length
+      ? [...ttUnitAnalytics.builds].sort((a, b) => a.delta - b.delta || b.games - a.games)[0]
+      : null;
+
     const bisHtml = bisInfo.items.length
       ? `
         <div class="tooltip-bis-row" aria-label="Trang bị chuẩn đề xuất">
           <span class="tooltip-bis-label">${isHeroPreview ? "Đồ Lõi Anh Hùng:" : "Đồ chuẩn:"}</span>
-          ${bisInfo.items
-            .map((it) => {
-              const iName = itemDisplayName(it);
-              const iIcons = getEntityIcons(it, "items", it.id);
-              return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
-            })
-            .join("")}
+          <div class="tooltip-bis-chips">
+            ${bisInfo.items
+              .map((it) => {
+                const iName = itemDisplayName(it);
+                const iIcons = getEntityIcons(it, "items", it.id);
+                const stIt = ttUnitAnalytics.itemsById.get(it.id);
+                const deltaTag =
+                  stIt && stIt.avg_place > 0
+                    ? `<span class="tooltip-bis-delta ${deltaToneClass(stIt.delta)}">${fmtDeltaStat(stIt.delta)}</span>`
+                    : "";
+                return `<span class="tooltip-bis-chip"><img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>${deltaTag}</span>`;
+              })
+              .join("")}
+          </div>
         </div>
+        ${
+          ttTopBuild && ttTopBuild.avg_place > 0
+            ? `
+              <div class="tooltip-combo-row" aria-label="Tổ hợp trang bị tối ưu">
+                <span class="tooltip-bis-label">Tổ hợp Δ tốt:</span>
+                <span class="tooltip-combo-icons">
+                  ${ttTopBuild.items
+                    .map((iid) => {
+                      const it = resolveItem(iid);
+                      const iName = it ? itemDisplayName(it) : iid;
+                      const iIcons = getEntityIcons(it, "items", iid);
+                      return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
+                    })
+                    .join("")}
+                </span>
+                <span class="uist-pill uist-place ${placeToneClass(ttTopBuild.avg_place)}">${fmtPlaceStat(ttTopBuild.avg_place)}</span>
+                <span class="uist-pill uist-delta ${deltaToneClass(ttTopBuild.delta)}">Δ ${fmtDeltaStat(ttTopBuild.delta)}</span>
+              </div>
+            `
+            : ""
+        }
       `
       : "";
 
@@ -7378,7 +7416,627 @@
     }
   }
 
-  // Champion Detail Inspector Modal (#champ-detail-modal — 1★/2★/3★ + Kỹ năng / Chỉ số + Công tắc Lõi Anh Hùng)
+  /* --------------------------------------------------------------------------
+     Unit Item Placement & Combo Delta Store (Precomputed + Live Unit Detail + Explorer)
+     -------------------------------------------------------------------------- */
+  const UNIT_DETAIL_STAT_API = "https://api-hc.metatft.com/tft-stat-api";
+  const UNIT_COMBO_EXPLORER_API = "https://api-hc.metatft.com/tft-explorer-api";
+  const UNIT_DETAIL_QUERY = "queue=1100&patch=current&days=2&rank=diamond,master,grandmaster,challenger&permit_filter_adjustment=true";
+
+  const unitItemStatsStore = {
+    bundleStatus: "idle", // "idle" | "loading" | "ready" | "error"
+    bundlePromise: null,
+    byUnit: new Map(), // champId -> UnitStatRow from stats_units.json
+    liveDetail: new Map(), // champId -> normalized detail object
+    liveInflight: new Map(), // champId -> Promise
+    comboCache: new Map(), // key -> combo query result
+    comboReqSeq: 0,
+  };
+
+  function fmtPlaceStat(val) {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n.toFixed(2) : "—";
+  }
+
+  function fmtDeltaStat(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "—";
+    if (Math.abs(n) < 0.005) return "0.00";
+    return `${n > 0 ? "+" : ""}${n.toFixed(2)}`;
+  }
+
+  function fmtGamesCompact(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return "0";
+    if (v >= 1000000) return `${(v / 1000000).toFixed(2)}M`;
+    if (v >= 10000) return `${(v / 1000).toFixed(1)}K`;
+    if (v >= 1000) return `${(v / 1000).toFixed(1)}K`;
+    return v.toLocaleString("vi-VN");
+  }
+
+  function placeToneClass(avg) {
+    const n = Number(avg);
+    if (!Number.isFinite(n) || n <= 0) return "uist-place--b";
+    if (n <= 3.8) return "uist-place--s";
+    if (n <= 4.25) return "uist-place--a";
+    if (n <= 4.6) return "uist-place--b";
+    if (n <= 4.95) return "uist-place--c";
+    return "uist-place--d";
+  }
+
+  function deltaToneClass(delta) {
+    const n = Number(delta);
+    if (!Number.isFinite(n)) return "uist-delta--flat";
+    if (n <= -0.35) return "uist-delta--great";
+    if (n <= -0.08) return "uist-delta--good";
+    if (n <= 0.08) return "uist-delta--flat";
+    if (n <= 0.3) return "uist-delta--warn";
+    return "uist-delta--bad";
+  }
+
+  function computePlacesStatsClient(places) {
+    if (!Array.isArray(places) || places.length < 8) return null;
+    let total = 0;
+    let weighted = 0;
+    let top4 = 0;
+    const wins = Number(places[0]) || 0;
+    for (let i = 0; i < 8; i++) {
+      const c = Number(places[i]) || 0;
+      total += c;
+      weighted += c * (i + 1);
+      if (i < 4) top4 += c;
+    }
+    if (total <= 0) return null;
+    return {
+      games: total,
+      avg_place: weighted / total,
+      top4_rate: (top4 / total) * 100,
+      win_rate: (wins / total) * 100,
+    };
+  }
+
+  function buildExplorerComboUrl(champId, itemIds = []) {
+    const parts = [`u=${encodeURIComponent(champId)}`];
+    for (const iid of itemIds) {
+      if (iid) parts.push(`ui=${encodeURIComponent(`${champId}:${iid}`)}`);
+    }
+    return `/explorer?${parts.join("&")}`;
+  }
+
+  async function fetchJsonFast(url, timeoutMs = 5500) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const resp = await fetch(url, {
+        headers: { Accept: "application/json" },
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } finally {
+      if (timer) window.clearTimeout(timer);
+    }
+  }
+
+  function ensureUnitStatsBundle(onLoaded = null) {
+    if (unitItemStatsStore.bundleStatus === "ready") {
+      if (typeof onLoaded === "function") onLoaded();
+      return Promise.resolve(unitItemStatsStore.byUnit);
+    }
+    if (!unitItemStatsStore.bundlePromise) {
+      unitItemStatsStore.bundleStatus = "loading";
+      const apiBase = String(getLiveApiBase() || "").replace(/\/+$/, "");
+      const isStatic = Boolean(state.staticMode || isStaticPagesHost());
+      const staticUrl = resolveDataUrlBridge("stats_units.json");
+      const candidates = [];
+      if (!isStatic && apiBase) candidates.push(`${apiBase}/api/stats/units`);
+      candidates.push(staticUrl);
+      if (isStatic && apiBase) candidates.push(`${apiBase}/api/stats/units`);
+
+      unitItemStatsStore.bundlePromise = (async () => {
+        for (const url of candidates) {
+          try {
+            const payload = await fetchJsonFast(url, 6000);
+            const rows = Array.isArray(payload?.units) ? payload.units : [];
+            if (rows.length) {
+              unitItemStatsStore.byUnit.clear();
+              for (const row of rows) {
+                if (row?.id) unitItemStatsStore.byUnit.set(row.id, row);
+              }
+              unitItemStatsStore.bundleStatus = "ready";
+              return unitItemStatsStore.byUnit;
+            }
+          } catch {
+            // Try next fallback URL
+          }
+        }
+        unitItemStatsStore.bundleStatus = "error";
+        return unitItemStatsStore.byUnit;
+      })().finally(() => {
+        unitItemStatsStore.bundlePromise = null;
+        if (state.champModal.open && state.champModal.champId) {
+          renderChampionModal();
+        }
+        if (state.activeRoute === "comp-detail" && state.routeCompId) {
+          renderCompDetailPage(state.routeCompId);
+        }
+      });
+    }
+    if (typeof onLoaded === "function") {
+      unitItemStatsStore.bundlePromise.then(() => onLoaded()).catch(() => {});
+    }
+    return unitItemStatsStore.bundlePromise;
+  }
+
+  function normalizeLiveUnitItemDetail(raw, baselineRow) {
+    if (!raw || typeof raw !== "object") return null;
+    const totalPlaces = [0, 0, 0, 0, 0, 0, 0, 0];
+    const anyItemPlaces = [0, 0, 0, 0, 0, 0, 0, 0];
+    const threeItemPlaces = [0, 0, 0, 0, 0, 0, 0, 0];
+
+    if (Array.isArray(raw.levels)) {
+      for (const entry of raw.levels) {
+        const li = Array.isArray(entry?.lvl_items) ? entry.lvl_items : [];
+        const pl = Array.isArray(entry?.places) ? entry.places : [];
+        const ic = li.length >= 2 ? Number(li[1]) || 0 : 0;
+        if (pl.length >= 8) {
+          for (let i = 0; i < 8; i++) {
+            const c = Number(pl[i]) || 0;
+            totalPlaces[i] += c;
+            if (ic >= 1) anyItemPlaces[i] += c;
+            if (ic >= 3) threeItemPlaces[i] += c;
+          }
+        }
+      }
+    }
+
+    const overallSt = computePlacesStatsClient(totalPlaces);
+    const anyItemSt = computePlacesStatsClient(anyItemPlaces);
+    const threeItemSt = computePlacesStatsClient(threeItemPlaces);
+
+    const overallAvg =
+      overallSt?.avg_place ||
+      (Number(raw.avg_place) > 0 ? Number(raw.avg_place) : 0) ||
+      (Number(baselineRow?.avg_place) > 0 ? Number(baselineRow.avg_place) : 4.5);
+    const totalGames = overallSt?.games || Number(raw.games) || Number(baselineRow?.games) || 0;
+
+    const itemAvgPlace =
+      anyItemSt && anyItemSt.games >= 20
+        ? anyItemSt.avg_place
+        : Number(raw.item_avg_place) > 0
+          ? Number(raw.item_avg_place)
+          : Number(baselineRow?.item_avg_place) > 0
+            ? Number(baselineRow.item_avg_place)
+            : null;
+
+    const threeItemAvgPlace =
+      threeItemSt && threeItemSt.games >= 20
+        ? threeItemSt.avg_place
+        : Number(raw.three_item_avg_place) > 0
+          ? Number(raw.three_item_avg_place)
+          : Number(baselineRow?.three_item_avg_place) > 0
+            ? Number(baselineRow.three_item_avg_place)
+            : null;
+
+    const effItemBase = itemAvgPlace ?? overallAvg;
+    const effThreeBase = threeItemAvgPlace ?? effItemBase;
+
+    const rawItems = Array.isArray(raw.items) && raw.items.length ? raw.items : raw.top_items || [];
+    const itemsList = [];
+    for (const row of rawItems) {
+      const iidRaw = row.item_id || row.itemName || row.id;
+      if (!iidRaw) continue;
+      const itemObj = resolveItem(iidRaw);
+      const canonId = itemObj?.id || iidRaw;
+      const cat = row.category || itemObj?.category || "";
+      if (cat === "component") continue;
+      if (Array.isArray(row.places) && row.places.length >= 8 && !row.avg_place) {
+        const st = computePlacesStatsClient(row.places);
+        if (!st || st.games < 5) continue;
+        itemsList.push({
+          item_id: canonId,
+          name: itemObj ? itemDisplayName(itemObj) : canonId,
+          category: cat || "craftable",
+          games: st.games,
+          avg_place: Number(st.avg_place.toFixed(2)),
+          delta: Number((st.avg_place - effItemBase).toFixed(2)),
+          delta_overall: Number((st.avg_place - overallAvg).toFixed(2)),
+          top4_rate: Number(st.top4_rate.toFixed(1)),
+          win_rate: Number(st.win_rate.toFixed(1)),
+        });
+      } else if (Number(row.avg_place) > 0) {
+        const avgP = Number(row.avg_place);
+        itemsList.push({
+          item_id: canonId,
+          name: row.name || (itemObj ? itemDisplayName(itemObj) : canonId),
+          category: cat || "craftable",
+          games: Number(row.games) || 0,
+          avg_place: Number(avgP.toFixed(2)),
+          delta: Number.isFinite(Number(row.delta)) ? Number(Number(row.delta).toFixed(2)) : Number((avgP - effItemBase).toFixed(2)),
+          delta_overall: Number.isFinite(Number(row.delta_overall))
+            ? Number(Number(row.delta_overall).toFixed(2))
+            : Number((avgP - overallAvg).toFixed(2)),
+          top4_rate: Number(Number(row.top4_rate || 0).toFixed(1)),
+          win_rate: Number(Number(row.win_rate || 0).toFixed(1)),
+        });
+      }
+    }
+
+    const rawBuilds = Array.isArray(raw.builds) && raw.builds.length ? raw.builds : raw.top_builds || [];
+    const buildsList = [];
+    const seenBuild = new Set();
+    for (const row of rawBuilds) {
+      const tokens = Array.isArray(row.items)
+        ? row.items
+        : String(row.buildNames || "")
+            .split("|")
+            .map((s) => s.trim())
+            .filter(Boolean);
+      const canonIds = [];
+      let hasComp = false;
+      for (const tok of tokens) {
+        const it = resolveItem(tok);
+        if (!it) continue;
+        if (it.category === "component") {
+          hasComp = true;
+          break;
+        }
+        canonIds.push(it.id);
+      }
+      if (hasComp || canonIds.length < 2) continue;
+      const bKey = [...canonIds].slice(0, 3).sort().join("|");
+      if (seenBuild.has(bKey)) continue;
+      seenBuild.add(bKey);
+      const bBase = canonIds.length >= 3 ? effThreeBase : effItemBase;
+      if (Array.isArray(row.places) && row.places.length >= 8 && !row.avg_place) {
+        const st = computePlacesStatsClient(row.places);
+        if (!st || st.games < 5) continue;
+        buildsList.push({
+          items: canonIds.slice(0, 3),
+          games: st.games,
+          avg_place: Number(st.avg_place.toFixed(2)),
+          delta: Number((st.avg_place - bBase).toFixed(2)),
+          delta_overall: Number((st.avg_place - overallAvg).toFixed(2)),
+          top4_rate: Number(st.top4_rate.toFixed(1)),
+          win_rate: Number(st.win_rate.toFixed(1)),
+        });
+      } else if (Number(row.avg_place) > 0) {
+        const avgP = Number(row.avg_place);
+        buildsList.push({
+          items: canonIds.slice(0, 3),
+          games: Number(row.games) || 0,
+          avg_place: Number(avgP.toFixed(2)),
+          delta: Number.isFinite(Number(row.delta)) ? Number(Number(row.delta).toFixed(2)) : Number((avgP - bBase).toFixed(2)),
+          delta_overall: Number.isFinite(Number(row.delta_overall))
+            ? Number(Number(row.delta_overall).toFixed(2))
+            : Number((avgP - overallAvg).toFixed(2)),
+          top4_rate: Number(Number(row.top4_rate || 0).toFixed(1)),
+          win_rate: Number(Number(row.win_rate || 0).toFixed(1)),
+        });
+      }
+    }
+
+    return {
+      isLive: true,
+      games: totalGames,
+      avg_place: Number(overallAvg.toFixed(2)),
+      item_avg_place: itemAvgPlace != null ? Number(itemAvgPlace.toFixed(2)) : null,
+      three_item_avg_place: threeItemAvgPlace != null ? Number(threeItemAvgPlace.toFixed(2)) : null,
+      items: itemsList,
+      builds: buildsList,
+    };
+  }
+
+  function ensureUnitItemDetail(champId) {
+    if (!champId) return Promise.resolve(null);
+    if (unitItemStatsStore.liveDetail.has(champId)) {
+      return Promise.resolve(unitItemStatsStore.liveDetail.get(champId));
+    }
+    if (unitItemStatsStore.liveInflight.has(champId)) {
+      return unitItemStatsStore.liveInflight.get(champId);
+    }
+
+    const apiBase = String(getLiveApiBase() || "").replace(/\/+$/, "");
+    const isStatic = Boolean(state.staticMode || isStaticPagesHost());
+    const directUrl = `${UNIT_DETAIL_STAT_API}/unit_detail?${UNIT_DETAIL_QUERY}&unit=${encodeURIComponent(champId)}`;
+    const backendUrl = apiBase ? `${apiBase}/api/stats/units/${encodeURIComponent(champId)}` : "";
+    const urls = isStatic ? (backendUrl ? [directUrl, backendUrl] : [directUrl]) : backendUrl ? [backendUrl, directUrl] : [directUrl];
+
+    const p = (async () => {
+      const baseRow = unitItemStatsStore.byUnit.get(champId) || null;
+      for (const url of urls) {
+        try {
+          const raw = await fetchJsonFast(url, 6000);
+          const norm = normalizeLiveUnitItemDetail(raw, baseRow);
+          if (norm && (norm.items.length || norm.builds.length)) {
+            unitItemStatsStore.liveDetail.set(champId, norm);
+            return norm;
+          }
+        } catch {
+          // Try next endpoint
+        }
+      }
+      return null;
+    })().finally(() => {
+      unitItemStatsStore.liveInflight.delete(champId);
+      if (state.champModal.open && state.champModal.champId === champId) {
+        renderChampionModal();
+      }
+    });
+
+    unitItemStatsStore.liveInflight.set(champId, p);
+    return p;
+  }
+
+  function getUnitItemAnalytics(champId) {
+    const live = unitItemStatsStore.liveDetail.get(champId) || null;
+    const pre = unitItemStatsStore.byUnit.get(champId) || null;
+    const loaded = Boolean(live || pre);
+
+    const avgPlace = Number(live?.avg_place || pre?.avg_place || 0);
+    const itemAvgPlace =
+      live?.item_avg_place != null
+        ? Number(live.item_avg_place)
+        : pre?.item_avg_place != null
+          ? Number(pre.item_avg_place)
+          : null;
+    const threeItemAvgPlace =
+      live?.three_item_avg_place != null
+        ? Number(live.three_item_avg_place)
+        : pre?.three_item_avg_place != null
+          ? Number(pre.three_item_avg_place)
+          : null;
+    const games = Number(live?.games || pre?.games || 0);
+
+    const itemsById = new Map();
+    const itemsList = [];
+    const mergedRawItems = [...(live?.items || []), ...(pre?.top_items || [])];
+    for (const it of mergedRawItems) {
+      const iid = it?.item_id;
+      if (!iid || itemsById.has(iid)) continue;
+      const meta = resolveItem(iid);
+      const cat = it.category || meta?.category || "craftable";
+      if (cat === "component") continue;
+      const entry = {
+        item_id: iid,
+        name: it.name || (meta ? itemDisplayName(meta) : iid),
+        category: cat,
+        games: Number(it.games) || 0,
+        avg_place: Number(it.avg_place) || 0,
+        delta: Number.isFinite(Number(it.delta)) ? Number(it.delta) : 0,
+        delta_overall: Number.isFinite(Number(it.delta_overall))
+          ? Number(it.delta_overall)
+          : avgPlace > 0 && Number(it.avg_place) > 0
+            ? Number((Number(it.avg_place) - avgPlace).toFixed(2))
+            : Number(it.delta || 0),
+        top4_rate: Number(it.top4_rate) || 0,
+        win_rate: Number(it.win_rate) || 0,
+      };
+      itemsById.set(iid, entry);
+      itemsList.push(entry);
+    }
+
+    const builds = [];
+    const seenB = new Set();
+    const mergedRawBuilds = [...(live?.builds || []), ...(pre?.top_builds || [])];
+    for (const b of mergedRawBuilds) {
+      const ids = Array.isArray(b?.items) ? b.items.map((x) => resolveItem(x)?.id || x).filter(Boolean) : [];
+      if (ids.length < 2) continue;
+      if (ids.some((id) => resolveItem(id)?.category === "component")) continue;
+      const bKey = [...ids].slice(0, 3).sort().join("|");
+      if (seenB.has(bKey)) continue;
+      seenB.add(bKey);
+      const isCraftableOnly = ids.every((id) => (resolveItem(id)?.category || "craftable") === "craftable");
+      builds.push({
+        items: ids.slice(0, 3),
+        games: Number(b.games) || 0,
+        avg_place: Number(b.avg_place) || 0,
+        delta: Number.isFinite(Number(b.delta)) ? Number(b.delta) : 0,
+        delta_overall: Number.isFinite(Number(b.delta_overall))
+          ? Number(b.delta_overall)
+          : avgPlace > 0 && Number(b.avg_place) > 0
+            ? Number((Number(b.avg_place) - avgPlace).toFixed(2))
+            : Number(b.delta || 0),
+        top4_rate: Number(b.top4_rate) || 0,
+        win_rate: Number(b.win_rate) || 0,
+        isCraftableOnly,
+      });
+    }
+
+    return {
+      loaded,
+      isLive: Boolean(live),
+      isLoadingLive: unitItemStatsStore.liveInflight.has(champId),
+      games,
+      avg_place: avgPlace,
+      item_avg_place: itemAvgPlace,
+      three_item_avg_place: threeItemAvgPlace,
+      itemsById,
+      itemsList,
+      builds,
+    };
+  }
+
+  function findMatchingUnitBuild(analytics, itemIds) {
+    if (!analytics || !Array.isArray(analytics.builds) || !Array.isArray(itemIds) || itemIds.length < 2) return null;
+    const targetKey = itemIds
+      .map((x) => resolveItem(x)?.id || x)
+      .filter(Boolean)
+      .slice(0, 3)
+      .sort()
+      .join("|");
+    if (!targetKey) return null;
+    return analytics.builds.find((b) => [...b.items].sort().join("|") === targetKey) || null;
+  }
+
+  async function runChampComboCheck(champId, itemIds) {
+    const cleanIds = (itemIds || []).map((x) => resolveItem(x)?.id || x).filter(Boolean).slice(0, 3);
+    if (!cleanIds.length) {
+      state.champModal.comboResult = null;
+      renderChampionModal();
+      return;
+    }
+
+    const sortedKey = `${champId}::${[...cleanIds].sort().join("|")}`;
+    const analytics = getUnitItemAnalytics(champId);
+    const exactBuild = cleanIds.length >= 2 ? findMatchingUnitBuild(analytics, cleanIds) : null;
+    const singleItem = cleanIds.length === 1 ? analytics.itemsById.get(cleanIds[0]) : null;
+
+    if (unitItemStatsStore.comboCache.has(sortedKey)) {
+      state.champModal.comboResult = unitItemStatsStore.comboCache.get(sortedKey);
+      renderChampionModal();
+      return;
+    }
+
+    const seq = ++unitItemStatsStore.comboReqSeq;
+    const baseOverall = analytics.avg_place || 4.5;
+    const baseItems = cleanIds.length >= 3 ? analytics.three_item_avg_place ?? analytics.item_avg_place ?? baseOverall : analytics.item_avg_place ?? baseOverall;
+
+    // Immediate optimistic preview if exact 1-item or 3-item build is already cached locally
+    if (exactBuild && cleanIds.length === 3) {
+      const readyRes = {
+        status: "ready",
+        key: sortedKey,
+        items: cleanIds,
+        games: exactBuild.games,
+        avg_place: exactBuild.avg_place,
+        delta: exactBuild.delta,
+        delta_overall: exactBuild.delta_overall,
+        top4_rate: exactBuild.top4_rate,
+        win_rate: exactBuild.win_rate,
+        baseline: baseItems,
+        nextItems: [],
+      };
+      unitItemStatsStore.comboCache.set(sortedKey, readyRes);
+      state.champModal.comboResult = readyRes;
+      renderChampionModal();
+      return;
+    }
+
+    state.champModal.comboResult = {
+      status: "loading",
+      key: sortedKey,
+      items: cleanIds,
+      games: exactBuild?.games || singleItem?.games || 0,
+      avg_place: exactBuild?.avg_place || singleItem?.avg_place || 0,
+      delta: exactBuild?.delta ?? singleItem?.delta ?? 0,
+      delta_overall: exactBuild?.delta_overall ?? singleItem?.delta_overall ?? 0,
+      top4_rate: exactBuild?.top4_rate || singleItem?.top4_rate || 0,
+      win_rate: exactBuild?.win_rate || singleItem?.win_rate || 0,
+      baseline: baseItems,
+      nextItems: [],
+    };
+    renderChampionModal();
+
+    try {
+      const qParams = new URLSearchParams();
+      qParams.append("queue", "1100");
+      qParams.append("patch", "current");
+      qParams.append("days", "2");
+      qParams.append("rank", "diamond,master,grandmaster,challenger");
+      qParams.append("unit", champId);
+      for (const iid of cleanIds) {
+        qParams.append("unit_item", `${champId}&${iid}`);
+      }
+
+      const fetches = [fetchJsonFast(`${UNIT_COMBO_EXPLORER_API}/total?${qParams.toString()}`, 6500)];
+      if (cleanIds.length < 3) {
+        fetches.push(fetchJsonFast(`${UNIT_COMBO_EXPLORER_API}/unit_items?${qParams.toString()}`, 6500));
+      }
+      const [totRaw, nextRaw] = await Promise.all(fetches);
+      if (seq !== unitItemStatsStore.comboReqSeq) return;
+
+      const totRow = Array.isArray(totRaw) ? totRaw[0] : totRaw;
+      const games = Number(totRow?.total_games) || 0;
+      const avgP = Number(totRow?.avg_placement) || 0;
+      const top4 = Number(totRow?.top4_percentage) || 0;
+      const winR = Number(totRow?.win_percentage) || 0;
+
+      const nextItems = [];
+      if (Array.isArray(nextRaw) && avgP > 0) {
+        const prefix = `${champId}&`;
+        for (const row of nextRaw) {
+          const ui = String(row?.unit_items || "");
+          if (!ui.startsWith(prefix)) continue;
+          const nextIidRaw = ui.slice(prefix.length);
+          const nextObj = resolveItem(nextIidRaw);
+          if (!nextObj || nextObj.category === "component") continue;
+          const nGames = Number(row.total_games) || 0;
+          const nAvg = Number(row.avg_placement) || 0;
+          if (nGames < 10 || nAvg <= 0) continue;
+          // Allow duplicate non-unique items only if not already 2x
+          const dupCount = cleanIds.filter((x) => x === nextObj.id).length;
+          if (dupCount >= 2 || (dupCount >= 1 && nextObj.unique)) continue;
+          nextItems.push({
+            item_id: nextObj.id,
+            name: itemDisplayName(nextObj),
+            category: nextObj.category || "craftable",
+            games: nGames,
+            avg_place: Number(nAvg.toFixed(2)),
+            marginal_delta: Number((nAvg - avgP).toFixed(2)),
+            delta_vs_unit: Number((nAvg - baseItems).toFixed(2)),
+            top4_rate: Number((Number(row.top4_percentage) || 0).toFixed(1)),
+          });
+        }
+        nextItems.sort((a, b) => a.marginal_delta - b.marginal_delta || b.games - a.games);
+      }
+
+      const finalRes = {
+        status: games > 0 ? "ready" : "empty",
+        key: sortedKey,
+        items: cleanIds,
+        games,
+        avg_place: games > 0 ? Number(avgP.toFixed(2)) : 0,
+        delta: games > 0 ? Number((avgP - baseItems).toFixed(2)) : 0,
+        delta_overall: games > 0 ? Number((avgP - baseOverall).toFixed(2)) : 0,
+        top4_rate: games > 0 ? Number(top4.toFixed(1)) : 0,
+        win_rate: games > 0 ? Number(winR.toFixed(1)) : 0,
+        baseline: baseItems,
+        nextItems: nextItems.slice(0, 8),
+      };
+      unitItemStatsStore.comboCache.set(sortedKey, finalRes);
+      if (state.champModal.open && state.champModal.champId === champId) {
+        state.champModal.comboResult = finalRes;
+        renderChampionModal();
+      }
+    } catch {
+      if (seq !== unitItemStatsStore.comboReqSeq) return;
+      const fallbackRec = exactBuild || singleItem;
+      const fallbackRes = fallbackRec
+        ? {
+            status: "ready",
+            key: sortedKey,
+            items: cleanIds,
+            games: fallbackRec.games,
+            avg_place: fallbackRec.avg_place,
+            delta: fallbackRec.delta,
+            delta_overall: fallbackRec.delta_overall,
+            top4_rate: fallbackRec.top4_rate,
+            win_rate: fallbackRec.win_rate,
+            baseline: baseItems,
+            nextItems: [],
+          }
+        : {
+            status: "error",
+            key: sortedKey,
+            items: cleanIds,
+            games: 0,
+            avg_place: 0,
+            delta: 0,
+            delta_overall: 0,
+            top4_rate: 0,
+            win_rate: 0,
+            baseline: baseItems,
+            nextItems: [],
+          };
+      if (state.champModal.open && state.champModal.champId === champId) {
+        state.champModal.comboResult = fallbackRes;
+        renderChampionModal();
+      }
+    }
+  }
+
+  // Champion Detail Inspector Modal (#champ-detail-modal — 1★/2★/3★ + Kỹ năng / Chỉ số / Trang bị & Tổ hợp + Lõi Anh Hùng)
   function openChampionModal(champId, triggerEl = null, opts = null) {
     if (!dom.champDetailModal || !dom.champModalBody) return;
     const rawChamp = resolveChamp(champId);
@@ -7395,15 +8053,30 @@
           triggerEl?.dataset?.heroMode === "1" ||
           triggerEl?.closest?.("[data-hero-mode='1']"))
     );
+    const reqTab = opts?.tab === "stats" ? "stats" : opts?.tab === "items" ? "items" : "ability";
+    const initCombo = Array.isArray(opts?.comboItems)
+      ? opts.comboItems.map((x) => resolveItem(x)?.id || x).filter(Boolean).slice(0, 3)
+      : [];
 
     state.champModal.open = true;
     state.champModal.champId = rawChamp.id;
     state.champModal.star = wantHero ? 3 : 2;
-    state.champModal.tab = "ability";
+    state.champModal.tab = reqTab;
     state.champModal.heroMode = wantHero;
+    state.champModal.buildFilter = "all";
+    state.champModal.buildSort = "delta";
+    state.champModal.itemCatFilter = "all";
+    state.champModal.comboSlots = initCombo;
+    state.champModal.comboResult = null;
     state.champModal.lastTrigger = triggerEl || document.activeElement;
 
+    ensureUnitStatsBundle();
+    ensureUnitItemDetail(rawChamp.id);
+
     renderChampionModal();
+    if (initCombo.length) {
+      runChampComboCheck(rawChamp.id, initCombo);
+    }
     dom.champDetailModal.hidden = false;
     document.body.classList.add("is-modal-open");
     if (dom.champModalClose) {
@@ -7688,6 +8361,33 @@
           })()
         : baseGearInfo;
 
+      const unitAnalytics = getUnitItemAnalytics(champ.id);
+      const itemBaseRef = unitAnalytics.item_avg_place ?? unitAnalytics.avg_place;
+      const threeBaseRef = unitAnalytics.three_item_avg_place ?? itemBaseRef;
+
+      const renderItemTelemetryStrip = (itemId) => {
+        const stItem = unitAnalytics.itemsById.get(itemId);
+        if (!stItem || !(stItem.avg_place > 0)) return "";
+        const dTip = `Hạng TB ${fmtPlaceStat(stItem.avg_place)} · Delta ${fmtDeltaStat(stItem.delta)} so với chuẩn cầm đồ của ${name} (${fmtPlaceStat(itemBaseRef)})${stItem.games > 0 ? ` · Top 4: ${stItem.top4_rate.toFixed(1)}% · ${fmtGamesCompact(stItem.games)} trận` : ""}`;
+        return `
+          <div class="champ-gear-telemetry" title="${escapeHtml(dTip)}">
+            <span class="uist-pill uist-place ${placeToneClass(stItem.avg_place)}">${fmtPlaceStat(stItem.avg_place)}</span>
+            <span class="uist-pill uist-delta ${deltaToneClass(stItem.delta)}">Δ ${fmtDeltaStat(stItem.delta)}</span>
+            ${stItem.games > 0 ? `<span class="uist-meta-mini">${stItem.top4_rate.toFixed(0)}% T4 · ${fmtGamesCompact(stItem.games)}</span>` : ""}
+          </div>
+        `;
+      };
+
+      const renderBuildRowIcons = (itemIds) =>
+        (itemIds || [])
+          .map((iid) => {
+            const it = resolveItem(iid);
+            const iName = it ? itemDisplayName(it) : iid;
+            const iIcons = getEntityIcons(it, "items", iid);
+            return `<img class="champ-build-icon" src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it?.id || iid)}" width="26" height="26" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
+          })
+          .join("");
+
       const renderRecipeHtml = (itemObj) =>
         (itemObj.components || [])
           .slice(0, 2)
@@ -7705,7 +8405,7 @@
           <div class="champ-gear-group champ-gear-group--core">
             <div class="champ-gear-head">
               <span class="champ-gear-badge">${isHeroMode ? "Đồ Chủ Lực Lõi Anh Hùng" : "Trang Bị Lớn"}</span>
-              <span class="champ-gear-sub">Trang bị ghép chuẩn ưu tiên (${gearInfo.core.length})</span>
+              <span class="champ-gear-sub">Trang bị ghép chuẩn ưu tiên (${gearInfo.core.length})${itemBaseRef > 0 ? ` · Mốc Δ: ${fmtPlaceStat(itemBaseRef)}` : ""}</span>
             </div>
             <div class="champ-gear-grid">
               ${gearInfo.core
@@ -7714,11 +8414,13 @@
                   const iIcons = getEntityIcons(it, "items", it.id);
                   const compsHtml = renderRecipeHtml(it);
                   const summary = reason || summarizeItemDescVi(it, 78);
+                  const telemetryHtml = renderItemTelemetryStrip(it.id);
                   return `
                     <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Trang bị ${escapeHtml(iName)}">
                       <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
+                        ${telemetryHtml}
                         ${compsHtml ? `<div class="champ-gear-recipe">${compsHtml}</div>` : ""}
                         ${summary ? `<span class="champ-gear-desc">${escapeHtml(summary)}</span>` : ""}
                       </div>
@@ -7744,12 +8446,13 @@
                   const iName = itemDisplayName(it);
                   const iIcons = getEntityIcons(it, "items", it.id);
                   const descText = fullDesc || reason || "";
+                  const telemetryHtml = renderItemTelemetryStrip(it.id);
                   return `
                     <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Tạo tác ${escapeHtml(iName)}">
                       <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
-                        <span class="champ-gear-tag">Tạo tác</span>
+                        ${telemetryHtml || '<span class="champ-gear-tag">Tạo tác</span>'}
                         ${descText ? `<span class="champ-gear-desc">${escapeHtml(descText)}</span>` : ""}
                       </div>
                     </div>
@@ -7775,11 +8478,13 @@
                   const iIcons = getEntityIcons(it, "items", it.id);
                   const compsHtml = isCraftable ? renderRecipeHtml(it) : "";
                   const descText = reason || fullDesc || "";
+                  const telemetryHtml = renderItemTelemetryStrip(it.id);
                   return `
                     <div class="champ-gear-card" data-item-id="${escapeHtml(it.id)}" tabindex="0" aria-label="Ấn ${escapeHtml(iName)}">
                       <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
                       <div class="champ-gear-meta">
                         <span class="champ-gear-name">${escapeHtml(iName)}</span>
+                        ${telemetryHtml}
                         ${compsHtml ? `<div class="champ-gear-recipe">${compsHtml}</div>` : '<span class="champ-gear-tag">Ấn Độc Nhất</span>'}
                         ${descText ? `<span class="champ-gear-desc">${escapeHtml(descText)}</span>` : ""}
                       </div>
@@ -7792,16 +8497,88 @@
         `
         : "";
 
-      const hasAnyGear = Boolean(coreShelfHtml || artifactShelfHtml || emblemShelfHtml);
+      // Top 5 standout multi-item combinations showcase right inside Ability tab
+      const showcaseBuilds = (() => {
+        const list = unitAnalytics.builds || [];
+        if (!list.length) return [];
+        const byPop = [...list].sort((a, b) => b.games - a.games || a.delta - b.delta);
+        const byDelta = [...list].sort((a, b) => a.delta - b.delta || b.games - a.games);
+        const picked = [];
+        const seenK = new Set();
+        const add = (b) => {
+          const k = [...b.items].sort().join("|");
+          if (seenK.has(k) || picked.length >= 5) return;
+          seenK.add(k);
+          picked.push(b);
+        };
+        byPop.slice(0, 2).forEach(add);
+        byDelta.slice(0, 4).forEach(add);
+        byPop.forEach(add);
+        picked.sort((a, b) => a.delta - b.delta || b.games - a.games);
+        return picked;
+      })();
+
+      const buildsShowcaseHtml = showcaseBuilds.length
+        ? `
+          <div class="champ-gear-group champ-gear-group--builds">
+            <div class="champ-gear-head champ-gear-head--split">
+              <div class="champ-gear-head-left">
+                <span class="champ-gear-badge champ-gear-badge--builds">Tổ Hợp Trang Bị (Hạng TB &amp; Δ)</span>
+                <span class="champ-gear-sub">${threeBaseRef > 0 ? `Mốc 3 đồ: ${fmtPlaceStat(threeBaseRef)} · Δ âm = tăng hạng` : "Δ âm = cải thiện thứ hạng"}</span>
+              </div>
+              <button type="button" class="champ-builds-more-btn" data-modal-tab="items">
+                Thử tổ hợp &amp; xem tất cả (${unitAnalytics.builds.length}) →
+              </button>
+            </div>
+            <div class="champ-builds-list">
+              ${showcaseBuilds
+                .map((b) => {
+                  const namesStr = b.items.map((iid) => {
+                    const it = resolveItem(iid);
+                    return it ? itemDisplayName(it) : iid;
+                  }).join(" + ");
+                  const comboPayload = b.items.join(",");
+                  const expUrl = buildExplorerComboUrl(champ.id, b.items);
+                  return `
+                    <div class="champ-build-row">
+                      <div class="champ-build-left">
+                        <div class="champ-build-icons">${renderBuildRowIcons(b.items, 26)}</div>
+                        <span class="champ-build-names" title="${escapeHtml(namesStr)}">${escapeHtml(namesStr)}</span>
+                      </div>
+                      <div class="champ-build-metrics">
+                        <span class="uist-pill uist-place ${placeToneClass(b.avg_place)}" title="Hạng trung bình của tổ hợp này">${fmtPlaceStat(b.avg_place)}</span>
+                        <span class="uist-pill uist-delta ${deltaToneClass(b.delta)}" title="Delta thứ hạng so với mốc 3 đồ (${fmtPlaceStat(threeBaseRef)}): ${fmtDeltaStat(b.delta)} · So với tổng tướng: ${fmtDeltaStat(b.delta_overall)}">Δ ${fmtDeltaStat(b.delta)}</span>
+                        <span class="uist-meta-mini" title="Tỉ lệ Top 4 / Top 1 / Số trận">T4 ${b.top4_rate.toFixed(0)}% · T1 ${b.win_rate.toFixed(0)}% · ${fmtGamesCompact(b.games)}</span>
+                        <button type="button" class="champ-build-act-btn" data-combo-load-build="${escapeHtml(comboPayload)}" title="Đưa tổ hợp này vào bộ thử đồ">Thử</button>
+                        <button type="button" class="champ-build-act-btn champ-build-act-btn--exp" data-modal-jump-explorer="${escapeHtml(expUrl)}" title="Mở tổ hợp này trong Explorer">Explorer</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+        : unitAnalytics.isLoadingLive
+          ? `<div class="champ-builds-loading">Đang tải dữ liệu Hạng TB &amp; Delta Δ các tổ hợp trang bị…</div>`
+          : "";
+
+      const hasAnyGear = Boolean(coreShelfHtml || artifactShelfHtml || emblemShelfHtml || buildsShowcaseHtml);
       const bisCardsHtml = hasAnyGear
         ? `
-          <section class="champ-modal-section" aria-label="Trang bị lớn, Tạo Tác và Ấn gợi ý cho ${escapeHtml(name)}">
-            <h4 class="champ-modal-sec-title">${
-              isHeroMode
-                ? `Trang Bị Chủ Lực Lõi Anh Hùng (${escapeHtml(ha.name_vi || ha.name)})`
-                : "Trang Bị Đề Xuất (Trang Bị Lớn · Tạo Tác · Ấn)"
-            }</h4>
+          <section class="champ-modal-section" aria-label="Trang bị lớn, Tạo Tác, Ấn và Tổ hợp trang bị cho ${escapeHtml(name)}">
+            <div class="champ-sec-head-row">
+              <h4 class="champ-modal-sec-title">${
+                isHeroMode
+                  ? `Trang Bị Chủ Lực Lõi Anh Hùng (${escapeHtml(ha.name_vi || ha.name)})`
+                  : "Trang Bị Đề Xuất &amp; Tổ Hợp Chuẩn (Hạng TB · Δ)"
+              }</h4>
+              <span class="champ-delta-legend" title="Delta âm (màu xanh) nghĩa là ghép trang bị/tổ hợp này giúp thứ hạng trung bình tốt hơn mặt bằng chung của tướng; Delta dương (màu đỏ) nghĩa là yếu hơn.">
+                <strong class="uist-delta--great">−Δ</strong> tăng hạng · <strong class="uist-delta--bad">+Δ</strong> giảm hạng
+              </span>
+            </div>
             <div class="champ-gear-groups">
+              ${buildsShowcaseHtml}
               ${coreShelfHtml}
               ${artifactShelfHtml}
               ${emblemShelfHtml}
@@ -7847,6 +8624,354 @@
         </section>
         ${bisCardsHtml}
         ${unlockHtml}
+      `;
+    } else if (activeTab === "items") {
+      const unitAnalytics = getUnitItemAnalytics(champ.id);
+      const itemBaseRef = unitAnalytics.item_avg_place ?? unitAnalytics.avg_place;
+      const threeBaseRef = unitAnalytics.three_item_avg_place ?? itemBaseRef;
+      const comboSlots = Array.isArray(state.champModal.comboSlots) ? state.champModal.comboSlots : [];
+      const comboRes = state.champModal.comboResult;
+      const buildFilter = state.champModal.buildFilter || "all";
+      const buildSort = state.champModal.buildSort || "delta";
+      const itemCatFilter = state.champModal.itemCatFilter || "all";
+
+      const renderBuildIconsHtml = (ids) =>
+        (ids || [])
+          .map((iid) => {
+            const it = resolveItem(iid);
+            const iName = it ? itemDisplayName(it) : iid;
+            const iIcons = getEntityIcons(it, "items", iid);
+            return `<img class="champ-build-icon" src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it?.id || iid)}" width="26" height="26" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
+          })
+          .join("");
+
+      // 1. Baseline & Delta Legend Bar
+      const baselineBarHtml = `
+        <div class="champ-items-baseline-bar">
+          <div class="champ-baseline-kpis">
+            <div class="champ-baseline-kpi">
+              <span class="champ-baseline-lbl">Hạng TB tướng</span>
+              <strong class="uist-place ${placeToneClass(unitAnalytics.avg_place)}">${fmtPlaceStat(unitAnalytics.avg_place)}</strong>
+              <small>${unitAnalytics.games > 0 ? `${fmtGamesCompact(unitAnalytics.games)} trận` : "Đang tải…"}</small>
+            </div>
+            <div class="champ-baseline-kpi" title="Mốc tính Delta Δ cho từng trang bị lẻ trên ${escapeHtml(name)}">
+              <span class="champ-baseline-lbl">Cầm 1+ đồ (Mốc Δ lẻ)</span>
+              <strong class="uist-place ${placeToneClass(itemBaseRef)}">${fmtPlaceStat(itemBaseRef)}</strong>
+              <small>So sánh từng món</small>
+            </div>
+            <div class="champ-baseline-kpi" title="Mốc tính Delta Δ cho tổ hợp 3 trang bị — loại bỏ sai lệch từ tướng 0 đồ kích hệ">
+              <span class="champ-baseline-lbl">Cầm 3 đồ (Mốc Δ bộ 3)</span>
+              <strong class="uist-place ${placeToneClass(threeBaseRef)}">${fmtPlaceStat(threeBaseRef)}</strong>
+              <small>Chuẩn tính Δ tổ hợp</small>
+            </div>
+          </div>
+          <div class="champ-delta-explain">
+            <span class="uist-pill uist-delta uist-delta--great">Δ −0.xx</span> Ghép vào giúp <strong>tăng thứ hạng</strong> (càng âm càng mạnh)
+            <span class="champ-delta-sep">·</span>
+            <span class="uist-pill uist-delta uist-delta--bad">Δ +0.xx</span> Kém hơn mặt bằng chung
+          </div>
+        </div>
+      `;
+
+      // 2. Interactive 1-3 Item Combo Checker
+      const slotHtml = [0, 1, 2]
+        .map((idx) => {
+          const iid = comboSlots[idx];
+          if (!iid) {
+            return `<div class="champ-combo-slot is-empty" aria-label="Ô trang bị ${idx + 1} trống"><span>+${idx + 1}</span></div>`;
+          }
+          const it = resolveItem(iid);
+          const iName = it ? itemDisplayName(it) : iid;
+          const iIcons = getEntityIcons(it, "items", iid);
+          return `
+            <button type="button" class="champ-combo-slot is-filled" data-combo-remove="${idx}" data-item-id="${escapeHtml(it?.id || iid)}" title="Bấm để bỏ ${escapeHtml(iName)} khỏi tổ hợp">
+              <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="34" height="34" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
+              <span class="champ-combo-slot-x" aria-hidden="true">×</span>
+            </button>
+          `;
+        })
+        .join("");
+
+      let comboResultHtml = `
+        <div class="champ-combo-empty-hint">
+          Chọn <strong>1–3 trang bị</strong> ở khay bên dưới (hoặc bấm <strong>Thử</strong> ở bảng tổ hợp) để đo trực tiếp <strong>Hạng TB</strong>, <strong>Delta Δ</strong> và gợi ý món ghép tiếp theo cho <strong>${escapeHtml(name)}</strong>.
+        </div>
+      `;
+      if (comboSlots.length && comboRes) {
+        const expComboUrl = buildExplorerComboUrl(champ.id, comboSlots);
+        if (comboRes.status === "loading" && !(comboRes.avg_place > 0)) {
+          comboResultHtml = `<div class="champ-combo-loading">Đang tính Hạng TB &amp; Delta Δ trực tiếp cho tổ hợp ${comboSlots.length} đồ…</div>`;
+        } else if (comboRes.status === "empty" || comboRes.status === "error") {
+          comboResultHtml = `
+            <div class="champ-combo-empty-hint">
+              Tổ hợp này chưa có đủ mẫu trận ở Kim Cương+ (2 ngày).
+              <button type="button" class="champ-build-act-btn champ-build-act-btn--exp" data-modal-jump-explorer="${escapeHtml(expComboUrl)}">Mở rộng trong Explorer →</button>
+            </div>
+          `;
+        } else {
+          const nextChipsHtml =
+            comboSlots.length < 3 && Array.isArray(comboRes.nextItems) && comboRes.nextItems.length
+              ? `
+                <div class="champ-combo-next">
+                  <span class="champ-combo-next-lbl">Gợi ý ghép thêm món thứ ${comboSlots.length + 1} (Delta cộng thêm):</span>
+                  <div class="champ-combo-next-list">
+                    ${comboRes.nextItems
+                      .slice(0, 6)
+                      .map((ni) => {
+                        const it = resolveItem(ni.item_id);
+                        const iIcons = getEntityIcons(it, "items", ni.item_id);
+                        return `
+                          <button type="button" class="champ-combo-next-chip" data-combo-add="${escapeHtml(ni.item_id)}" data-item-id="${escapeHtml(ni.item_id)}" title="Thêm ${escapeHtml(ni.name)}: Hạng TB ${fmtPlaceStat(ni.avg_place)} (${fmtDeltaStat(ni.marginal_delta)} so với bộ hiện tại · ${fmtGamesCompact(ni.games)} trận)">
+                            <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(ni.name)}" width="22" height="22" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
+                            <span class="champ-combo-next-name">${escapeHtml(ni.name)}</span>
+                            <span class="uist-pill uist-place ${placeToneClass(ni.avg_place)}">${fmtPlaceStat(ni.avg_place)}</span>
+                            <span class="uist-pill uist-delta ${deltaToneClass(ni.marginal_delta)}">Δ ${fmtDeltaStat(ni.marginal_delta)}</span>
+                          </button>
+                        `;
+                      })
+                      .join("")}
+                  </div>
+                </div>
+              `
+              : "";
+          comboResultHtml = `
+            <div class="champ-combo-result-card">
+              <div class="champ-combo-res-metrics">
+                <div class="champ-combo-res-stat">
+                  <span>Hạng TB</span>
+                  <strong class="uist-place ${placeToneClass(comboRes.avg_place)}">${fmtPlaceStat(comboRes.avg_place)}</strong>
+                </div>
+                <div class="champ-combo-res-stat">
+                  <span>Delta Δ ${comboSlots.length >= 3 ? "(vs 3 đồ)" : "(vs 1+ đồ)"}</span>
+                  <strong class="uist-pill uist-delta uist-delta--lg ${deltaToneClass(comboRes.delta)}">Δ ${fmtDeltaStat(comboRes.delta)}</strong>
+                </div>
+                <div class="champ-combo-res-stat">
+                  <span>Δ Tổng tướng</span>
+                  <strong class="uist-pill uist-delta ${deltaToneClass(comboRes.delta_overall)}">${fmtDeltaStat(comboRes.delta_overall)}</strong>
+                </div>
+                <div class="champ-combo-res-stat">
+                  <span>Top 4 / Top 1</span>
+                  <strong>${comboRes.top4_rate.toFixed(1)}% / ${comboRes.win_rate.toFixed(1)}%</strong>
+                </div>
+                <div class="champ-combo-res-stat">
+                  <span>Số trận</span>
+                  <strong>${fmtGamesCompact(comboRes.games)}${comboRes.status === "loading" ? " · …" : ""}</strong>
+                </div>
+              </div>
+              <div class="champ-combo-res-actions">
+                <button type="button" class="champ-build-act-btn champ-build-act-btn--exp" data-modal-jump-explorer="${escapeHtml(expComboUrl)}">Phân tích sâu trong Explorer →</button>
+              </div>
+            </div>
+            ${nextChipsHtml}
+          `;
+        }
+      }
+
+      // Quick pick tray: top 16 items for this champ (craftable + artifact + emblem)
+      const quickPickPool = [...unitAnalytics.itemsList]
+        .filter((it) => it.games >= 5)
+        .sort((a, b) => b.games - a.games || a.delta - b.delta)
+        .slice(0, 16);
+
+      const quickPickHtml = quickPickPool.length
+        ? `
+          <div class="champ-combo-tray">
+            ${quickPickPool
+              .map((it) => {
+                const meta = resolveItem(it.item_id);
+                const iName = meta ? itemDisplayName(meta) : it.name;
+                const iIcons = getEntityIcons(meta, "items", it.item_id);
+                const cntInSlots = comboSlots.filter((x) => x === it.item_id).length;
+                return `
+                  <button
+                    type="button"
+                    class="champ-combo-pick${cntInSlots ? " is-picked" : ""}"
+                    data-combo-add="${escapeHtml(it.item_id)}"
+                    data-item-id="${escapeHtml(it.item_id)}"
+                    title="Thêm ${escapeHtml(iName)} · Hạng TB ${fmtPlaceStat(it.avg_place)} · Δ ${fmtDeltaStat(it.delta)} (${fmtGamesCompact(it.games)} trận)"
+                  >
+                    <img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="28" height="28" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
+                    <span class="champ-combo-pick-delta ${deltaToneClass(it.delta)}">${fmtDeltaStat(it.delta)}</span>
+                    ${cntInSlots > 1 ? `<span class="champ-combo-pick-cnt">×${cntInSlots}</span>` : ""}
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : "";
+
+      // 3. Full Multi-Item Combinations Table
+      const filteredBuilds = (unitAnalytics.builds || [])
+        .filter((b) => {
+          if (buildFilter === "craftable") return b.isCraftableOnly;
+          if (buildFilter === "special") return !b.isCraftableOnly;
+          return true;
+        })
+        .sort((a, b) => {
+          if (buildSort === "games") return b.games - a.games || a.delta - b.delta;
+          if (buildSort === "avg_place") return a.avg_place - b.avg_place || b.games - a.games;
+          if (buildSort === "win_rate") return b.win_rate - a.win_rate || a.delta - b.delta;
+          return a.delta - b.delta || b.games - a.games;
+        });
+
+      const buildsTableHtml = filteredBuilds.length
+        ? `
+          <div class="champ-delta-table-wrap">
+            <table class="champ-delta-table" aria-label="Bảng tổ hợp trang bị và Delta thứ hạng của ${escapeHtml(name)}">
+              <thead>
+                <tr>
+                  <th>Tổ Hợp Trang Bị</th>
+                  <th>Hạng TB</th>
+                  <th>Delta Δ</th>
+                  <th>Top 4%</th>
+                  <th>Top 1%</th>
+                  <th>Trận</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredBuilds
+                  .map((b) => {
+                    const bNames = b.items.map((iid) => {
+                      const it = resolveItem(iid);
+                      return it ? itemDisplayName(it) : iid;
+                    }).join(" + ");
+                    const expUrl = buildExplorerComboUrl(champ.id, b.items);
+                    return `
+                      <tr>
+                        <td>
+                          <div class="champ-dt-build-cell">
+                            <div class="champ-build-icons">${renderBuildIconsHtml(b.items, 26)}</div>
+                            <span class="champ-dt-build-names" title="${escapeHtml(bNames)}">${escapeHtml(bNames)}</span>
+                          </div>
+                        </td>
+                        <td class="num-tabular"><span class="uist-pill uist-place ${placeToneClass(b.avg_place)}">${fmtPlaceStat(b.avg_place)}</span></td>
+                        <td class="num-tabular"><span class="uist-pill uist-delta ${deltaToneClass(b.delta)}" title="So với 3 đồ (${fmtPlaceStat(threeBaseRef)}): ${fmtDeltaStat(b.delta)} · So với tổng tướng: ${fmtDeltaStat(b.delta_overall)}">${fmtDeltaStat(b.delta)}</span></td>
+                        <td class="num-tabular">${b.top4_rate.toFixed(1)}%</td>
+                        <td class="num-tabular">${b.win_rate.toFixed(1)}%</td>
+                        <td class="num-tabular uist-games-col">${fmtGamesCompact(b.games)}</td>
+                        <td class="champ-dt-act-col">
+                          <button type="button" class="champ-build-act-btn" data-combo-load-build="${escapeHtml(b.items.join(","))}">Thử</button>
+                          <button type="button" class="champ-build-act-btn champ-build-act-btn--exp" data-modal-jump-explorer="${escapeHtml(expUrl)}">Exp</button>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `
+        : `<div class="champ-combo-empty-hint">${unitAnalytics.isLoadingLive ? "Đang tải danh sách tổ hợp 3 đồ…" : "Chưa có đủ mẫu tổ hợp trang bị khớp bộ lọc hiện tại — hãy thử ghép 1–2 món ở bộ kiểm tra phía trên!"}</div>`;
+
+      // 4. Full Single-Item Delta Ranking Table
+      const filteredSingleItems = (unitAnalytics.itemsList || [])
+        .filter((it) => {
+          if (itemCatFilter === "all") return true;
+          return it.category === itemCatFilter;
+        })
+        .sort((a, b) => {
+          // Reliable sample items (>=15 games) first when sorting by delta
+          const aRel = a.games >= 15 ? 0 : 1;
+          const bRel = b.games >= 15 ? 0 : 1;
+          if (aRel !== bRel) return aRel - bRel;
+          return a.delta - b.delta || b.games - a.games;
+        })
+        .slice(0, 30);
+
+      const singleItemsTableHtml = filteredSingleItems.length
+        ? `
+          <div class="champ-delta-table-wrap">
+            <table class="champ-delta-table" aria-label="Bảng xếp hạng từng trang bị theo Delta của ${escapeHtml(name)}">
+              <thead>
+                <tr>
+                  <th>Trang Bị</th>
+                  <th>Hạng TB</th>
+                  <th>Delta Δ</th>
+                  <th>Top 4%</th>
+                  <th>Top 1%</th>
+                  <th>Trận</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredSingleItems
+                  .map((it) => {
+                    const meta = resolveItem(it.item_id);
+                    const iName = meta ? itemDisplayName(meta) : it.name;
+                    const iIcons = getEntityIcons(meta, "items", it.item_id);
+                    return `
+                      <tr>
+                        <td>
+                          <div class="champ-dt-item-cell" data-item-id="${escapeHtml(it.item_id)}">
+                            <img class="champ-build-icon" src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" width="24" height="24" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>
+                            <span>${escapeHtml(iName)}</span>
+                          </div>
+                        </td>
+                        <td class="num-tabular"><span class="uist-pill uist-place ${placeToneClass(it.avg_place)}">${fmtPlaceStat(it.avg_place)}</span></td>
+                        <td class="num-tabular"><span class="uist-pill uist-delta ${deltaToneClass(it.delta)}" title="So với cầm 1+ đồ (${fmtPlaceStat(itemBaseRef)}): ${fmtDeltaStat(it.delta)} · So với tổng tướng: ${fmtDeltaStat(it.delta_overall)}">${fmtDeltaStat(it.delta)}</span></td>
+                        <td class="num-tabular">${it.top4_rate.toFixed(1)}%</td>
+                        <td class="num-tabular">${it.win_rate.toFixed(1)}%</td>
+                        <td class="num-tabular uist-games-col">${fmtGamesCompact(it.games)}</td>
+                        <td class="champ-dt-act-col">
+                          <button type="button" class="champ-build-act-btn" data-combo-add="${escapeHtml(it.item_id)}" title="Thêm vào tổ hợp thử">+ Thử</button>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `
+        : `<div class="champ-combo-empty-hint">Chưa có dữ liệu trang bị cho nhóm lọc này.</div>`;
+
+      tabBodyHtml = `
+        ${baselineBarHtml}
+
+        <section class="champ-modal-section champ-combo-lab" aria-label="Kiểm tra tổ hợp 1 đến 3 trang bị cho ${escapeHtml(name)}">
+          <div class="champ-sec-head-row">
+            <h4 class="champ-modal-sec-title">Kiểm Tra Tổ Hợp Trang Bị (1–3 Đồ)</h4>
+            ${comboSlots.length ? `<button type="button" class="champ-build-act-btn" data-combo-clear="1">Xóa ô</button>` : ""}
+          </div>
+          <div class="champ-combo-slots-row">
+            ${slotHtml}
+          </div>
+          ${comboResultHtml}
+          ${quickPickHtml}
+        </section>
+
+        <section class="champ-modal-section" aria-label="Bảng tổ hợp trang bị tối ưu cho ${escapeHtml(name)}">
+          <div class="champ-sec-head-row champ-sec-head-row--wrap">
+            <h4 class="champ-modal-sec-title">Tổ Hợp Trang Bị Tối Ưu (${filteredBuilds.length})</h4>
+            <div class="champ-filter-pills">
+              <button type="button" class="champ-mini-pill${buildFilter === "all" ? " is-active" : ""}" data-modal-build-filter="all">Tất cả</button>
+              <button type="button" class="champ-mini-pill${buildFilter === "craftable" ? " is-active" : ""}" data-modal-build-filter="craftable">Chỉ Đồ Ghép</button>
+              <button type="button" class="champ-mini-pill${buildFilter === "special" ? " is-active" : ""}" data-modal-build-filter="special">Tạo Tác · Ánh Sáng</button>
+              <span class="champ-pill-div" aria-hidden="true"></span>
+              <button type="button" class="champ-mini-pill${buildSort === "delta" ? " is-active" : ""}" data-modal-build-sort="delta">Δ tốt nhất</button>
+              <button type="button" class="champ-mini-pill${buildSort === "games" ? " is-active" : ""}" data-modal-build-sort="games">Phổ biến</button>
+              <button type="button" class="champ-mini-pill${buildSort === "avg_place" ? " is-active" : ""}" data-modal-build-sort="avg_place">Hạng TB</button>
+              <button type="button" class="champ-mini-pill${buildSort === "win_rate" ? " is-active" : ""}" data-modal-build-sort="win_rate">Top 1%</button>
+            </div>
+          </div>
+          ${buildsTableHtml}
+        </section>
+
+        <section class="champ-modal-section" aria-label="Xếp hạng từng trang bị theo Delta của ${escapeHtml(name)}">
+          <div class="champ-sec-head-row champ-sec-head-row--wrap">
+            <h4 class="champ-modal-sec-title">Xếp Hạng Trang Bị Lẻ theo Delta Δ (${filteredSingleItems.length})</h4>
+            <div class="champ-filter-pills">
+              <button type="button" class="champ-mini-pill${itemCatFilter === "all" ? " is-active" : ""}" data-modal-item-cat="all">Tất cả</button>
+              <button type="button" class="champ-mini-pill${itemCatFilter === "craftable" ? " is-active" : ""}" data-modal-item-cat="craftable">Đồ Lớn</button>
+              <button type="button" class="champ-mini-pill${itemCatFilter === "artifact" ? " is-active" : ""}" data-modal-item-cat="artifact">Tạo Tác</button>
+              <button type="button" class="champ-mini-pill${itemCatFilter === "emblem" ? " is-active" : ""}" data-modal-item-cat="emblem">Ấn</button>
+              <button type="button" class="champ-mini-pill${itemCatFilter === "radiant" ? " is-active" : ""}" data-modal-item-cat="radiant">Ánh Sáng</button>
+            </div>
+          </div>
+          ${singleItemsTableHtml}
+        </section>
       `;
     } else {
       const hpArr = Array.isArray(st.hp_by_star) ? st.hp_by_star : [st.hp ?? "—", "—", "—"];
@@ -7914,6 +9039,12 @@
       `;
     }
 
+    const bannerStats = getUnitItemAnalytics(champ.id);
+    const bannerPlaceBadgeHtml =
+      bannerStats.avg_place > 0
+        ? `<span class="champ-role-pill champ-banner-place-pill" title="Hạng trung bình tổng của ${escapeHtml(name)} (${fmtGamesCompact(bannerStats.games)} trận)">Hạng TB <strong class="${placeToneClass(bannerStats.avg_place)}">${fmtPlaceStat(bannerStats.avg_place)}</strong></span>`
+        : "";
+
     dom.champModalBody.innerHTML = `
       <div class="champ-modal-banner ${costClass(champ.cost)}${isHeroMode ? " is-hero-mode" : ""}">
         <div class="champ-modal-banner-left">
@@ -7933,6 +9064,7 @@
               <span class="tt-cost ${costClass(champ.cost)}">${escapeHtml(champ.cost)} vàng</span>
               <span class="champ-role-pill${isHeroMode ? " is-hero-role" : ""}" title="${escapeHtml(manaHint)}">${escapeHtml(roleVi)}</span>
               ${renderDamagePillHtml(dmgType)}
+              ${bannerPlaceBadgeHtml}
               ${isHeroMode ? '<span class="champ-hero-active-pill">✦ Lõi Anh Hùng</span>' : ""}
               ${champ.is_unlockable ? '<span class="champ-role-pill">🔓 Tướng mở khóa</span>' : ""}
             </div>
@@ -7945,7 +9077,7 @@
         ${heroSwitchBarHtml}
 
         <div class="champ-tabs">
-          <div class="champ-tabs-group" role="tablist" aria-label="Chuyển tab Kỹ năng và Chỉ số">
+          <div class="champ-tabs-group" role="tablist" aria-label="Chuyển tab Kỹ năng, Trang bị & Tổ hợp và Chỉ số">
             <button
               type="button"
               class="champ-tab-btn${activeTab === "ability" ? " is-active" : ""}"
@@ -7954,6 +9086,15 @@
               aria-selected="${activeTab === "ability" ? "true" : "false"}"
             >
               Kỹ năng
+            </button>
+            <button
+              type="button"
+              class="champ-tab-btn${activeTab === "items" ? " is-active" : ""}"
+              role="tab"
+              data-modal-tab="items"
+              aria-selected="${activeTab === "items" ? "true" : "false"}"
+            >
+              Trang bị &amp; Tổ hợp${bannerStats.builds.length ? ` <span class="champ-tab-cnt">${bannerStats.builds.length}</span>` : ""}
             </button>
             <button
               type="button"
@@ -9535,6 +10676,7 @@
       )
       .join("");
 
+    ensureUnitStatsBundle();
     const compStarMap = computeCompStarLevelsClient(comp, "final");
     const coreEntries = Object.entries(comp.core_items || {});
     const coreItemsHtml = coreEntries.length
@@ -9546,12 +10688,28 @@
             const cIcons = getEntityIcons(champ, "champions", cid);
             const cStar = resolveUnitStarFromMap(compStarMap, cid, champ, 2);
             const cProf = kbData?.profileByChamp?.get(canonId) || null;
+            const uStats = getUnitItemAnalytics(canonId);
+            const uItemBase = uStats.item_avg_place ?? uStats.avg_place;
+            const uThreeBase = uStats.three_item_avg_place ?? uItemBase;
+            const canonItemIds = [];
+
             const itemsListHtml = (itemIds || [])
               .map((iid) => {
                 const it = resolveItem(iid);
                 const canonItemId = it?.id || iid;
+                canonItemIds.push(canonItemId);
                 const iName = it ? itemDisplayName(it) : iid;
                 const iIcons = getEntityIcons(it, "items", iid);
+                const stIt = uStats.itemsById.get(canonItemId);
+                const itemStatHtml =
+                  stIt && stIt.avg_place > 0
+                    ? `
+                      <span class="core-item-stat-group" title="Hạng TB ${fmtPlaceStat(stIt.avg_place)} · Delta ${fmtDeltaStat(stIt.delta)} so với chuẩn cầm đồ của ${escapeHtml(cName)} (${fmtPlaceStat(uItemBase)})${stIt.games > 0 ? ` · Top 4: ${stIt.top4_rate.toFixed(1)}% (${fmtGamesCompact(stIt.games)} trận)` : ""}">
+                        <span class="uist-pill uist-place ${placeToneClass(stIt.avg_place)}">${fmtPlaceStat(stIt.avg_place)}</span>
+                        <span class="uist-pill uist-delta ${deltaToneClass(stIt.delta)}">Δ ${fmtDeltaStat(stIt.delta)}</span>
+                      </span>
+                    `
+                    : "";
                 const recipesHtml = (it?.components || [])
                   .slice(0, 2)
                   .map((compRef) => {
@@ -9586,12 +10744,59 @@
                       draggable="false"
                       ${onlineAttrs(iIcons)}
                     >
-                    <span>${escapeHtml(iName)}</span>
+                    <span class="core-item-name">${escapeHtml(iName)}</span>
+                    ${itemStatHtml}
                     ${recipesHtml ? `<span class="core-item-recipes">${recipesHtml}</span>` : ""}
                   </div>
                 `;
               })
               .join("");
+
+            const exactCombo = findMatchingUnitBuild(uStats, canonItemIds);
+            const bestAltCombo =
+              !exactCombo && uStats.builds.length
+                ? [...uStats.builds].sort((a, b) => a.delta - b.delta || b.games - a.games)[0]
+                : null;
+            const comboAttr = canonItemIds.slice(0, 3).join(",");
+            const coreComboStripHtml = exactCombo
+              ? `
+                <div class="core-combo-strip">
+                  <div class="core-combo-left" title="Tổ hợp 3 trang bị này trên ${escapeHtml(cName)}: Hạng TB ${fmtPlaceStat(exactCombo.avg_place)}, Delta ${fmtDeltaStat(exactCombo.delta)} so với mốc 3 đồ (${fmtPlaceStat(uThreeBase)})">
+                    <span class="core-combo-lbl">Tổ hợp bộ này:</span>
+                    <span class="uist-pill uist-place ${placeToneClass(exactCombo.avg_place)}">${fmtPlaceStat(exactCombo.avg_place)}</span>
+                    <span class="uist-pill uist-delta ${deltaToneClass(exactCombo.delta)}">Δ ${fmtDeltaStat(exactCombo.delta)}</span>
+                    <span class="uist-meta-mini">T4 ${exactCombo.top4_rate.toFixed(0)}% · ${fmtGamesCompact(exactCombo.games)}</span>
+                  </div>
+                  <button type="button" class="core-combo-more-btn" data-open-champ-items="${escapeHtml(canonId)}" data-combo-items="${escapeHtml(comboAttr)}">Tổ hợp khác →</button>
+                </div>
+              `
+              : bestAltCombo
+                ? `
+                  <div class="core-combo-strip">
+                    <div class="core-combo-left" title="Tổ hợp 3 đồ có Delta tốt nhất của ${escapeHtml(cName)} (mốc 3 đồ ${fmtPlaceStat(uThreeBase)})">
+                      <span class="core-combo-lbl">Tổ hợp Δ mạnh:</span>
+                      <span class="core-combo-mini-icons">${bestAltCombo.items
+                        .map((iid) => {
+                          const it = resolveItem(iid);
+                          const iName = it ? itemDisplayName(it) : iid;
+                          const iIcons = getEntityIcons(it, "items", iid);
+                          return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it?.id || iid)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
+                        })
+                        .join("")}</span>
+                      <span class="uist-pill uist-place ${placeToneClass(bestAltCombo.avg_place)}">${fmtPlaceStat(bestAltCombo.avg_place)}</span>
+                      <span class="uist-pill uist-delta ${deltaToneClass(bestAltCombo.delta)}">Δ ${fmtDeltaStat(bestAltCombo.delta)}</span>
+                    </div>
+                    <button type="button" class="core-combo-more-btn" data-open-champ-items="${escapeHtml(canonId)}" data-combo-items="${escapeHtml(comboAttr)}">Đo bộ này →</button>
+                  </div>
+                `
+                : canonItemIds.length >= 2
+                  ? `
+                    <div class="core-combo-strip">
+                      <span class="core-combo-lbl">Đo Hạng TB &amp; Delta tổ hợp</span>
+                      <button type="button" class="core-combo-more-btn" data-open-champ-items="${escapeHtml(canonId)}" data-combo-items="${escapeHtml(comboAttr)}">Kiểm tra tổ hợp →</button>
+                    </div>
+                  `
+                  : "";
 
             const headTagHtml = cProf?.hexHint
               ? `<span class="kb-hex-badge" title="Xếp ô: ${escapeHtml(cProf.hexHint)}">${escapeHtml(cProf.shortHexBadge || cProf.hexHint)}</span>`
@@ -9639,6 +10844,7 @@
                   ${headTagHtml}
                 </button>
                 <div class="core-item-list">${itemsListHtml || '<span class="panel-meta">Linh hoạt</span>'}</div>
+                ${coreComboStripHtml}
                 ${inlineAvoidHtml}
               </div>
             `;
@@ -20243,7 +21449,81 @@
       }
       const tabBtn = e.target.closest("[data-modal-tab]");
       if (tabBtn) {
-        state.champModal.tab = tabBtn.dataset.modalTab === "stats" ? "stats" : "ability";
+        const nextTab = tabBtn.dataset.modalTab;
+        state.champModal.tab = nextTab === "stats" ? "stats" : nextTab === "items" ? "items" : "ability";
+        if (state.champModal.tab === "items" && state.champModal.champId) {
+          ensureUnitItemDetail(state.champModal.champId);
+        }
+        renderChampionModal();
+        return;
+      }
+      const jumpExpBtn = e.target.closest("[data-modal-jump-explorer]");
+      if (jumpExpBtn) {
+        const targetRoute = jumpExpBtn.dataset.modalJumpExplorer;
+        if (targetRoute) {
+          closeChampionModal();
+          navigateTo(targetRoute);
+        }
+        return;
+      }
+      const loadBuildBtn = e.target.closest("[data-combo-load-build]");
+      if (loadBuildBtn && state.champModal.champId) {
+        const items = String(loadBuildBtn.dataset.comboLoadBuild || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 3);
+        state.champModal.tab = "items";
+        state.champModal.comboSlots = items;
+        runChampComboCheck(state.champModal.champId, items);
+        return;
+      }
+      const addComboBtn = e.target.closest("[data-combo-add]");
+      if (addComboBtn && state.champModal.champId) {
+        const iid = addComboBtn.dataset.comboAdd;
+        if (iid) {
+          const cur = Array.isArray(state.champModal.comboSlots) ? [...state.champModal.comboSlots] : [];
+          if (cur.length >= 3) {
+            cur.shift();
+          }
+          cur.push(iid);
+          state.champModal.comboSlots = cur;
+          runChampComboCheck(state.champModal.champId, cur);
+        }
+        return;
+      }
+      const remComboBtn = e.target.closest("[data-combo-remove]");
+      if (remComboBtn && state.champModal.champId) {
+        const idx = Number(remComboBtn.dataset.comboRemove);
+        const cur = Array.isArray(state.champModal.comboSlots) ? [...state.champModal.comboSlots] : [];
+        if (Number.isInteger(idx) && idx >= 0 && idx < cur.length) {
+          cur.splice(idx, 1);
+          state.champModal.comboSlots = cur;
+          runChampComboCheck(state.champModal.champId, cur);
+        }
+        return;
+      }
+      if (e.target.closest("[data-combo-clear]")) {
+        state.champModal.comboSlots = [];
+        state.champModal.comboResult = null;
+        renderChampionModal();
+        return;
+      }
+      const bfBtn = e.target.closest("[data-modal-build-filter]");
+      if (bfBtn) {
+        state.champModal.buildFilter = bfBtn.dataset.modalBuildFilter || "all";
+        renderChampionModal();
+        return;
+      }
+      const bsBtn = e.target.closest("[data-modal-build-sort]");
+      if (bsBtn) {
+        state.champModal.buildSort = bsBtn.dataset.modalBuildSort || "delta";
+        renderChampionModal();
+        return;
+      }
+      const icBtn = e.target.closest("[data-modal-item-cat]");
+      if (icBtn) {
+        state.champModal.itemCatFilter = icBtn.dataset.modalItemCat || "all";
         renderChampionModal();
       }
     });
@@ -20412,6 +21692,20 @@
     if (augTrigger) {
       e.preventDefault();
       openAugmentModal(augTrigger.dataset.openAugmentModal, augTrigger);
+      return;
+    }
+
+    const itemsTabTrigger = e.target.closest("[data-open-champ-items]");
+    if (itemsTabTrigger) {
+      e.preventDefault();
+      e.stopPropagation();
+      const cid = itemsTabTrigger.dataset.openChampItems;
+      const comboRaw = itemsTabTrigger.dataset.comboItems || "";
+      const comboItems = comboRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      openChampionModal(cid, itemsTabTrigger, { tab: "items", comboItems });
       return;
     }
 
@@ -28200,7 +29494,7 @@
     foldSearch: normalizeText,
     navigate: (path, opts) => navigateTo(path, opts),
     routeHref,
-    openChampionModal: (champId, triggerEl = null) => openChampionModal(champId, triggerEl),
+    openChampionModal: (champId, triggerEl = null, opts = null) => openChampionModal(champId, triggerEl, opts),
     openAugmentModal: (augRef, triggerEl = null) => openAugmentModal(augRef, triggerEl),
     showItemTooltip: (itemId, el) => showItemTooltip(itemId, el),
     hideItemTooltip: (immediate = true) => hideItemTooltip(immediate),
@@ -28242,5 +29536,6 @@
     );
   }
   loadInitialData();
+  window.setTimeout(() => ensureUnitStatsBundle(), 450);
   window.setTimeout(syncNavTabIndicator, 80);
 })();

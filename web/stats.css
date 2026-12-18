@@ -4415,4 +4415,67 @@ button.stats-member-bonus-item:focus-visible {
   font-weight: 700;
 }
 
-
+/* /units BiS Item Delta Tags & Drawer Multi-Item Combo Table */
+.stats-bis-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.stats-bis-delta {
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.stats-combo-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(15, 29, 52, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  white-space: nowrap;
+}
+.stats-drawer-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.stats-drawer-subhead .stats-drawer-heading {
+  margin: 0;
+}
+.stats-mini-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stats-mini-sort-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 29, 52, 0.72);
+  color: #CBD5E1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.stats-mini-sort-btn:hover {
+  border-color: rgba(245, 196, 81, 0.55);
+  color: #FEF3C7;
+}
+.stats-mini-sort-btn.is-active {
+  border-color: #F5C451;
+  background: rgba(200, 155, 60, 0.24);
+  color: #FEF3C7;
+}
+.stats-builds-table .stats-build-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}

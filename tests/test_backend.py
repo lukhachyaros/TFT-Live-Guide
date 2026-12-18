@@ -5485,6 +5485,41 @@ class StatsAndExplorerTests(unittest.TestCase):
         self.assertIn("Host Dock", index_html)
         self.assertIn("--state-file", index_html)
 
+    def test_unit_item_combo_deltas_and_clean_multi_item_builds(self) -> None:
+        # 1. Verify live GET /api/stats/units/{id} returns fair 1+/3-item baselines & multi-item build deltas
+        application = create_app()
+        with TestClient(application) as client:
+            r = client.get("/api/stats/units/DA_Jax19")
+            self.assertEqual(r.status_code, 200, r.text)
+            d = r.json()
+            self.assertEqual(d["mode"], "live")
+            self.assertIsNotNone(d["item_avg_place"])
+            self.assertIsNotNone(d["three_item_avg_place"])
+            self.assertGreaterEqual(len(d["items"]), 20)
+            self.assertGreaterEqual(len(d["builds"]), 8)
+            for b in d["builds"]:
+                self.assertGreaterEqual(len(b["items"]), 2, f"Expected multi-item build, got {b['items']}")
+                self.assertFalse(any("Component" in iid for iid in b["items"]), f"Component leaked into build: {b['items']}")
+                expected_base = d["three_item_avg_place"] if len(b["items"]) >= 3 else d["item_avg_place"]
+                self.assertAlmostEqual(b["delta"], round(b["avg_place"] - expected_base, 2), places=2)
+                self.assertIsNotNone(b["delta_overall"])
+
+        # 2. Verify exported web/data/stats_units.json has multi-item builds without single-component pollution
+        units_js = json.loads((ROOT / "web" / "data" / "stats_units.json").read_text(encoding="utf-8"))
+        with_three_base = 0
+        with_multi_builds = 0
+        for u in units_js["units"]:
+            if u.get("three_item_avg_place") is not None:
+                with_three_base += 1
+            builds = u.get("top_builds") or []
+            if builds:
+                with_multi_builds += 1
+                for b in builds:
+                    self.assertGreaterEqual(len(b["items"]), 2, f"{u['id']} leaked <2-item build: {b['items']}")
+                    self.assertFalse(any("Component" in iid for iid in b["items"]), f"{u['id']} leaked component build: {b['items']}")
+        self.assertGreaterEqual(with_three_base, 50)
+        self.assertGreaterEqual(with_multi_builds, 55)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

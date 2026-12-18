@@ -334,6 +334,252 @@ def _split_trait_key(raw_key: str) -> tuple[str, int]:
     return raw_key, 1
 
 
+def _select_diverse_unit_items(items_all: list[UnitTopItem], max_items: int = 18) -> list[UnitTopItem]:
+    """Select a diverse mix of craftable, artifact, emblem, and radiant items for a champion."""
+    if not items_all:
+        return []
+    by_games = sorted(items_all, key=lambda x: (-x.games, x.delta, x.item_id))
+    chosen: list[UnitTopItem] = []
+    seen: set[str] = set()
+
+    def _take(cat_set: set[str], limit: int, min_games: int = 1) -> None:
+        taken = 0
+        for row in by_games:
+            if taken >= limit or len(chosen) >= max_items:
+                break
+            if row.item_id in seen or row.category not in cat_set or row.games < min_games:
+                continue
+            seen.add(row.item_id)
+            chosen.append(row)
+            taken += 1
+
+    # Core craftables (top popular + best delta craftables)
+    _take({"craftable"}, min(8, max_items), min_games=10)
+    craft_by_delta = sorted(
+        (r for r in items_all if r.category == "craftable" and r.item_id not in seen and r.games >= 15),
+        key=lambda x: (x.delta, -x.games),
+    )
+    for row in craft_by_delta[:2]:
+        if len(chosen) >= max_items:
+            break
+        seen.add(row.item_id)
+        chosen.append(row)
+
+    # Top Ornn artifacts, Emblems, and Radiant/Support items
+    _take({"artifact"}, 4, min_games=5)
+    _take({"emblem"}, 2, min_games=5)
+    _take({"radiant", "support"}, 2, min_games=5)
+
+    # Fill any remaining capacity by popularity
+    for row in by_games:
+        if len(chosen) >= max_items:
+            break
+        if row.item_id not in seen:
+            seen.add(row.item_id)
+            chosen.append(row)
+    return chosen
+
+
+def _select_diverse_unit_builds(
+    builds_all: list[UnitTopBuild],
+    catalog: StaticCatalog | None = None,
+    max_builds: int = 10,
+) -> list[UnitTopBuild]:
+    """Pick multi-item builds balancing popular meta combos, best-delta craftables, and special Artifact/Radiant combos."""
+    if not builds_all:
+        return []
+    three = [b for b in builds_all if len(b.items) == 3]
+    two = [b for b in builds_all if len(b.items) == 2]
+    pool = three if len(three) >= 4 else (three + two if (three or two) else [])
+    if not pool:
+        return []
+
+    by_pop = sorted(pool, key=lambda b: (-b.games, b.delta))
+    max_g = by_pop[0].games if by_pop else 0
+    reliable_min = max(15, min(60, max_g // 25)) if max_g >= 150 else 10
+
+    def _is_pure_craftable(b: UnitTopBuild) -> bool:
+        if catalog is None:
+            return not any("Artifact" in iid or "Radiant" in iid or "Emblem" in iid for iid in b.items)
+        return all((catalog.items.get(iid) and catalog.items[iid].category == "craftable") for iid in b.items)
+
+    craft_pool = [b for b in pool if _is_pure_craftable(b)]
+    special_pool = [b for b in pool if not _is_pure_craftable(b)]
+
+    craft_by_delta = sorted(
+        (b for b in craft_pool if b.games >= reliable_min),
+        key=lambda b: (b.delta, b.avg_place, -b.games),
+    ) or sorted(craft_pool, key=lambda b: (b.delta, b.avg_place, -b.games))
+
+    special_by_delta = sorted(
+        (b for b in special_pool if b.games >= reliable_min),
+        key=lambda b: (b.delta, b.avg_place, -b.games),
+    ) or sorted(special_pool, key=lambda b: (b.delta, b.avg_place, -b.games))
+
+    chosen: list[UnitTopBuild] = []
+    seen_keys: set[tuple[str, ...]] = set()
+
+    def _add_from(src: list[UnitTopBuild], limit: int) -> None:
+        added = 0
+        for b in src:
+            if added >= limit or len(chosen) >= max_builds:
+                break
+            key = tuple(sorted(b.items))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            chosen.append(b)
+            added += 1
+
+    pop_quota = max(4, max_builds // 2)
+    craft_delta_quota = max(3, max_builds // 3)
+    special_quota = max(2, max_builds - pop_quota - craft_delta_quota)
+
+    _add_from(by_pop, pop_quota)
+    _add_from(craft_by_delta, craft_delta_quota)
+    _add_from(special_by_delta, special_quota)
+    _add_from(by_pop, max_builds)
+
+    return chosen
+
+
+def _parse_unit_detail_payload(
+    raw: dict[str, Any],
+    catalog: StaticCatalog,
+    fallback_avg: float = BASELINE_AVG,
+) -> dict[str, Any]:
+    """Parse MetaTFT unit_detail payload with fair 1+-item and 3-item baseline deltas."""
+    star_places: dict[str, list[int]] = defaultdict(lambda: [0] * 8)
+    total_places = [0] * 8
+    any_item_places = [0] * 8
+    three_item_places = [0] * 8
+
+    for entry in raw.get("levels") or []:
+        if not isinstance(entry, dict):
+            continue
+        lvl_items = entry.get("lvl_items")
+        places_raw = entry.get("places")
+        if not (isinstance(lvl_items, list) and lvl_items and isinstance(places_raw, list)):
+            continue
+        star_key = str(lvl_items[0]).strip()
+        item_cnt = _safe_int(lvl_items[1], 0) if len(lvl_items) >= 2 else 0
+        if star_key not in ("1", "2", "3", "4"):
+            continue
+        for idx in range(min(8, len(places_raw))):
+            cnt = _safe_int(places_raw[idx], 0)
+            star_places[star_key][idx] += cnt
+            total_places[idx] += cnt
+            if item_cnt >= 1:
+                any_item_places[idx] += cnt
+            if item_cnt >= 3:
+                three_item_places[idx] += cnt
+
+    total_games, overall_avg, overall_top4, overall_win, clean_places = _places_metrics(total_places)
+    if total_games <= 0:
+        overall_avg = fallback_avg
+
+    item_games_cnt, item_avg_calc, _, _, _ = _places_metrics(any_item_places)
+    three_games_cnt, three_avg_calc, _, _, _ = _places_metrics(three_item_places)
+    item_avg_place = item_avg_calc if item_games_cnt >= 20 else None
+    three_item_avg_place = three_avg_calc if three_games_cnt >= 20 else None
+
+    eff_item_base = item_avg_place if item_avg_place is not None else overall_avg
+    eff_three_base = three_item_avg_place if three_item_avg_place is not None else eff_item_base
+
+    levels_out: dict[str, UnitStarStat] = {}
+    for star_key in ("1", "2", "3", "4"):
+        if star_key not in star_places:
+            continue
+        g, avg_p, t4, wr, _ = _places_metrics(star_places[star_key])
+        if g <= 0:
+            continue
+        share = round(g / total_games * 100.0, 2) if total_games > 0 else 0.0
+        levels_out[star_key] = UnitStarStat(
+            games=g,
+            share=share,
+            rate=share,
+            avg_place=avg_p,
+            top4_rate=t4,
+            win_rate=wr,
+        )
+
+    items_all: list[UnitTopItem] = []
+    for row in raw.get("items") or []:
+        if not isinstance(row, dict):
+            continue
+        it = catalog.resolve_item(str(row.get("itemName") or ""))
+        if it is None or it.category == "component":
+            continue
+        g, avg_p, t4, wr, _ = _places_metrics(row.get("places"))
+        if g <= 0:
+            continue
+        items_all.append(
+            UnitTopItem(
+                item_id=it.id,
+                name=it.name,
+                category=it.category,
+                icon_url=it.icon_url,
+                online_icon_url=it.online_icon_url,
+                games=g,
+                avg_place=avg_p,
+                delta=round(avg_p - eff_item_base, 2),
+                delta_overall=round(avg_p - overall_avg, 2),
+                top4_rate=t4,
+                win_rate=wr,
+            )
+        )
+
+    builds_all: list[UnitTopBuild] = []
+    for row in raw.get("builds") or []:
+        if not isinstance(row, dict):
+            continue
+        b_raw = str(row.get("buildNames") or "").strip()
+        if not b_raw:
+            continue
+        i_ids: list[str] = []
+        has_component = False
+        for token in b_raw.split("|"):
+            it = catalog.resolve_item(token.strip())
+            if it is None:
+                continue
+            if it.category == "component":
+                has_component = True
+                break
+            i_ids.append(it.id)
+        if has_component or len(i_ids) < 2:
+            continue
+        g, avg_p, t4, wr, _ = _places_metrics(row.get("places"))
+        if g <= 0:
+            continue
+        build_base = eff_three_base if len(i_ids) >= 3 else eff_item_base
+        builds_all.append(
+            UnitTopBuild(
+                items=i_ids[:3],
+                item_names=[catalog.items[i].name for i in i_ids[:3] if i in catalog.items],
+                item_icons=[catalog.items[i].icon_url for i in i_ids[:3] if i in catalog.items],
+                games=g,
+                avg_place=avg_p,
+                delta=round(avg_p - build_base, 2),
+                delta_overall=round(avg_p - overall_avg, 2),
+                top4_rate=t4,
+                win_rate=wr,
+            )
+        )
+
+    return {
+        "games": total_games,
+        "avg_place": overall_avg,
+        "item_avg_place": item_avg_place,
+        "three_item_avg_place": three_item_avg_place,
+        "top4_rate": overall_top4,
+        "win_rate": overall_win,
+        "places": clean_places,
+        "levels": levels_out,
+        "items_all": items_all,
+        "builds_all": builds_all,
+    }
+
+
 @dataclass
 class StatsBundleData:
     """In-memory aggregate of all 4 statistical datasets for one (rank, days) cohort."""
@@ -552,6 +798,7 @@ class StatsEngine:
             ("permit_filter_adjustment", "true"),
         ]
 
+        mt_unit_details: dict[str, dict[str, Any]] = {}
         async with self._make_client() as client:
             results = await asyncio.gather(
                 client.get_json(f"{METATFT_STAT_BASE}/units", params=params),
@@ -565,25 +812,48 @@ class StatsEngine:
                 return_exceptions=True,
             )
 
-        (
-            stat_units_raw,
-            stat_items_raw,
-            stat_traits_raw,
-            exp_ui_raw,
-            exp_ub_raw,
-            exp_lv_raw,
-            exp_ut_raw,
-            tt_html,
-        ) = results
+            (
+                stat_units_raw,
+                stat_items_raw,
+                stat_traits_raw,
+                exp_ui_raw,
+                exp_ub_raw,
+                exp_lv_raw,
+                exp_ut_raw,
+                tt_html,
+            ) = results
 
-        mt_units_ok = isinstance(stat_units_raw, dict) and _is_set19_metatft(stat_units_raw) and bool(stat_units_raw.get("results"))
-        mt_items_ok = isinstance(stat_items_raw, dict) and _is_set19_metatft(stat_items_raw) and bool(stat_items_raw.get("results"))
-        mt_traits_ok = isinstance(stat_traits_raw, dict) and _is_set19_metatft(stat_traits_raw) and bool(stat_traits_raw.get("results"))
-        tt_data = _parse_tactics_tools_units_html(tt_html) if isinstance(tt_html, str) else {}
+            mt_units_ok = isinstance(stat_units_raw, dict) and _is_set19_metatft(stat_units_raw) and bool(stat_units_raw.get("results"))
+            mt_items_ok = isinstance(stat_items_raw, dict) and _is_set19_metatft(stat_items_raw) and bool(stat_items_raw.get("results"))
+            mt_traits_ok = isinstance(stat_traits_raw, dict) and _is_set19_metatft(stat_traits_raw) and bool(stat_traits_raw.get("results"))
+            tt_data = _parse_tactics_tools_units_html(tt_html) if isinstance(tt_html, str) else {}
 
-        if not (mt_units_ok or mt_items_ok or mt_traits_ok or tt_data):
-            errs = [str(r) for r in results if isinstance(r, Exception)]
-            raise RuntimeError(f"All upstream stats endpoints unavailable: {'; '.join(errs[:3])}")
+            if not (mt_units_ok or mt_items_ok or mt_traits_ok or tt_data):
+                errs = [str(r) for r in results if isinstance(r, Exception)]
+                raise RuntimeError(f"All upstream stats endpoints unavailable: {'; '.join(errs[:3])}")
+
+            if mt_units_ok:
+                sem = asyncio.Semaphore(12)
+
+                async def _fetch_one_detail(unit_id: str) -> tuple[str, dict[str, Any] | None]:
+                    async with sem:
+                        try:
+                            raw_d = await client.get_json(
+                                f"{METATFT_STAT_BASE}/unit_detail",
+                                params=[("unit", unit_id), *params],
+                            )
+                            if isinstance(raw_d, dict) and _is_set19_metatft(raw_d):
+                                return unit_id, raw_d
+                        except Exception:
+                            return unit_id, None
+                        return unit_id, None
+
+                detail_pairs = await asyncio.gather(
+                    *(_fetch_one_detail(cid) for cid in catalog.champions.keys())
+                )
+                for cid, raw_d in detail_pairs:
+                    if raw_d is not None:
+                        mt_unit_details[cid] = raw_d
 
         patch = (
             _extract_metatft_patch(stat_units_raw if mt_units_ok else None)
@@ -819,9 +1089,19 @@ class StatsEngine:
             play_pct = round((games / denom) * 100.0, 2) if has_stats and denom > 0 else 0.0
             delta = round(avg_place - BASELINE_AVG, 2) if has_stats else 0.0
 
-            star_stats: dict[str, UnitStarStat] = {}
+            detail_parsed = (
+                _parse_unit_detail_payload(mt_unit_details[ch.id], catalog, fallback_avg=avg_place)
+                if ch.id in mt_unit_details
+                else None
+            )
+            item_avg_place = detail_parsed["item_avg_place"] if detail_parsed else None
+            three_item_avg_place = detail_parsed["three_item_avg_place"] if detail_parsed else None
+            eff_item_base = item_avg_place if item_avg_place is not None else avg_place
+            eff_three_base = three_item_avg_place if three_item_avg_place is not None else eff_item_base
+
+            star_stats: dict[str, UnitStarStat] = dict(detail_parsed["levels"]) if detail_parsed else {}
             u_tt = tt_units.get(ch.id)
-            if u_tt:
+            if u_tt and "3" not in star_stats:
                 s3_games = _safe_int(u_tt.get("starCount"), 0)
                 tt_cnt = max(_safe_int(u_tt.get("count"), 0), 1)
                 if s3_games > 0:
@@ -835,25 +1115,36 @@ class StatsEngine:
                         win_rate=round(_safe_float(u_tt.get("starWon"), win_rate), 2),
                     )
 
-            # Top items for this unit (MetaTFT unit_items -> Tactics.tools topItems -> comps core_items)
+            # Top items for this unit (unit_detail diverse mix -> Explorer unit_items -> Tactics.tools -> comps)
             top_items: list[UnitTopItem] = []
             seen_iids: set[str] = set()
+            if detail_parsed and detail_parsed["items_all"]:
+                for row_it in _select_diverse_unit_items(detail_parsed["items_all"], max_items=18):
+                    seen_iids.add(row_it.item_id)
+                    top_items.append(row_it)
+
             mt_ui_list = sorted(
                 ui_by_unit.get(ch.id, []),
                 key=lambda r: (-r["games"], r["delta"]),
             )
-            for rec in mt_ui_list[:6]:
+            for rec in mt_ui_list:
+                if len(top_items) >= 18:
+                    break
                 it = catalog.items[rec["item_id"]]
+                if it.id in seen_iids or it.category == "component":
+                    continue
                 seen_iids.add(it.id)
                 top_items.append(
                     UnitTopItem(
                         item_id=it.id,
                         name=it.name,
+                        category=it.category,
                         icon_url=it.icon_url,
                         online_icon_url=it.online_icon_url,
                         games=rec["games"],
                         avg_place=rec["avg_place"],
-                        delta=rec["delta"],
+                        delta=round(rec["avg_place"] - eff_item_base, 2),
+                        delta_overall=round(rec["avg_place"] - avg_place, 2),
                         top4_rate=rec["top4_rate"],
                         win_rate=rec["win_rate"],
                     )
@@ -862,7 +1153,7 @@ class StatsEngine:
             if u_tt and len(top_items) < 6:
                 for raw_iid in u_tt.get("topItems") or []:
                     it = catalog.resolve_item(str(raw_iid))
-                    if it is None or it.id in seen_iids:
+                    if it is None or it.id in seen_iids or it.category == "component":
                         continue
                     seen_iids.add(it.id)
                     it_delta = tt_pair_delta.get((ch.id, it.id), 0.0)
@@ -871,11 +1162,13 @@ class StatsEngine:
                         UnitTopItem(
                             item_id=it.id,
                             name=it.name,
+                            category=it.category,
                             icon_url=it.icon_url,
                             online_icon_url=it.online_icon_url,
                             games=0,
                             avg_place=est_avg,
                             delta=it_delta,
+                            delta_overall=it_delta,
                             top4_rate=top4_rate,
                             win_rate=win_rate,
                         )
@@ -888,16 +1181,20 @@ class StatsEngine:
                     if iid in seen_iids:
                         continue
                     it = catalog.items[iid]
+                    if it.category == "component":
+                        continue
                     seen_iids.add(iid)
                     top_items.append(
                         UnitTopItem(
                             item_id=it.id,
                             name=it.name,
+                            category=it.category,
                             icon_url=it.icon_url,
                             online_icon_url=it.online_icon_url,
                             games=0,
                             avg_place=avg_place,
                             delta=0.0,
+                            delta_overall=0.0,
                             top4_rate=top4_rate,
                             win_rate=win_rate,
                         )
@@ -905,27 +1202,40 @@ class StatsEngine:
                     if len(top_items) >= 3:
                         break
 
-            # Top 3-item builds for this unit
-            builds_raw = ub_by_unit.get(ch.id, [])
-            three_item_builds = [b for b in builds_raw if len(b["items"]) == 3]
-            chosen_builds = sorted(
-                three_item_builds if three_item_builds else builds_raw,
-                key=lambda b: (-b["games"], b["delta"]),
-            )[:4]
-            top_builds: list[UnitTopBuild] = []
-            for b in chosen_builds:
-                top_builds.append(
+            # Top multi-item builds (3-item prioritized, strictly >=2 completed items, never single components)
+            builds_candidates: list[UnitTopBuild] = []
+            seen_build_keys: set[tuple[str, ...]] = set()
+            if detail_parsed and detail_parsed["builds_all"]:
+                for b in detail_parsed["builds_all"]:
+                    bkey = tuple(sorted(b.items))
+                    if bkey not in seen_build_keys:
+                        seen_build_keys.add(bkey)
+                        builds_candidates.append(b)
+
+            for b in ub_by_unit.get(ch.id, []):
+                b_items = [i for i in b["items"] if i in catalog.items and catalog.items[i].category != "component"]
+                if len(b_items) < 2 or len(b_items) != len(b["items"]):
+                    continue
+                bkey = tuple(sorted(b_items))
+                if bkey in seen_build_keys:
+                    continue
+                seen_build_keys.add(bkey)
+                b_base = eff_three_base if len(b_items) >= 3 else eff_item_base
+                builds_candidates.append(
                     UnitTopBuild(
-                        items=b["items"],
-                        item_names=[catalog.items[i].name for i in b["items"] if i in catalog.items],
-                        item_icons=[catalog.items[i].icon_url for i in b["items"] if i in catalog.items],
+                        items=b_items[:3],
+                        item_names=[catalog.items[i].name for i in b_items[:3]],
+                        item_icons=[catalog.items[i].icon_url for i in b_items[:3]],
                         games=b["games"],
                         avg_place=b["avg_place"],
-                        delta=b["delta"],
+                        delta=round(b["avg_place"] - b_base, 2),
+                        delta_overall=round(b["avg_place"] - avg_place, 2),
                         top4_rate=b["top4_rate"],
                         win_rate=b["win_rate"],
                     )
                 )
+
+            top_builds = _select_diverse_unit_builds(builds_candidates, catalog=catalog, max_builds=10)
 
             # Best co-occurring pairs from comps
             best_pairs: list[UnitBestPair] = []
@@ -985,6 +1295,8 @@ class StatsEngine:
                     pick_rate=pick_rate,
                     play_pct=play_pct,
                     avg_place=avg_place,
+                    item_avg_place=item_avg_place,
+                    three_item_avg_place=three_item_avg_place,
                     delta=delta,
                     top4_rate=top4_rate,
                     win_rate=win_rate,
@@ -1866,102 +2178,16 @@ class StatsEngine:
                 raise RuntimeError("Invalid unit_detail payload")
 
             patch = _extract_metatft_patch(raw, catalog.patch or "19.2")
+            parsed = _parse_unit_detail_payload(raw, catalog, fallback_avg=BASELINE_AVG)
 
-            # Aggregate 1★/2★/3★ (+ 4★ if present) from levels[].lvl_items = [star, item_count]
-            star_places: dict[str, list[int]] = defaultdict(lambda: [0] * 8)
-            total_places = [0] * 8
-            for entry in raw.get("levels") or []:
-                if not isinstance(entry, dict):
-                    continue
-                lvl_items = entry.get("lvl_items")
-                places_raw = entry.get("places")
-                if not (isinstance(lvl_items, list) and lvl_items and isinstance(places_raw, list)):
-                    continue
-                star_key = str(lvl_items[0]).strip()
-                if star_key not in ("1", "2", "3", "4"):
-                    continue
-                for idx in range(min(8, len(places_raw))):
-                    cnt = _safe_int(places_raw[idx], 0)
-                    star_places[star_key][idx] += cnt
-                    total_places[idx] += cnt
-
-            total_games, overall_avg, overall_top4, overall_win, clean_places = _places_metrics(total_places)
-            levels_out: dict[str, UnitStarStat] = {}
-            for star_key in ("1", "2", "3", "4"):
-                if star_key not in star_places:
-                    continue
-                g, avg_p, t4, wr, _ = _places_metrics(star_places[star_key])
-                if g <= 0:
-                    continue
-                share = round(g / total_games * 100.0, 2) if total_games > 0 else 0.0
-                levels_out[star_key] = UnitStarStat(
-                    games=g,
-                    share=share,
-                    rate=share,
-                    avg_place=avg_p,
-                    top4_rate=t4,
-                    win_rate=wr,
-                )
-
-            # Top 30 items with exact delta vs unit overall avg_place
-            items_out: list[UnitTopItem] = []
-            for row in raw.get("items") or []:
-                if not isinstance(row, dict):
-                    continue
-                it = catalog.resolve_item(str(row.get("itemName") or ""))
-                if it is None:
-                    continue
-                g, avg_p, t4, wr, _ = _places_metrics(row.get("places"))
-                if g <= 0:
-                    continue
-                items_out.append(
-                    UnitTopItem(
-                        item_id=it.id,
-                        name=it.name,
-                        icon_url=it.icon_url,
-                        online_icon_url=it.online_icon_url,
-                        games=g,
-                        avg_place=avg_p,
-                        delta=round(avg_p - overall_avg, 2),
-                        top4_rate=t4,
-                        win_rate=wr,
-                    )
-                )
-            items_out.sort(key=lambda x: (-x.games, x.delta))
-            items_out = items_out[:30]
-
-            # Top 12 3-item builds (fall back to any builds if fewer than 12)
-            builds_all: list[UnitTopBuild] = []
-            for row in raw.get("builds") or []:
-                if not isinstance(row, dict):
-                    continue
-                b_raw = str(row.get("buildNames") or "").strip()
-                if not b_raw:
-                    continue
-                i_ids = []
-                for token in b_raw.split("|"):
-                    it = catalog.resolve_item(token.strip())
-                    if it is not None:
-                        i_ids.append(it.id)
-                if not i_ids:
-                    continue
-                g, avg_p, t4, wr, _ = _places_metrics(row.get("places"))
-                if g <= 0:
-                    continue
-                builds_all.append(
-                    UnitTopBuild(
-                        items=i_ids[:3],
-                        item_names=[catalog.items[i].name for i in i_ids[:3] if i in catalog.items],
-                        item_icons=[catalog.items[i].icon_url for i in i_ids[:3] if i in catalog.items],
-                        games=g,
-                        avg_place=avg_p,
-                        delta=round(avg_p - overall_avg, 2),
-                        top4_rate=t4,
-                        win_rate=wr,
-                    )
-                )
-            three_builds = [b for b in builds_all if len(b.items) == 3]
-            builds_out = sorted(three_builds if three_builds else builds_all, key=lambda b: (-b.games, b.delta))[:12]
+            total_games = parsed["games"]
+            overall_avg = parsed["avg_place"]
+            overall_top4 = parsed["top4_rate"]
+            overall_win = parsed["win_rate"]
+            clean_places = parsed["places"]
+            levels_out = parsed["levels"]
+            items_out = sorted(parsed["items_all"], key=lambda x: (-x.games, x.delta))[:60]
+            builds_out = _select_diverse_unit_builds(parsed["builds_all"], catalog=catalog, max_builds=24)
 
             # 28 hex cells
             positions_out: list[UnitPositionCell] = []
@@ -1999,6 +2225,8 @@ class StatsEngine:
                 mode="live",
                 games=total_games,
                 avg_place=overall_avg,
+                item_avg_place=parsed["item_avg_place"],
+                three_item_avg_place=parsed["three_item_avg_place"],
                 top4_rate=overall_top4,
                 win_rate=overall_win,
                 places=clean_places,
@@ -2037,6 +2265,8 @@ class StatsEngine:
                 mode="fallback",
                 games=row.games,
                 avg_place=row.avg_place,
+                item_avg_place=row.item_avg_place,
+                three_item_avg_place=row.three_item_avg_place,
                 top4_rate=row.top4_rate,
                 win_rate=row.win_rate,
                 places=row.places,

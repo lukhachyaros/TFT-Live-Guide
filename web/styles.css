@@ -18465,6 +18465,721 @@ img[data-item-id]:hover {
   }
 }
 
+/* ==========================================================================
+   Champion Item Placement & Combo Delta Telemetry (Modal · Comp Core · Tooltip)
+   ========================================================================== */
+.uist-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.uist-place {
+  background: rgba(15, 29, 52, 0.85);
+  border-color: rgba(148, 163, 184, 0.24);
+}
+.uist-place--s { color: #FCD34D; border-color: rgba(252, 211, 77, 0.36); }
+.uist-place--a { color: #5EEAD4; border-color: rgba(94, 234, 212, 0.32); }
+.uist-place--b { color: #E2E8F0; }
+.uist-place--c { color: #FDBA74; border-color: rgba(253, 186, 116, 0.32); }
+.uist-place--d { color: #FDA4AF; border-color: rgba(253, 164, 175, 0.35); }
+
+.uist-delta--great {
+  color: #34D399;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.44);
+}
+.uist-delta--good {
+  color: #5EEAD4;
+  background: rgba(20, 184, 166, 0.14);
+  border-color: rgba(94, 234, 212, 0.34);
+}
+.uist-delta--flat {
+  color: #CBD5E1;
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.26);
+}
+.uist-delta--warn {
+  color: #FDBA74;
+  background: rgba(249, 115, 22, 0.16);
+  border-color: rgba(251, 146, 60, 0.38);
+}
+.uist-delta--bad {
+  color: #FDA4AF;
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.42);
+}
+.uist-delta--lg {
+  padding: 3px 9px;
+  font-size: 13px;
+}
+
+.uist-meta-mini {
+  font-size: 10.5px;
+  color: #94A3B8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Champion Modal Header & Tab Count */
+.champ-banner-place-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: rgba(94, 234, 212, 0.35);
+}
+.champ-tab-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7DD3FC;
+  font-size: 10.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Per-Item Telemetry on Champion Gear Cards */
+.champ-sec-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.champ-sec-head-row--wrap {
+  flex-wrap: wrap;
+}
+.champ-sec-head-row .champ-modal-sec-title {
+  margin: 0;
+}
+.champ-delta-legend {
+  font-size: 11px;
+  color: #94A3B8;
+  white-space: nowrap;
+}
+.champ-delta-legend strong {
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.champ-gear-telemetry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0 3px;
+}
+
+/* Top 3-Item Builds Showcase in Ability Tab */
+.champ-gear-group--builds {
+  border-color: rgba(56, 189, 248, 0.34);
+  background: linear-gradient(135deg, rgba(14, 31, 56, 0.88), rgba(10, 21, 39, 0.94));
+}
+.champ-gear-badge--builds {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7DD3FC;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+}
+.champ-gear-head--split {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.champ-gear-head-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.champ-builds-more-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(200, 155, 60, 0.55);
+  background: rgba(200, 155, 60, 0.15);
+  color: #FDE68A;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.champ-builds-more-btn:hover {
+  background: rgba(200, 155, 60, 0.28);
+  border-color: #F5C451;
+}
+
+.champ-builds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.champ-build-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(9, 20, 40, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.champ-build-row:hover {
+  border-color: rgba(200, 155, 60, 0.42);
+  background: rgba(15, 31, 58, 0.85);
+}
+.champ-build-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.champ-build-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.champ-build-icon {
+  border-radius: 5px;
+  border: 1px solid rgba(200, 155, 60, 0.45);
+  background: #091428;
+  object-fit: cover;
+  cursor: pointer;
+}
+.champ-build-names {
+  font-size: 12px;
+  font-weight: 600;
+  color: #E2E8F0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.champ-build-metrics {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.champ-build-act-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(30, 41, 59, 0.75);
+  color: #E2E8F0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.champ-build-act-btn:hover {
+  border-color: #F5C451;
+  color: #FEF3C7;
+  background: rgba(200, 155, 60, 0.22);
+}
+.champ-build-act-btn--exp {
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #7DD3FC;
+  background: rgba(14, 116, 144, 0.22);
+}
+.champ-build-act-btn--exp:hover {
+  border-color: #38BDF8;
+  color: #E0F2FE;
+  background: rgba(14, 116, 144, 0.38);
+}
+.champ-builds-loading {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 29, 52, 0.65);
+  border: 1px dashed rgba(148, 163, 184, 0.3);
+  color: #94A3B8;
+  font-size: 12px;
+}
+
+/* Modal Tab: Trang bị & Tổ hợp */
+.champ-items-baseline-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(14, 29, 54, 0.92), rgba(9, 20, 40, 0.96));
+  border: 1px solid rgba(200, 155, 60, 0.3);
+}
+.champ-baseline-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.champ-baseline-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(9, 18, 34, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.champ-baseline-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #94A3B8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.champ-baseline-kpi strong {
+  font-size: 17px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.champ-baseline-kpi small {
+  font-size: 10.5px;
+  color: #94A3B8;
+}
+.champ-delta-explain {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #CBD5E1;
+}
+.champ-delta-sep {
+  color: #64748B;
+}
+
+/* Interactive Combo Checker */
+.champ-combo-lab {
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: linear-gradient(180deg, rgba(13, 28, 52, 0.85), rgba(9, 19, 36, 0.92));
+}
+.champ-combo-slots-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.champ-combo-slot {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 18, 34, 0.85);
+  border: 1.5px dashed rgba(148, 163, 184, 0.4);
+  color: #94A3B8;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 0;
+}
+.champ-combo-slot.is-filled {
+  border-style: solid;
+  border-color: rgba(245, 196, 81, 0.72);
+  cursor: pointer;
+  overflow: visible;
+}
+.champ-combo-slot.is-filled img {
+  border-radius: 6px;
+  object-fit: cover;
+}
+.champ-combo-slot-x {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: #E11D48;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.champ-combo-empty-hint,
+.champ-combo-loading {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(9, 18, 34, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  font-size: 12px;
+  color: #CBD5E1;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.champ-combo-result-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(9, 18, 34, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  margin-bottom: 10px;
+}
+.champ-combo-res-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.champ-combo-res-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.champ-combo-res-stat > span {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94A3B8;
+  text-transform: uppercase;
+}
+.champ-combo-res-stat > strong {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #F1F5F9;
+}
+
+.champ-combo-next {
+  margin-bottom: 10px;
+}
+.champ-combo-next-lbl {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #93C5FD;
+  margin-bottom: 6px;
+}
+.champ-combo-next-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.champ-combo-next-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 4px 5px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 29, 52, 0.85);
+  color: #E2E8F0;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.champ-combo-next-chip:hover {
+  border-color: #38BDF8;
+  background: rgba(14, 116, 144, 0.28);
+}
+.champ-combo-next-chip img {
+  border-radius: 4px;
+  object-fit: cover;
+}
+.champ-combo-next-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-combo-tray {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 6px;
+}
+.champ-combo-pick {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(11, 22, 42, 0.84);
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+.champ-combo-pick:hover {
+  border-color: #F5C451;
+  transform: translateY(-1px);
+}
+.champ-combo-pick.is-picked {
+  border-color: #38BDF8;
+  background: rgba(14, 116, 144, 0.25);
+}
+.champ-combo-pick img {
+  border-radius: 4px;
+  object-fit: cover;
+}
+.champ-combo-pick-delta {
+  font-size: 9.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: transparent !important;
+  border: none !important;
+}
+.champ-combo-pick-cnt {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 900;
+  color: #FCD34D;
+}
+
+/* Filter & Sort Mini Pills + Tables */
+.champ-filter-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.champ-mini-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(15, 29, 52, 0.72);
+  color: #CBD5E1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.champ-mini-pill:hover {
+  border-color: rgba(245, 196, 81, 0.55);
+  color: #FEF3C7;
+}
+.champ-mini-pill.is-active {
+  border-color: #F5C451;
+  background: rgba(200, 155, 60, 0.24);
+  color: #FEF3C7;
+}
+.champ-pill-div {
+  width: 1px;
+  height: 14px;
+  background: rgba(148, 163, 184, 0.28);
+  margin: 0 2px;
+}
+
+.champ-delta-table-wrap {
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(9, 18, 34, 0.72);
+}
+.champ-delta-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.champ-delta-table thead th {
+  padding: 7px 8px;
+  text-align: left;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #94A3B8;
+  background: rgba(15, 29, 52, 0.9);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  white-space: nowrap;
+}
+.champ-delta-table tbody td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  color: #E2E8F0;
+  vertical-align: middle;
+}
+.champ-delta-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.champ-delta-table tbody tr:hover td {
+  background: rgba(30, 58, 102, 0.24);
+}
+.champ-dt-build-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 180px;
+}
+.champ-dt-build-names {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #E2E8F0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.champ-dt-item-cell {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: #F1F5F9;
+  cursor: pointer;
+}
+.uist-games-col {
+  color: #94A3B8 !important;
+  font-size: 11.5px;
+}
+.champ-dt-act-col {
+  white-space: nowrap;
+  text-align: right;
+}
+.champ-dt-act-col .champ-build-act-btn + .champ-build-act-btn {
+  margin-left: 4px;
+}
+
+/* Comp Detail Core Items Telemetry & Combo Strip */
+.core-item-name {
+  flex: 1 1 auto;
+  min-width: 90px;
+}
+.core-item-stat-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.core-combo-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(11, 24, 46, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.core-combo-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.core-combo-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93C5FD;
+}
+.core-combo-mini-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.core-combo-mini-icons img {
+  border-radius: 3px;
+  border: 1px solid rgba(200, 155, 60, 0.45);
+  object-fit: cover;
+}
+.core-combo-more-btn {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(200, 155, 60, 0.48);
+  background: rgba(200, 155, 60, 0.14);
+  color: #FDE68A;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.core-combo-more-btn:hover {
+  background: rgba(200, 155, 60, 0.28);
+  border-color: #F5C451;
+}
+
+/* Champion Tooltip BiS Delta Chips & Top Combo Row */
+.tooltip-bis-chips {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tooltip-bis-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.tooltip-bis-delta {
+  font-size: 9px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  background: transparent !important;
+  border: none !important;
+}
+.tooltip-combo-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.tooltip-combo-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.tooltip-combo-icons img {
+  border-radius: 3px;
+  border: 1px solid rgba(200, 155, 60, 0.42);
+  object-fit: cover;
+}
+
+@media (max-width: 720px) {
+  .champ-baseline-kpis {
+    grid-template-columns: 1fr;
+  }
+  .champ-build-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .champ-build-metrics {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aug-tier-prismatic .aug-modal-bevel {
     animation: none !important;

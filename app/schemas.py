@@ -1172,17 +1172,19 @@ class UnitTopItem(BaseModel):
 
     item_id: str
     name: str
+    category: str = ""
     icon_url: str = ""
     online_icon_url: str = ""
     games: int = 0
     avg_place: float = 4.5
     delta: float = 0.0
+    delta_overall: float | None = None
     top4_rate: float = 50.0
     win_rate: float = 12.5
 
 
 class UnitTopBuild(BaseModel):
-    """Top 3-item BiS build performance and delta on a specific champion."""
+    """Top multi-item BiS build performance and delta on a specific champion."""
 
     items: list[str] = Field(default_factory=list)
     item_names: list[str] = Field(default_factory=list)
@@ -1190,6 +1192,7 @@ class UnitTopBuild(BaseModel):
     games: int = 0
     avg_place: float = 4.5
     delta: float = 0.0
+    delta_overall: float | None = None
     top4_rate: float = 50.0
     win_rate: float = 12.5
 
@@ -1237,6 +1240,8 @@ class UnitStatRow(BaseModel):
     pick_rate: float = 0.0
     play_pct: float = 0.0
     avg_place: float = 4.5
+    item_avg_place: float | None = None
+    three_item_avg_place: float | None = None
     delta: float = 0.0
     top4_rate: float = 50.0
     win_rate: float = 12.5
@@ -1285,6 +1290,8 @@ class UnitDetailResponse(BaseModel):
     mode: Literal["live", "fallback"] = "live"
     games: int = 0
     avg_place: float = 4.5
+    item_avg_place: float | None = None
+    three_item_avg_place: float | None = None
     top4_rate: float = 50.0
     win_rate: float = 12.5
     places: list[int] = Field(default_factory=lambda: [0] * 8)
