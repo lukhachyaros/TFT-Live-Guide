@@ -696,6 +696,15 @@
     unlockTarget: "smeech",
     unlockLevel: 9,
     unlockEmblems: [],
+    unlockJazzMode: "any",
+    unlockGoal: "balanced",
+    unlockAnchorChampions: [],
+    unlockExcludeChampions: [],
+    unlockAvoidMetaComps: true,
+    unlockDiverseVariants: true,
+    unlockVariantSeed: 0,
+    unlockAnchorSearch: "",
+    unlockExcludeSearch: "",
     unlockCollabGroupId: null,
     unlockCustomCollabMode: false,
     unlockCustomCollabChamps: [],
@@ -772,6 +781,69 @@
     liveHostDraft: null,
   };
 
+  const unlocksStateFacade = {
+    get target() {
+      return state.unlockTarget;
+    },
+    set target(v) {
+      state.unlockTarget = v;
+    },
+    get level() {
+      return state.unlockLevel;
+    },
+    set level(v) {
+      state.unlockLevel = v;
+    },
+    get emblems() {
+      return state.unlockEmblems;
+    },
+    set emblems(v) {
+      state.unlockEmblems = Array.isArray(v) ? v : [];
+    },
+    get jazzMode() {
+      return state.unlockJazzMode;
+    },
+    set jazzMode(v) {
+      state.unlockJazzMode = v;
+    },
+    get goal() {
+      return state.unlockGoal;
+    },
+    set goal(v) {
+      state.unlockGoal = v;
+    },
+    get anchorChampions() {
+      return state.unlockAnchorChampions;
+    },
+    set anchorChampions(v) {
+      state.unlockAnchorChampions = Array.isArray(v) ? v : [];
+    },
+    get excludeChampions() {
+      return state.unlockExcludeChampions;
+    },
+    set excludeChampions(v) {
+      state.unlockExcludeChampions = Array.isArray(v) ? v : [];
+    },
+    get avoidMetaComps() {
+      return state.unlockAvoidMetaComps;
+    },
+    set avoidMetaComps(v) {
+      state.unlockAvoidMetaComps = Boolean(v);
+    },
+    get diverseVariants() {
+      return state.unlockDiverseVariants;
+    },
+    set diverseVariants(v) {
+      state.unlockDiverseVariants = Boolean(v);
+    },
+    get variantSeed() {
+      return state.unlockVariantSeed;
+    },
+    set variantSeed(v) {
+      state.unlockVariantSeed = Number(v) || 0;
+    },
+  };
+
   Object.defineProperties(state, {
     comps: {
       get() {
@@ -783,6 +855,13 @@
     kb: {
       get() {
         return state.knowledgeBase;
+      },
+      enumerable: true,
+      configurable: true,
+    },
+    unlocks: {
+      get() {
+        return unlocksStateFacade;
       },
       enumerable: true,
       configurable: true,
@@ -912,6 +991,19 @@
     customCollabSearch: document.getElementById("customCollabSearch"),
     customCollabSelectedChips: document.getElementById("customCollabSelectedChips"),
     customCollabChampGrid: document.getElementById("customCollabChampGrid"),
+    unlockSmeechControls: document.getElementById("unlockSmeechControls"),
+    unlockJazzPills: document.getElementById("unlockJazzPills"),
+    unlockJazzEmblemShortcut: document.getElementById("unlockJazzEmblemShortcut"),
+    unlockGoalPills: document.getElementById("unlockGoalPills"),
+    unlockAnchorSearch: document.getElementById("unlockAnchorSearch"),
+    unlockAnchorSuggest: document.getElementById("unlockAnchorSuggest"),
+    unlockAnchorChips: document.getElementById("unlockAnchorChips"),
+    unlockExcludeSearch: document.getElementById("unlockExcludeSearch"),
+    unlockExcludeSuggest: document.getElementById("unlockExcludeSuggest"),
+    unlockExcludeChips: document.getElementById("unlockExcludeChips"),
+    unlockAvoidMetaToggle: document.getElementById("unlockAvoidMetaToggle"),
+    unlockDiverseToggle: document.getElementById("unlockDiverseToggle"),
+    unlockShuffleBtn: document.getElementById("unlockShuffleBtn"),
     unlockLevelSelect: document.getElementById("unlockLevelSelect"),
     unlockLevelWrap: document.getElementById("unlockLevelWrap"),
     clearUnlockEmblemsBtn: document.getElementById("clearUnlockEmblemsBtn"),
@@ -17588,91 +17680,964 @@
   }
 
   // ==========================================================================
-  // Set 19 Special Champion Unlock & Collab Comp Planner (/unlocks)
+  // Set 19 Special Champion Unlock & Creative Smeech + Jazz Combinatorial Engine
   // ==========================================================================
-  function solveDynamicSmeechBoardClient(emblemTraitCounts, targetLevel = 9) {
-    const lvl = Math.max(9, Math.min(10, Number(targetLevel) || 9));
-    const chosen = [];
-    const chosenSet = new Set();
-    for (const seed of ["DA_Galio19", "DA_KSante19", "DA_Lucian19", "DA_Mel19"]) {
-      if (state.champById.has(seed) && !chosenSet.has(seed) && chosen.length < lvl) {
-        chosen.push(seed);
-        chosenSet.add(seed);
-      }
+  const SMEECH_JAZZ_MODES_CLIENT = new Set(["any", "none", "prefer", "jazz2", "jazz3", "jazz4"]);
+  const SMEECH_GOALS_CLIENT = new Set(["balanced", "cheap", "max_traits", "no_5cost_no_unlock"]);
+  const JAZZ_BASE_UNITS_CLIENT = ["DA_Lucian19", "DA_Bard19", "DA_Galio19"];
+
+  const SMEECH_CREATIVE_WEBS_CLIENT = [
+    {
+      id: "illbeats-edm",
+      label: "Illbeats · EDM · Dũng Sĩ",
+      traits: new Set(["DA_Illbeats19", "DA_EDM19", "DA_Juggernaut19", "DA_Swiftstriker19", "DA_Encore19"]),
+      preferredUnits: ["DA_Jax19", "DA_Illaoi19", "DA_Braum19", "DA_Yuumi19", "DA_Vi19", "DA_Draven19"],
+    },
+    {
+      id: "classical-renegade",
+      label: "Cổ Điển · Ngoại Đạo · Đồ Tể",
+      traits: new Set(["DA_Virtuosos19", "DA_Renegade19", "DA_Trickshot19", "DA_Mosher19", "DA_Bodyguard19"]),
+      preferredUnits: ["DA_Nasus19", "DA_Katarina19", "DA_Samira19", "DA_Jhin19", "DA_Draven19", "DA_RenataGlasc19", "DA_Vladimir19"],
+    },
+    {
+      id: "kda-prodigy",
+      label: "K/DA · Quản Lý · Phi Thường",
+      traits: new Set(["DA_KDA19", "DA_Manager19", "DA_Prodigy19", "DA_Encore19", "DA_Bodyguard19"]),
+      preferredUnits: ["DA_Neeko19", "DA_Leona19", "DA_Gragas19", "DA_Ekko19", "DA_Alune19", "DA_DrMundo19"],
+    },
+    {
+      id: "rock-pentakill",
+      label: "Rock · Pentakill · Biên Đạo",
+      traits: new Set(["DA_DemonVision19", "DA_Pentakill19", "DA_Choreographer19", "DA_Frontman19", "DA_Mosher19"]),
+      preferredUnits: ["DA_Swain19", "DA_Olaf19", "DA_Viego19", "DA_Sett19", "DA_Yone19", "DA_Karthus19"],
+    },
+    {
+      id: "td-hitmaker-gufeng",
+      label: "True Damage · Hitmaker · Cổ Phong",
+      traits: new Set(["DA_TrueDamage19", "DA_Hitmaker19", "DA_Heavenscale19", "DA_Bodyguard19", "DA_Prodigy19"]),
+      preferredUnits: ["DA_Ekko19", "DA_Xayah19", "DA_Senna19", "DA_KSante19", "DA_Lucian19", "DA_Janna19"],
+    },
+    {
+      id: "pure-optimum",
+      label: "Tổ Hợp Tối Ưu Đa Hệ",
+      traits: new Set(["DA_Heartsteel19", "DA_RnB19", "DA_Arcanist19", "DA_Swiftstriker19", "DA_Frontman19"]),
+      preferredUnits: ["DA_Ziggs19", "DA_Mel19", "DA_KSante19", "DA_Annie19", "DA_Jax19", "DA_Rell19"],
+    },
+  ];
+
+  function hashSmeechSeedClient(str, seed = 0) {
+    let h = (2166136261 ^ (Number(seed) || 0) * 2654435761) >>> 0;
+    const s = String(str || "");
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
     }
-    while (chosen.length < lvl) {
-      const rem = lvl - chosen.length;
-      const curNu = countActiveNonUniqueTraitsClient(chosen, emblemTraitCounts);
-      const curNuIds = new Set(curNu.map((t) => t.id));
-      const curTanks = chosen.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
-      const needTanks = Math.max(0, 3 - curTanks);
+    return h >>> 0;
+  }
 
-      const partial = new Map();
-      for (const cid of chosen) {
-        for (const tid of state.champById.get(cid)?.traits || []) {
-          partial.set(tid, (partial.get(tid) || 0) + 1);
-        }
-      }
-      for (const [tid, eCnt] of emblemTraitCounts.entries()) {
-        const nonN = chosen.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
-        partial.set(tid, (partial.get(tid) || 0) + Math.min(eCnt, nonN));
-      }
+  function formatJazzPctClient(val) {
+    const n = Number(val) || 0;
+    const rounded = Math.round(n * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  }
 
-      let bestCid = null;
-      let bestScore = -1e9;
-      for (const ch of state.champions) {
-        if (chosenSet.has(ch.id) || ch.cost >= 7) continue;
-        const ul = getUnlockRuleClient(ch.id);
-        if (ul && ul.is_hard_commit) continue;
-        if (!canAddUnitUnlockSafeClient(ch.id, chosen, emblemTraitCounts, lvl)) continue;
-
-        const candBoard = chosen.concat(ch.id);
-        const newNu = countActiveNonUniqueTraitsClient(candBoard, emblemTraitCounts);
-        const gained = newNu.length - curNu.length;
-
-        let progressPts = 0;
-        for (const tid of ch.traits || []) {
-          const tr = state.traitById.get(tid);
-          if (!tr || !isNonUniqueTraitClient(tr) || curNuIds.has(tid)) continue;
-          const minBp = Math.min(...(tr.breakpoints && tr.breakpoints.length ? tr.breakpoints : [2]));
-          const pCur = partial.get(tid) || 0;
-          if (pCur + 1 === minBp - 1) progressPts += 7;
-          else if (pCur === 0 && minBp === 2) progressPts += 3;
-        }
-        const isTank = isTrueTankClient(ch);
-        let tankBonus = 0;
-        if (rem <= needTanks) tankBonus = isTank ? 90 : -80;
-        else if (needTanks > 0 && isTank) tankBonus = 24;
-        const ulPen = ul && ul.commit_group !== "flex_universal" ? -6 : 0;
-        const costPts = { 1: 2, 2: 5, 3: 9, 4: 13, 5: 16 }[ch.cost] || 6;
-        const score = gained * 42 + progressPts + tankBonus + costPts + ulPen;
-        if (score > bestScore) {
-          bestScore = score;
-          bestCid = ch.id;
-        }
-      }
-      if (!bestCid) break;
-      chosen.push(bestCid);
-      chosenSet.add(bestCid);
+  function countTraitOnBoardClient(champIds, traitId, emblemTraitCounts = null) {
+    const uniqueIds = Array.from(new Set((champIds || []).filter((cid) => state.champById.has(cid))));
+    let nativeCnt = 0;
+    for (const cid of uniqueIds) {
+      if ((state.champById.get(cid)?.traits || []).includes(traitId)) nativeCnt += 1;
     }
-    const activeNu = countActiveNonUniqueTraitsClient(chosen, emblemTraitCounts);
-    if (activeNu.length < 9) return null;
-    let swapCands = chosen.filter(
-      (cid) => !(state.champById.get(cid)?.traits || []).includes("DA_Jazz19") && !isTrueTankClient(state.champById.get(cid))
-    );
-    if (!swapCands.length) {
-      swapCands = chosen.filter((cid) => !(state.champById.get(cid)?.traits || []).includes("DA_Jazz19"));
+    const eCnt = emblemTraitCounts ? emblemTraitCounts.get(traitId) || 0 : 0;
+    const effEmb = eCnt > 0 ? Math.min(eCnt, Math.max(0, uniqueIds.length - nativeCnt)) : 0;
+    return nativeCnt + effEmb;
+  }
+
+  function computeJazzBonusClient(nonUniqueCount, jazzCount) {
+    const count = Math.max(0, Number(jazzCount) || 0);
+    const nu = Math.max(0, Number(nonUniqueCount) || 0);
+    const tier = count >= 4 ? 4 : count === 3 ? 3 : count === 2 ? 2 : 0;
+    let teamPct = 0;
+    let jazzPct = 0;
+    let labelVi = "Không dùng Jazz — Nhánh sáng tạo thuần";
+    if (tier === 2) {
+      teamPct = Math.round(nu * 1.0 * 100) / 100;
+      jazzPct = teamPct;
+      labelVi = `2 Jazz × ${nu} Tộc/Hệ → Toàn đội +${formatJazzPctClient(teamPct)}% Máu & +${formatJazzPctClient(teamPct)}% KĐST`;
+    } else if (tier === 3) {
+      teamPct = Math.round(nu * 1.5 * 100) / 100;
+      jazzPct = teamPct;
+      labelVi = `3 Jazz × ${nu} Tộc/Hệ → Toàn đội +${formatJazzPctClient(teamPct)}% Máu & +${formatJazzPctClient(teamPct)}% KĐST`;
+    } else if (tier === 4) {
+      teamPct = Math.round(nu * 1.5 * 100) / 100;
+      jazzPct = Math.round(nu * 2.25 * 100) / 100;
+      labelVi = `4 Jazz × ${nu} Tộc/Hệ → Toàn đội +${formatJazzPctClient(teamPct)}% · Tướng Jazz (Smeech) +${formatJazzPctClient(jazzPct)}% Máu & KĐST`;
     }
-    swapCands.sort((a, b) => (state.champById.get(a)?.cost || 1) - (state.champById.get(b)?.cost || 1) || a.localeCompare(b));
-    const swapOut = swapCands[0] || chosen[chosen.length - 1];
-    const finalBoard = chosen.filter((cid) => cid !== swapOut).concat("DA_Smeech19");
     return {
-      unlock_board: chosen,
-      final_board: finalBoard,
-      swap_out: swapOut,
-      active_non_unique_traits: activeNu,
-      non_unique_count: activeNu.length,
+      count,
+      tier,
+      non_unique_count: nu,
+      team_hp_pct: teamPct,
+      team_amp_pct: teamPct,
+      jazz_hp_pct: jazzPct,
+      jazz_amp_pct: jazzPct,
+      label_vi: labelVi,
     };
+  }
+
+  function buildMetaCompSetsClient() {
+    const sets = [];
+    for (const comp of state.baseComps || []) {
+      const ids = (comp.champions || [])
+        .map((c) => resolveChamp(c)?.id || c)
+        .filter((cid) => state.champById.has(cid));
+      if (ids.length >= 5) sets.push(new Set(ids));
+    }
+    return sets;
+  }
+
+  function computeMetaOverlapMaxClient(champIds, metaCompSets) {
+    let best = 0;
+    for (const compSet of metaCompSets || []) {
+      let overlap = 0;
+      for (const cid of champIds || []) {
+        if (compSet.has(cid)) overlap += 1;
+      }
+      if (overlap > best) best = overlap;
+    }
+    return best;
+  }
+
+  function pickSmeechSwapClient(
+    unlockBoard,
+    emblemTraitCounts,
+    { jazzMode = "any", minTanks = 3, anchorSet = new Set(), targetLevel = 9 } = {}
+  ) {
+    const uniqueBoard = Array.from(new Set((unlockBoard || []).filter((cid) => state.champById.has(cid))));
+    if (!uniqueBoard.length) return { swapOut: null, finalBoard: ["DA_Smeech19"] };
+
+    const reqFinalJazz = jazzMode === "jazz4" ? 4 : jazzMode === "jazz3" ? 3 : jazzMode === "jazz2" ? 2 : 0;
+    const allowSet = new Set(["DA_Smeech19"]);
+    let bestSwap = uniqueBoard[uniqueBoard.length - 1];
+    let bestFinal = uniqueBoard.filter((c) => c !== bestSwap).concat("DA_Smeech19");
+    let bestScore = -1e9;
+
+    for (const candOut of uniqueBoard) {
+      const fBoard = uniqueBoard.filter((c) => c !== candOut).concat("DA_Smeech19");
+      const chOut = state.champById.get(candOut);
+      const nuFinal = countActiveNonUniqueTraitsClient(fBoard, emblemTraitCounts);
+      const fJazz = countTraitOnBoardClient(fBoard, "DA_Jazz19", emblemTraitCounts);
+      const fMosher = countTraitOnBoardClient(fBoard, "DA_Mosher19", emblemTraitCounts);
+      const fTanks = fBoard.filter((c) => isTrueTankClient(state.champById.get(c))).length;
+      const compat = checkBoardUnlockCompatibilityClient(fBoard, emblemTraitCounts, Math.max(9, targetLevel), {
+        allowTargets: allowSet,
+      });
+
+      let score = nuFinal.length * 28;
+      if (fJazz >= 4) score += 165;
+      else if (fJazz === 3) score += 95;
+      else if (fJazz === 2) score += 48;
+
+      if (reqFinalJazz > 0 && fJazz < reqFinalJazz) {
+        score -= (reqFinalJazz - fJazz) * 260;
+      }
+      if (fMosher >= 2) score += 36;
+      if (fTanks < minTanks) score -= (minTanks - fTanks) * 140;
+      if (anchorSet.has(candOut)) score -= 220;
+      if (!compat.valid) score -= 260;
+
+      // Prefer swapping out low-cost non-tank filler bridge units
+      const outCost = chOut?.cost || 1;
+      score += (6 - outCost) * 6;
+      if (!isTrueTankClient(chOut)) score += 14;
+      if (!(chOut?.traits || []).includes("DA_Jazz19")) score += 18;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestSwap = candOut;
+        bestFinal = fBoard;
+      }
+    }
+    return { swapOut: bestSwap, finalBoard: bestFinal };
+  }
+
+  function suggestSmeechBridgesClient(
+    unlockBoard,
+    emblemTraitCounts,
+    { excludeSet = new Set(), no5NoUnlock = false, forbidJazz = false } = {}
+  ) {
+    const board = Array.from(new Set((unlockBoard || []).filter((cid) => state.champById.has(cid))));
+    const boardSet = new Set(board);
+    const curNu = countActiveNonUniqueTraitsClient(board, emblemTraitCounts).length;
+    const scored = [];
+    for (const ch of state.champions) {
+      if (boardSet.has(ch.id) || excludeSet.has(ch.id) || ch.cost >= 7) continue;
+      const rule = getUnlockRuleClient(ch.id);
+      if (rule && rule.is_hard_commit) continue;
+      if (no5NoUnlock && (ch.cost >= 5 || rule)) continue;
+      if (forbidJazz && (ch.traits || []).includes("DA_Jazz19")) continue;
+      if (!canAddUnitUnlockSafeClient(ch.id, board, emblemTraitCounts, 9)) continue;
+      const nextNu = countActiveNonUniqueTraitsClient(board.concat(ch.id), emblemTraitCounts).length;
+      const gain = nextNu - curNu;
+      if (gain <= 0) continue;
+      const nuSlots = (ch.traits || []).filter((tid) => isNonUniqueTraitClient(state.traitById.get(tid))).length;
+      scored.push({
+        id: ch.id,
+        name: champDisplayName(ch),
+        cost: ch.cost,
+        gain,
+        score: gain * 20 + nuSlots * 5 + (isTrueTankClient(ch) ? 4 : 0) - ch.cost,
+      });
+    }
+    scored.sort((a, b) => b.score - a.score || a.cost - b.cost || a.name.localeCompare(b.name, "vi"));
+    return scored.slice(0, 3);
+  }
+
+  function deriveCreativeWebLabelClient(activeNuTraits, webDef, jazzTier) {
+    const picked = [];
+    const seen = new Set();
+    if (jazzTier >= 4) {
+      picked.push("Jazz 4");
+      seen.add("DA_Jazz19");
+    } else if (jazzTier >= 2) {
+      picked.push(`Jazz ${jazzTier}`);
+      seen.add("DA_Jazz19");
+    }
+    const ordered = (activeNuTraits || []).slice().sort((a, b) => {
+      const aWeb = webDef?.traits?.has(a.id) ? 1 : 0;
+      const bWeb = webDef?.traits?.has(b.id) ? 1 : 0;
+      if (bWeb !== aWeb) return bWeb - aWeb;
+      return (b.active_breakpoint || 0) - (a.active_breakpoint || 0) || b.count - a.count;
+    });
+    for (const t of ordered) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      picked.push(t.name);
+      if (picked.length >= 3) break;
+    }
+    return picked.length ? picked.join(" · ") : webDef?.label || "Sáng Tạo Đa Hệ";
+  }
+
+  function solveCreativeSmeechBoardsClient({
+    emblemTraitCounts = new Map(),
+    targetLevel = 9,
+    jazzMode = "any",
+    goal = "balanced",
+    anchorChampions = [],
+    excludeChampions = [],
+    avoidMetaComps = true,
+    diverseVariants = true,
+    maxPlans = 4,
+    variantSeed = 0,
+  } = {}) {
+    const lvl = Math.max(5, Math.min(10, Number(targetLevel) || 9));
+    const safeJazzMode = SMEECH_JAZZ_MODES_CLIENT.has(jazzMode) ? jazzMode : "any";
+    const safeGoal = SMEECH_GOALS_CLIENT.has(goal) ? goal : "balanced";
+    const limitPlans = Math.max(1, Math.min(6, Number(maxPlans) || 4));
+    const seedVal = Math.max(0, Math.min(999, Number(variantSeed) || 0));
+
+    const embMap = emblemTraitCounts instanceof Map ? emblemTraitCounts : new Map();
+    const jazzEmbCnt = embMap.get("DA_Jazz19") || 0;
+    const forbidJazzUnlock = safeJazzMode === "none";
+    const no5NoUnlock = safeGoal === "no_5cost_no_unlock";
+
+    // Clean anchors & bans (anchors take priority over bans)
+    const cleanAnchors = [];
+    const anchorSet = new Set();
+    for (const rawId of anchorChampions || []) {
+      const resolved = resolveChamp(rawId)?.id || rawId;
+      const ch = state.champById.get(resolved);
+      if (!ch || ch.cost >= 7 || anchorSet.has(resolved)) continue;
+      if (cleanAnchors.length >= Math.min(6, lvl)) break;
+      anchorSet.add(resolved);
+      cleanAnchors.push(resolved);
+    }
+    const excludeSet = new Set();
+    for (const rawId of excludeChampions || []) {
+      const resolved = resolveChamp(rawId)?.id || rawId;
+      if (state.champById.has(resolved) && !anchorSet.has(resolved)) excludeSet.add(resolved);
+    }
+
+    // Auto-include unit prerequisite if user anchored a unit-gated champ (e.g., Janna -> Xayah)
+    for (const aid of cleanAnchors.slice()) {
+      const rule = getUnlockRuleClient(aid);
+      const reqUnits = rule?.requires_any_units || [];
+      if (reqUnits.length && !reqUnits.some((u) => anchorSet.has(u))) {
+        const prereq = reqUnits.find((u) => state.champById.has(u) && !excludeSet.has(u));
+        if (prereq && cleanAnchors.length < lvl) {
+          anchorSet.add(prereq);
+          cleanAnchors.push(prereq);
+        }
+      }
+    }
+
+    // Build dense integer index of all Set 19 non-unique traits for ultra-fast beam search
+    const nuTraits = [];
+    const nuIndexById = new Map();
+    for (const tr of state.traits || []) {
+      if (!isNonUniqueTraitClient(tr)) continue;
+      const minBp = Math.min(...(tr.breakpoints && tr.breakpoints.length ? tr.breakpoints : [2]));
+      nuIndexById.set(tr.id, nuTraits.length);
+      nuTraits.push({
+        id: tr.id,
+        minBp,
+        embCnt: embMap.get(tr.id) || 0,
+      });
+    }
+    const T = nuTraits.length;
+    const jazzTraitIdx = nuIndexById.has("DA_Jazz19") ? nuIndexById.get("DA_Jazz19") : -1;
+    const mosherTraitIdx = nuIndexById.has("DA_Mosher19") ? nuIndexById.get("DA_Mosher19") : -1;
+
+    // Realistic shop-odds max unit cost by level
+    const maxUnitCost = lvl <= 6 ? 3 : lvl === 7 ? 4 : no5NoUnlock ? 4 : 5;
+    const minTanks =
+      lvl >= 9
+        ? safeGoal === "max_traits"
+          ? 2
+          : 3
+        : safeGoal === "max_traits"
+          ? 1
+          : 2;
+
+    // Required Jazz count on unlock_board
+    let reqUnlockJazz = 0;
+    if (safeJazzMode === "jazz2") reqUnlockJazz = 2;
+    else if (safeJazzMode === "jazz3") reqUnlockJazz = 3;
+    else if (safeJazzMode === "jazz4") reqUnlockJazz = jazzEmbCnt >= 1 ? 4 : 3;
+
+    const availBaseJazz = JAZZ_BASE_UNITS_CLIENT.filter((cid) => state.champById.has(cid) && !excludeSet.has(cid));
+    const maxPossibleJazzUnlock = availBaseJazz.length + Math.min(jazzEmbCnt, Math.max(0, lvl - availBaseJazz.length));
+    const effectiveReqUnlockJazz = Math.min(reqUnlockJazz, maxPossibleJazzUnlock);
+    const reqNativeJazz = Math.max(0, effectiveReqUnlockJazz - jazzEmbCnt);
+
+    // Build candidate pool
+    const candidates = [];
+    const candById = new Map();
+    for (const ch of state.champions || []) {
+      if (ch.cost >= 7) continue;
+      const isAnchored = anchorSet.has(ch.id);
+      if (!isAnchored) {
+        if (excludeSet.has(ch.id)) continue;
+        if (ch.cost > maxUnitCost) continue;
+        const rule = getUnlockRuleClient(ch.id);
+        if (rule && rule.is_hard_commit) continue;
+        if (no5NoUnlock && (ch.cost >= 5 || rule)) continue;
+        if (forbidJazzUnlock && (ch.traits || []).includes("DA_Jazz19")) continue;
+      }
+      const rule = getUnlockRuleClient(ch.id);
+      const nuIdxList = [];
+      for (const tid of ch.traits || []) {
+        const ti = nuIndexById.get(tid);
+        if (ti !== undefined) nuIdxList.push(ti);
+      }
+      const reqTraitsAny = [];
+      for (const pair of rule?.requires_traits_any || []) {
+        if (Array.isArray(pair) && pair.length >= 2) {
+          const ti = nuIndexById.get(pair[0]);
+          reqTraitsAny.push({ traitId: pair[0], ti, minCnt: Number(pair[1]) || 1 });
+        }
+      }
+      const entry = {
+        idx: candidates.length,
+        id: ch.id,
+        cost: ch.cost || 1,
+        isTank: isTrueTankClient(ch),
+        isCarry: isTrueCarryClient(ch),
+        isJazz: (ch.traits || []).includes("DA_Jazz19"),
+        isMosher: (ch.traits || []).includes("DA_Mosher19"),
+        isUnlock: Boolean(rule),
+        isFlexUnlock: Boolean(rule && rule.commit_group === "flex_universal"),
+        reqAnyUnits: rule?.requires_any_units || [],
+        reqTraitsAny,
+        reqOrMode: Boolean(rule?.requires_or_mode),
+        exclusiveWith: rule?.exclusive_with || [],
+        nuIdxList,
+        allTraits: ch.traits || [],
+      };
+      candidates.push(entry);
+      candById.set(ch.id, entry);
+    }
+
+    const metaCompSets = buildMetaCompSetsClient();
+    const metaCompArrs = metaCompSets.map((s) => s);
+
+    // Precompute initial fixed units (anchors + forced native Jazz if jazz3/jazz4)
+    const mandatoryBase = cleanAnchors.slice();
+    const mandatorySet = new Set(mandatoryBase);
+    if (reqNativeJazz >= 3) {
+      for (const jid of availBaseJazz) {
+        if (!mandatorySet.has(jid) && mandatoryBase.length < lvl) {
+          mandatorySet.add(jid);
+          mandatoryBase.push(jid);
+        }
+      }
+    }
+
+    const evalStateActiveNu = (countsArr, boardLen) => {
+      let active = 0;
+      for (let t = 0; t < T; t += 1) {
+        const native = countsArr[t];
+        const eCnt = nuTraits[t].embCnt;
+        const eff = eCnt > 0 ? Math.min(eCnt, Math.max(0, boardLen - native)) : 0;
+        if (native + eff >= nuTraits[t].minBp) active += 1;
+      }
+      return active;
+    };
+
+    const makeBeamState = (unitIdxList) => {
+      const counts = new Int8Array(T);
+      let tanks = 0;
+      let carries = 0;
+      let nativeJazz = 0;
+      let gold = 0;
+      const usedSet = new Set();
+      for (const ui of unitIdxList) {
+        usedSet.add(ui);
+        const c = candidates[ui];
+        if (!c) continue;
+        if (c.isTank) tanks += 1;
+        if (c.isCarry) carries += 1;
+        if (c.isJazz) nativeJazz += 1;
+        gold += c.cost;
+        for (let k = 0; k < c.nuIdxList.length; k += 1) {
+          counts[c.nuIdxList[k]] += 1;
+        }
+      }
+      const activeNu = evalStateActiveNu(counts, unitIdxList.length);
+      return {
+        units: unitIdxList,
+        usedSet,
+        counts,
+        tanks,
+        carries,
+        nativeJazz,
+        gold,
+        activeNu,
+        score: 0,
+      };
+    };
+
+    const scoreCandidateStep = (st, c, remAfter, web, webTraitIdxSet, candJitter) => {
+      const nextLen = st.units.length + 1;
+      let gainedNu = 0;
+      let progressPts = 0;
+      let webPts = 0;
+
+      for (let k = 0; k < c.nuIdxList.length; k += 1) {
+        const ti = c.nuIdxList[k];
+        const tr = nuTraits[ti];
+        const prevNat = st.counts[ti];
+        const prevEff = tr.embCnt > 0 ? Math.min(tr.embCnt, Math.max(0, st.units.length - prevNat)) : 0;
+        const wasActive = prevNat + prevEff >= tr.minBp;
+
+        const nextNat = prevNat + 1;
+        const nextEff = tr.embCnt > 0 ? Math.min(tr.embCnt, Math.max(0, nextLen - nextNat)) : 0;
+        const nowActive = nextNat + nextEff >= tr.minBp;
+
+        if (!wasActive && nowActive) {
+          gainedNu += 1;
+          if (webTraitIdxSet.has(ti)) webPts += 16;
+        } else if (!wasActive) {
+          const totalNext = nextNat + nextEff;
+          if (totalNext === tr.minBp - 1) progressPts += 9;
+          else if (prevNat === 0 && tr.minBp === 2) progressPts += 4;
+          if (webTraitIdxSet.has(ti)) webPts += 7;
+        } else if (ti === jazzTraitIdx && nextNat + nextEff <= 4) {
+          // Higher Jazz breakpoint bonus (2 -> 3 -> 4)
+          progressPts += safeJazzMode === "prefer" || reqUnlockJazz >= 3 ? 18 : 6;
+        } else if (ti === mosherTraitIdx && nextNat + nextEff === 2) {
+          progressPts += 6;
+        }
+      }
+
+      // Check if an emblem on a trait NOT owned by this champ just became usable (rare at len=1)
+      let score = gainedNu * (safeGoal === "max_traits" ? 56 : 44) + progressPts + webPts + candJitter;
+
+      // Tank quota enforcement
+      const nextTanks = st.tanks + (c.isTank ? 1 : 0);
+      const needTanks = Math.max(0, minTanks - st.tanks);
+      if (needTanks > 0) {
+        if (remAfter < needTanks - (c.isTank ? 1 : 0)) {
+          score -= 180;
+        } else if (c.isTank) {
+          score += remAfter <= needTanks ? 75 : 22;
+        }
+      } else if (nextTanks > Math.min(5, Math.ceil(lvl * 0.55)) && c.isTank) {
+        score -= 14;
+      }
+
+      // Carry presence
+      if (st.carries === 0 && c.isCarry) score += 16;
+
+      // Jazz mode scoring
+      const nextNativeJazz = st.nativeJazz + (c.isJazz ? 1 : 0);
+      const needJazzNow = Math.max(0, reqNativeJazz - st.nativeJazz);
+      if (needJazzNow > 0) {
+        if (remAfter < needJazzNow - (c.isJazz ? 1 : 0)) {
+          score -= 260;
+        } else if (c.isJazz) {
+          score += 55;
+        }
+      } else if (safeJazzMode === "prefer" && c.isJazz) {
+        const nextTotalJazz = nextNativeJazz + Math.min(jazzEmbCnt, Math.max(0, nextLen - nextNativeJazz));
+        if (nextTotalJazz === 2) score += 34;
+        else if (nextTotalJazz === 3) score += 26;
+      } else if (safeJazzMode === "any" && web.id !== "pure-optimum" && web.id !== "td-hitmaker-gufeng" && c.isJazz && st.nativeJazz >= 1) {
+        // Slightly discourage all 6 webs converging onto the exact same Jazz trio in "any" mode
+        score -= 8;
+      }
+
+      // Goal-specific cost & unlock preference
+      if (safeGoal === "cheap") {
+        score += (6 - c.cost) * 11;
+      } else if (safeGoal === "max_traits") {
+        score += c.nuIdxList.length * 7 - c.cost * 1.5;
+      } else {
+        // balanced & no_5cost_no_unlock
+        score += ({ 1: 3, 2: 7, 3: 11, 4: 14, 5: 15 }[c.cost] || 6);
+      }
+
+      if (c.isUnlock && !c.isFlexUnlock) score -= 9;
+      if (web.preferredSet.has(c.id)) score += 12;
+
+      return score;
+    };
+
+    const isTraitReqMetNext = (st, c, nextLen) => {
+      if (!c.reqTraitsAny || !c.reqTraitsAny.length) return true;
+      for (let r = 0; r < c.reqTraitsAny.length; r += 1) {
+        const req = c.reqTraitsAny[r];
+        if (req.ti === undefined) {
+          if (embMap.has(req.traitId)) return true;
+          continue;
+        }
+        const tr = nuTraits[req.ti];
+        const addsSelf = c.nuIdxList.includes(req.ti) ? 1 : 0;
+        const nextNat = st.counts[req.ti] + addsSelf;
+        const nextEff = tr.embCnt > 0 ? Math.min(tr.embCnt, Math.max(0, nextLen - nextNat)) : 0;
+        if (nextNat + nextEff >= req.minCnt) return true;
+      }
+      return false;
+    };
+
+    const runBeamForWeb = (web, webIdx) => {
+      const webTraitIdxSet = new Set();
+      for (const tid of web.traits) {
+        const ti = nuIndexById.get(tid);
+        if (ti !== undefined) webTraitIdxSet.add(ti);
+      }
+      const webObj = { ...web, preferredSet: new Set(web.preferredUnits) };
+
+      // Build seed unit list for this web
+      const startIds = mandatoryBase.slice();
+      const startSet = new Set(startIds);
+      if (web.id !== "pure-optimum" && startIds.length < lvl) {
+        const prefList = web.preferredUnits.filter((cid) => candById.has(cid) && !startSet.has(cid));
+        if (prefList.length) {
+          const rot = (seedVal + webIdx) % prefList.length;
+          const seedCid = prefList[rot];
+          startSet.add(seedCid);
+          startIds.push(seedCid);
+        }
+      }
+      // For jazz2 (or jazz3 with Jazz Emblem), vary which Jazz anchor leads on different webs so boards stay diverse
+      if ((safeJazzMode === "jazz2" || (safeJazzMode === "jazz3" && reqNativeJazz === 2)) && reqNativeJazz >= 1 && startIds.length < lvl) {
+        const curJ = startIds.filter((id) => candById.get(id)?.isJazz).length;
+        if (curJ < reqNativeJazz && availBaseJazz.length) {
+          const jPick = availBaseJazz[(webIdx + seedVal) % availBaseJazz.length];
+          if (!startSet.has(jPick) && candById.has(jPick)) {
+            startSet.add(jPick);
+            startIds.push(jPick);
+          }
+        }
+      }
+
+      const startIdxList = startIds.map((id) => candById.get(id)?.idx).filter((idx) => idx !== undefined);
+      let beam = [makeBeamState(startIdxList)];
+      const beamWidth = 30;
+
+      // Deterministic jitter per candidate for this web + seed
+      const jitterArr = new Float32Array(candidates.length);
+      for (let i = 0; i < candidates.length; i += 1) {
+        const h = hashSmeechSeedClient(`${web.id}:${candidates[i].id}`, seedVal);
+        jitterArr[i] = seedVal > 0 ? ((h % 21) - 10) : ((h % 5) - 2);
+      }
+
+      const collectMovesForState = (st, curLen, remAfter, enforceJazz, enforceTank) => {
+        const topMoves = [];
+        for (let ci = 0; ci < candidates.length; ci += 1) {
+          if (st.usedSet.has(ci)) continue;
+          const c = candidates[ci];
+          if (enforceJazz && !c.isJazz) continue;
+          if (enforceTank && !c.isTank) continue;
+
+          // Exclusivity guard (e.g. Akali K/DA vs True Damage)
+          if (c.exclusiveWith.length) {
+            let blocked = false;
+            for (let ex = 0; ex < c.exclusiveWith.length; ex += 1) {
+              const exEntry = candById.get(c.exclusiveWith[ex]);
+              if (exEntry && st.usedSet.has(exEntry.idx)) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) continue;
+          }
+
+          // Fast prerequisite guard for unit-gated unlockables (Gu Feng, Tibbers, Aphelios)
+          let hasReqUnit = true;
+          if (c.reqAnyUnits.length) {
+            hasReqUnit = false;
+            for (let r = 0; r < c.reqAnyUnits.length; r += 1) {
+              const reqEntry = candById.get(c.reqAnyUnits[r]);
+              if (reqEntry && st.usedSet.has(reqEntry.idx)) {
+                hasReqUnit = true;
+                break;
+              }
+            }
+            if (!hasReqUnit && !c.reqOrMode) continue;
+          }
+
+          // Trait-gated unlockables: enforce on final slot and penalize unmet early
+          let traitReqPenalty = 0;
+          if (c.reqTraitsAny.length) {
+            const traitOk = isTraitReqMetNext(st, c, curLen + 1);
+            if (c.reqAnyUnits.length && c.reqOrMode) {
+              if (!hasReqUnit && !traitOk) {
+                if (remAfter === 0) continue;
+                traitReqPenalty = -16;
+              }
+            } else if (!traitOk) {
+              if (remAfter === 0) continue;
+              traitReqPenalty = -14;
+            }
+          }
+
+          const delta = scoreCandidateStep(st, c, remAfter, webObj, webTraitIdxSet, jitterArr[ci]) + traitReqPenalty;
+          const totalScore = st.score + delta;
+          if (topMoves.length < 14) {
+            topMoves.push({ ci, totalScore });
+            if (topMoves.length === 14) topMoves.sort((x, y) => y.totalScore - x.totalScore);
+          } else if (totalScore > topMoves[13].totalScore) {
+            topMoves[13] = { ci, totalScore };
+            for (let k = 13; k > 0 && topMoves[k].totalScore > topMoves[k - 1].totalScore; k -= 1) {
+              const tmp = topMoves[k];
+              topMoves[k] = topMoves[k - 1];
+              topMoves[k - 1] = tmp;
+            }
+          }
+        }
+        return topMoves;
+      };
+
+      while (beam.length && beam[0].units.length < lvl) {
+        const nextMap = new Map();
+        const curLen = beam[0].units.length;
+        const remAfter = lvl - (curLen + 1);
+
+        for (let b = 0; b < beam.length; b += 1) {
+          const st = beam[b];
+          const needJazzNow = Math.max(0, reqNativeJazz - st.nativeJazz);
+          const mustPickJazz = needJazzNow > 0 && lvl - curLen <= needJazzNow;
+          const needTanksNow = Math.max(0, minTanks - st.tanks);
+          let mustPickTank = needTanksNow > 0 && lvl - curLen <= needTanksNow;
+
+          // Avoid Jazz+Tank deadlock when no remaining Jazz unit is also a Tank
+          if (mustPickJazz && mustPickTank) {
+            let hasJazzTankLeft = false;
+            for (let ci = 0; ci < candidates.length; ci += 1) {
+              if (!st.usedSet.has(ci) && candidates[ci].isJazz && candidates[ci].isTank) {
+                hasJazzTankLeft = true;
+                break;
+              }
+            }
+            if (!hasJazzTankLeft) mustPickTank = false;
+          }
+
+          let topMoves = collectMovesForState(st, curLen, remAfter, mustPickJazz, mustPickTank);
+          if (!topMoves.length && mustPickTank) {
+            topMoves = collectMovesForState(st, curLen, remAfter, mustPickJazz, false);
+          }
+          if (!topMoves.length && mustPickJazz) {
+            topMoves = collectMovesForState(st, curLen, remAfter, false, false);
+          }
+
+          for (let m = 0; m < topMoves.length; m += 1) {
+            const { ci, totalScore } = topMoves[m];
+            const nextUnits = st.units.concat(ci);
+            const sortedKey = nextUnits.slice().sort((a, b) => a - b).join(",");
+            const existing = nextMap.get(sortedKey);
+            if (!existing || totalScore > existing.score) {
+              const ns = makeBeamState(nextUnits);
+              ns.score = totalScore;
+              nextMap.set(sortedKey, ns);
+            }
+          }
+        }
+
+        const nextArr = Array.from(nextMap.values());
+        nextArr.sort((a, b) => b.activeNu - a.activeNu || b.score - a.score);
+        // Keep top half by overall score and top half by activeNu + score to prevent premature pruning
+        const byScore = nextArr.slice().sort((a, b) => b.score - a.score);
+        const merged = [];
+        const seenMerged = new Set();
+        const pushUnique = (item) => {
+          const k = item.units.slice().sort((a, b) => a - b).join(",");
+          if (!seenMerged.has(k)) {
+            seenMerged.add(k);
+            merged.push(item);
+          }
+        };
+        for (let i = 0; i < byScore.length && merged.length < Math.ceil(beamWidth * 0.7); i += 1) {
+          pushUnique(byScore[i]);
+        }
+        for (let i = 0; i < nextArr.length && merged.length < beamWidth; i += 1) {
+          pushUnique(nextArr[i]);
+        }
+        beam = merged;
+      }
+
+      return beam.map((st) => ({
+        web,
+        boardIds: st.units.map((ui) => candidates[ui].id),
+        beamScore: st.score,
+      }));
+    };
+
+    // Run beam search across all 6 Set 19 trait-web axes (rotated by variantSeed)
+    const rawPool = [];
+    const webCount = SMEECH_CREATIVE_WEBS_CLIENT.length;
+    for (let wi = 0; wi < webCount; wi += 1) {
+      const w = (wi + seedVal) % webCount;
+      const web = SMEECH_CREATIVE_WEBS_CLIENT[w];
+      const results = runBeamForWeb(web, w);
+      for (const r of results) rawPool.push(r);
+    }
+
+    // Deduplicate & run exact Set 19 validation + final board + Jazz + novelty evaluation
+    const seenBoardKeys = new Set();
+    const evaluated = [];
+
+    for (const item of rawPool) {
+      const uBoard = Array.from(new Set(item.boardIds)).slice(0, lvl);
+      if (uBoard.length !== lvl) continue;
+      const bKey = uBoard.slice().sort().join("|");
+      if (seenBoardKeys.has(bKey)) continue;
+      seenBoardKeys.add(bKey);
+
+      // Strict unlock compatibility check
+      if (!checkBoardUnlockCompatibilityClient(uBoard, embMap, lvl).valid) continue;
+
+      const uNuTraits = countActiveNonUniqueTraitsClient(uBoard, embMap);
+      const uNuCount = uNuTraits.length;
+      const uJazzCount = countTraitOnBoardClient(uBoard, "DA_Jazz19", embMap);
+      const uTanks = uBoard.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const uCarries = uBoard.filter((cid) => isTrueCarryClient(state.champById.get(cid))).length;
+      const totalGold = uBoard.reduce((s, cid) => s + (state.champById.get(cid)?.cost || 1), 0);
+
+      // Strict constraint filters
+      if (forbidJazzUnlock && uBoard.some((cid) => !anchorSet.has(cid) && (state.champById.get(cid)?.traits || []).includes("DA_Jazz19"))) {
+        continue;
+      }
+      if (no5NoUnlock && uBoard.some((cid) => !anchorSet.has(cid) && ((state.champById.get(cid)?.cost || 1) >= 5 || getUnlockRuleClient(cid)))) {
+        continue;
+      }
+      if (effectiveReqUnlockJazz > 0 && uJazzCount < effectiveReqUnlockJazz) continue;
+
+      let swapOut = null;
+      let fBoard = uBoard.slice();
+      if (lvl >= 9) {
+        const swapped = pickSmeechSwapClient(uBoard, embMap, {
+          jazzMode: safeJazzMode,
+          minTanks,
+          anchorSet,
+          targetLevel: lvl,
+        });
+        swapOut = swapped.swapOut;
+        fBoard = swapped.finalBoard;
+      } else if (lvl === 8) {
+        fBoard = uBoard.concat("DA_Smeech19");
+      }
+
+      const fNuTraits = countActiveNonUniqueTraitsClient(fBoard, embMap);
+      const fJazzCount = countTraitOnBoardClient(fBoard, "DA_Jazz19", embMap);
+      const fTanks = fBoard.filter((cid) => isTrueTankClient(state.champById.get(cid))).length;
+      const fMosher = countTraitOnBoardClient(fBoard, "DA_Mosher19", embMap);
+
+      const unlockJazzBonus = computeJazzBonusClient(uNuCount, uJazzCount);
+      const finalJazzBonus = computeJazzBonusClient(fNuTraits.length, fJazzCount);
+
+      const metaOverlapMax = Math.max(
+        computeMetaOverlapMaxClient(uBoard, metaCompArrs),
+        computeMetaOverlapMaxClient(fBoard, metaCompArrs)
+      );
+      const noveltyLimit = lvl >= 8 ? 5 : Math.max(3, lvl - 2);
+      const noveltyBadge = metaOverlapMax <= noveltyLimit ? "Sáng Tạo Mới · Khác Meta" : "Biến Thể Linh Hoạt";
+
+      // Final holistic ranking score
+      let rankScore = uNuCount * (safeGoal === "max_traits" ? 68 : 48) + fNuTraits.length * 14;
+      if (lvl >= 9 && uNuCount < 9) rankScore -= (9 - uNuCount) * 400;
+      if (lvl === 8 && uNuCount >= 9) rankScore += 70;
+
+      // Tank & carry quality
+      const evalTanks = lvl >= 9 ? fTanks : uTanks;
+      if (evalTanks >= minTanks) rankScore += 45;
+      else rankScore -= (minTanks - evalTanks) * 160;
+      if (uCarries >= 2) rankScore += 18;
+
+      // Jazz mode scoring
+      if (safeJazzMode === "jazz4") {
+        rankScore += finalJazzBonus.tier >= 4 ? 140 : -220;
+      } else if (safeJazzMode === "jazz3") {
+        rankScore += unlockJazzBonus.tier >= 3 ? 90 : -180;
+        if (finalJazzBonus.tier >= 4) rankScore += 65;
+      } else if (safeJazzMode === "jazz2") {
+        rankScore += unlockJazzBonus.tier >= 2 ? 60 : -150;
+      } else if (safeJazzMode === "prefer") {
+        rankScore += unlockJazzBonus.tier * 24 + finalJazzBonus.tier * 18;
+      } else if (safeJazzMode === "none") {
+        if (uJazzCount === 0) rankScore += 50;
+      }
+
+      if (lvl >= 9 && fMosher >= 2) rankScore += 22;
+
+      // Goal scoring
+      if (safeGoal === "cheap") {
+        rankScore += Math.max(0, 40 - totalGold) * 9;
+      } else if (safeGoal === "max_traits") {
+        rankScore += uNuCount * 35 + fNuTraits.length * 15;
+      } else if (safeGoal === "balanced") {
+        rankScore += Math.min(36, totalGold) * 1.1;
+      }
+
+      // Novelty penalty when avoidMetaComps is ON (NEVER copy-paste meta comps!)
+      if (avoidMetaComps) {
+        if (metaOverlapMax > noveltyLimit) {
+          rankScore -= (metaOverlapMax - noveltyLimit) * 155;
+        } else if (metaOverlapMax <= noveltyLimit - 1) {
+          rankScore += 18;
+        }
+      }
+
+      // Deterministic tie-breaker for variantSeed shuffle
+      const tie = (hashSmeechSeedClient(bKey, seedVal) % 100) * (seedVal > 0 ? 0.65 : 0.02);
+      rankScore += tie;
+
+      const primaryJazz = safeJazzMode === "jazz4" || (lvl >= 9 && finalJazzBonus.tier > unlockJazzBonus.tier) ? finalJazzBonus : unlockJazzBonus;
+      const traitSig = uNuTraits.map((t) => t.id).sort().join(",");
+      const creativeWebLabel = deriveCreativeWebLabelClient(
+        lvl >= 9 ? fNuTraits : uNuTraits,
+        item.web,
+        primaryJazz.tier
+      );
+
+      evaluated.push({
+        web: item.web,
+        unlock_board: uBoard,
+        final_board: fBoard,
+        swap_out: swapOut,
+        active_non_unique_traits: uNuTraits,
+        final_non_unique_traits: fNuTraits,
+        non_unique_count: uNuCount,
+        tank_count: evalTanks,
+        total_gold_cost: totalGold,
+        meta_overlap_max: metaOverlapMax,
+        novelty_badge: noveltyBadge,
+        creative_web_label: creativeWebLabel,
+        jazz_tier: primaryJazz.tier,
+        jazz_count: primaryJazz.count,
+        jazz_bonus: {
+          unlock: unlockJazzBonus,
+          final: finalJazzBonus,
+        },
+        traitSig,
+        unitSet: new Set(uBoard),
+        rankScore,
+      });
+    }
+
+    // Prefer strictly qualifying Lv.9-10 boards (>=9 non-unique traits & tank quota) and Jazz 4 boards when available
+    let pool = evaluated;
+    if (lvl >= 9) {
+      const valid9 = evaluated.filter((e) => e.non_unique_count >= 9);
+      if (valid9.length) {
+        pool = valid9;
+        if (safeGoal !== "max_traits") {
+          const valid9Tanks = valid9.filter((e) => e.tank_count >= minTanks);
+          if (valid9Tanks.length >= limitPlans) pool = valid9Tanks;
+        }
+      }
+    }
+    if (safeJazzMode === "jazz4") {
+      const validJ4 = pool.filter((e) => e.jazz_bonus.final.tier >= 4);
+      if (validJ4.length) pool = validJ4;
+    }
+    pool.sort((a, b) => b.rankScore - a.rankScore);
+
+    // Greedy Jaccard / Overlap Diversity Selection across the 6 Set 19 trait webs
+    const selected = [];
+    const usedWebIds = new Set();
+    const usedTraitSigs = new Set();
+
+    const sharesTooMany = (cand, chosenList, maxAllowedOverlap) => {
+      for (const prev of chosenList) {
+        let inter = 0;
+        for (const cid of cand.unlock_board) {
+          if (prev.unitSet.has(cid)) inter += 1;
+        }
+        if (inter > maxAllowedOverlap) return true;
+      }
+      return false;
+    };
+
+    if (diverseVariants) {
+      const strictMaxOverlap = lvl >= 9 ? lvl - 4 : lvl === 8 ? 5 : Math.max(2, lvl - 2);
+      // Pass 1: distinct trait web + distinct trait signature + strict overlap limit
+      for (const cand of pool) {
+        if (selected.length >= limitPlans) break;
+        if (usedWebIds.has(cand.web.id)) continue;
+        if (usedTraitSigs.has(cand.traitSig)) continue;
+        if (sharesTooMany(cand, selected, strictMaxOverlap)) continue;
+        selected.push(cand);
+        usedWebIds.add(cand.web.id);
+        usedTraitSigs.add(cand.traitSig);
+      }
+      // Pass 2: allow same web if needed, still enforce strict overlap + distinct trait sig
+      for (const cand of pool) {
+        if (selected.length >= limitPlans) break;
+        if (selected.includes(cand)) continue;
+        if (usedTraitSigs.has(cand.traitSig)) continue;
+        if (sharesTooMany(cand, selected, strictMaxOverlap)) continue;
+        selected.push(cand);
+        usedTraitSigs.add(cand.traitSig);
+      }
+      // Pass 3: gradually relax overlap threshold when heavy pins/bans limit degrees of freedom
+      for (let relax = strictMaxOverlap + 1; relax <= lvl - 1 && selected.length < limitPlans; relax += 1) {
+        for (const cand of pool) {
+          if (selected.length >= limitPlans) break;
+          if (selected.includes(cand)) continue;
+          if (sharesTooMany(cand, selected, relax)) continue;
+          selected.push(cand);
+        }
+      }
+    } else {
+      for (const cand of pool) {
+        if (selected.length >= limitPlans) break;
+        selected.push(cand);
+      }
+    }
+
+    return selected;
+  }
+
+  function solveDynamicSmeechBoardClient(emblemTraitCounts, targetLevel = 9) {
+    const res = solveCreativeSmeechBoardsClient({
+      emblemTraitCounts,
+      targetLevel,
+      jazzMode: "any",
+      goal: "balanced",
+      maxPlans: 1,
+    });
+    return res[0] || null;
   }
 
   function scoreCollabLateUnitClient(cid) {
@@ -18162,6 +19127,14 @@
     collab_group_id = null,
     collab_champions = [],
     target_level = 9,
+    anchor_champions = [],
+    exclude_champions = [],
+    jazz_mode = "any",
+    goal = "balanced",
+    avoid_meta_comps = true,
+    diverse_variants = true,
+    max_plans = 4,
+    variant_seed = 0,
   } = {}) {
     const cat = state.unlockCatalog;
     if (!cat || !Array.isArray(cat.targets)) return null;
@@ -18204,6 +19177,13 @@
       producerTip = "",
       roadmap = [],
       notes = [],
+      jazzTier = 0,
+      jazzCount = 0,
+      jazzBonus = null,
+      totalGoldCost = 0,
+      metaOverlapMax = 0,
+      creativeWebLabel = "",
+      noveltyBadge = "",
     }) => {
       const uBoard = Array.from(new Set(unlockBoard.filter((c) => state.champById.has(c))));
       const fBoard = Array.from(new Set(finalBoard.filter((c) => state.champById.has(c))));
@@ -18386,6 +19366,27 @@
       const holderNotes = holders.length
         ? ["Phân bổ Ấn: " + holders.slice(0, 3).map((h) => `${h.champion_name} cầm ${h.emblem_names.join(", ")}`).join(" · ")]
         : [];
+      const resolvedGoldCost =
+        Number(totalGoldCost) > 0
+          ? Number(totalGoldCost)
+          : (uBoard.length ? uBoard : fBoard).reduce((s, cid) => s + (state.champById.get(cid)?.cost || 1), 0);
+      let resolvedJazzBonus = jazzBonus && typeof jazzBonus === "object" ? jazzBonus : null;
+      if (!resolvedJazzBonus && champId === "DA_Smeech19") {
+        const uNu = countActiveNonUniqueTraitsClient(uBoard, embTraitCounts);
+        const fNu = countActiveNonUniqueTraitsClient(fBoard, embTraitCounts);
+        resolvedJazzBonus = {
+          unlock: computeJazzBonusClient(uNu.length, countTraitOnBoardClient(uBoard, "DA_Jazz19", embTraitCounts)),
+          final: computeJazzBonusClient(fNu.length, countTraitOnBoardClient(fBoard, "DA_Jazz19", embTraitCounts)),
+        };
+      }
+      const primaryJazzObj =
+        resolvedJazzBonus?.final && resolvedJazzBonus?.unlock
+          ? resolvedJazzBonus.final.tier > resolvedJazzBonus.unlock.tier
+            ? resolvedJazzBonus.final
+            : resolvedJazzBonus.unlock
+          : resolvedJazzBonus?.final || resolvedJazzBonus?.unlock || null;
+      const resolvedJazzTier = Number(jazzTier) || (primaryJazzObj ? primaryJazzObj.tier : 0);
+      const resolvedJazzCount = Number(jazzCount) || (primaryJazzObj ? primaryJazzObj.count : 0);
       return {
         id,
         name,
@@ -18419,6 +19420,13 @@
         notes: Array.from(new Set([...notes, ...holderNotes])),
         tank_count: tankCount,
         carry_count: carryCount,
+        jazz_tier: resolvedJazzTier,
+        jazz_count: resolvedJazzCount,
+        jazz_bonus: resolvedJazzBonus || {},
+        total_gold_cost: resolvedGoldCost,
+        meta_overlap_max: Number(metaOverlapMax) || 0,
+        creative_web_label: String(creativeWebLabel || ""),
+        novelty_badge: String(noveltyBadge || ""),
       };
     };
 
@@ -18531,55 +19539,186 @@
     let resolvedCollabChamps = [];
 
     if (targetKey === "smeech") {
-      const lvl = Math.max(9, Math.min(10, Number(target_level) || 9));
-      if (embTraitCounts.size || lvl === 10) {
-        const solved = solveDynamicSmeechBoardClient(embTraitCounts, lvl);
-        if (solved) {
-          const embNames = Array.from(embTraitCounts.keys())
-            .filter((tid) => state.traitById.has(tid))
-            .map((tid) => traitDisplayName(state.traitById.get(tid)));
-          const suffix = embNames.length ? ` + Ấn ${embNames.slice(0, 2).join(" & ")}` : "";
-          plans.push(
-            makeCard({
-              id: "smeech-dynamic-custom",
-              name: `Đội Hình Tùy Biến Mở Smeech (${solved.non_unique_count}/9 Tộc/Hệ${suffix})`,
-              archetype: "Tối Ưu Tự Động · Jazz · R&B · Heartsteel",
-              tier: "S",
-              targetLevel: lvl,
-              phaseBadge: `Cấp ${lvl} · ${solved.non_unique_count} Tộc/Hệ Không Duy Nhất`,
-              unlockBoard: solved.unlock_board,
-              finalBoard: solved.final_board,
-              swapOut: solved.swap_out,
-              roadmap: [
-                `Đội hình tự động với ${selectedEmbs.length} Ấn — đạt ${solved.non_unique_count}/9 tộc/hệ không duy nhất ở Cấp ${lvl} (≥3 Tank tuyến trước).`,
-                `Đánh 1 vòng ở Cấp ${lvl} để Smeech mở trong shop, sau đó thay ${champDisplayName(state.champById.get(solved.swap_out))} → Smeech.`,
-                "Lắp Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak cho Smeech.",
-              ],
-            })
-          );
-        }
+      const lvl = Math.max(5, Math.min(10, Number(target_level) || 9));
+      const safeJazzMode = SMEECH_JAZZ_MODES_CLIENT.has(jazz_mode) ? jazz_mode : "any";
+      const safeGoal = SMEECH_GOALS_CLIENT.has(goal) ? goal : "balanced";
+      const limitPlans = Math.max(1, Math.min(6, Number(max_plans) || 4));
+      const seedVal = Math.max(0, Math.min(999, Number(variant_seed) || 0));
+
+      const solveOpts = {
+        emblemTraitCounts: embTraitCounts,
+        targetLevel: lvl,
+        jazzMode: safeJazzMode,
+        goal: safeGoal,
+        anchorChampions: anchor_champions,
+        excludeChampions: exclude_champions,
+        avoidMetaComps: Boolean(avoid_meta_comps),
+        diverseVariants: Boolean(diverse_variants),
+        maxPlans: limitPlans,
+        variantSeed: seedVal,
+      };
+      let solvedList = solveCreativeSmeechBoardsClient(solveOpts);
+      if (!solvedList.length && solveOpts.avoidMetaComps) {
+        solvedList = solveCreativeSmeechBoardsClient({ ...solveOpts, avoidMetaComps: false });
       }
-      for (const bp of cat.smeech_blueprints || []) {
+
+      const embNames = Array.from(embTraitCounts.keys())
+        .filter((tid) => state.traitById.has(tid))
+        .map((tid) => traitDisplayName(state.traitById.get(tid)));
+      const embSuffix = embNames.length ? ` + Ấn ${embNames.slice(0, 2).join(" & ")}` : "";
+      const goalLabelsVi = {
+        balanced: "Cân bằng Tank + Carry",
+        cheap: "Giá rẻ / Mở sớm",
+        max_traits: "Max Tộc/Hệ",
+        no_5cost_no_unlock: "Không 5v · Không Mở Khóa",
+      };
+      const jazzLabelsVi = {
+        any: "Jazz Tự do",
+        none: "Thuần Không Jazz",
+        prefer: "Ưu tiên Jazz",
+        jazz2: "Kèm Jazz 2",
+        jazz3: "Kèm Jazz 3",
+        jazz4: "Kèm Jazz 4",
+      };
+      const excludeSetForBridge = new Set(
+        (exclude_champions || []).map((c) => resolveChamp(c)?.id || c).filter((cid) => state.champById.has(cid))
+      );
+
+      solvedList.forEach((sol, idx) => {
+        const cardId =
+          idx === 0 && selectedEmbs.length > 0
+            ? "smeech-dynamic-custom"
+            : `smeech-creative-${idx + 1}-${sol.web.id}-lv${lvl}`;
+        const uBonus = sol.jazz_bonus.unlock;
+        const fBonus = sol.jazz_bonus.final;
+        const swapOutName = sol.swap_out && state.champById.has(sol.swap_out) ? champDisplayName(state.champById.get(sol.swap_out)) : "";
+        const fMosherCnt = countTraitOnBoardClient(sol.final_board, "DA_Mosher19", embTraitCounts);
+
+        let title = "";
+        let phaseBadge = "";
+        let unlockPhaseLabel = "";
+        let finalPhaseLabel = "";
+        let swapSummaryOverride = "";
+        let starReqSummaryOverride = "";
+        const roadmap = [];
+
+        if (lvl >= 9) {
+          title = `Biến Thể #${idx + 1}: ${sol.creative_web_label} (${sol.non_unique_count}/9 Tộc/Hệ${embSuffix})`;
+          phaseBadge = `Cấp ${lvl} · ${sol.non_unique_count}/9 Tộc/Hệ`;
+          unlockPhaseLabel = `Khung Mở Khóa (Cấp ${lvl} · ${sol.non_unique_count}/9)`;
+          finalPhaseLabel = fBonus.tier >= 2
+            ? `Khung Chốt (+ Smeech · ${fBonus.tier} Jazz)`
+            : `Khung Chốt (+ Smeech · ${sol.final_non_unique_traits.length} Hệ)`;
+          swapSummaryOverride = swapOutName
+            ? `Sau khi mở Smeech ở Cấp ${lvl}: Thay ${swapOutName} → Smeech${fBonus.tier >= 4 ? " (đạt mốc 4 Jazz!)" : ""}${fMosherCnt >= 2 ? " + kích 2 Đồ Tể" : ""}`
+            : `Hoàn tất mở Smeech ở Cấp ${lvl}`;
+          starReqSummaryOverride =
+            "Không yêu cầu cấp sao mở khóa: Chỉ cần đủ 9/9 tộc/hệ không duy nhất ở Cấp 9 (tướng kẹp 1★ vẫn mở Smeech!)";
+
+          roadmap.push(
+            `Nhánh sáng tạo ${sol.web.label} (tổng giá khung mở ${sol.total_gold_cost} vàng · ${sol.tank_count} Tank tuyến trước) — ${fBonus.tier >= 2 ? fBonus.label_vi : uBonus.label_vi}.`
+          );
+          if (swapOutName) {
+            roadmap.push(
+              `Đánh 1 vòng với Khung Mở Khóa ở Cấp ${lvl} (${sol.non_unique_count}/9 tộc/hệ) để Smeech mở trong shop, sau đó thay ${swapOutName} → Smeech${fMosherCnt >= 2 ? " (kích luôn 2 Đồ Tể)" : ""}.`
+            );
+          }
+          roadmap.push(
+            "Trang bị chuẩn Smeech: Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak (tướng Jazz được hưởng thêm +50% hiệu ứng tại mốc 4 Jazz)."
+          );
+        } else if (lvl === 8) {
+          title = `Chuẩn Bị Cấp 8 · ${sol.creative_web_label} (${sol.non_unique_count}/9 Tộc/Hệ${embSuffix})`;
+          phaseBadge = `Chuẩn Bị Cấp 8 · ${sol.non_unique_count}/9 Tộc/Hệ`;
+          unlockPhaseLabel = `Khung Cấp 8 (${sol.non_unique_count}/9 Hệ)`;
+          finalPhaseLabel = `Dự Kiến Cấp 9 (+ Smeech${fBonus.tier >= 2 ? ` · ${fBonus.tier} Jazz` : ""})`;
+          swapSummaryOverride =
+            sol.non_unique_count >= 9
+              ? "Cấp 8 đã gom đủ 9/9 tộc/hệ — bấm F lên Cấp 9 là kích hoạt mở Smeech ngay, sau đó thêm Smeech vào bàn!"
+              : `Cấp 8 đã gom ${sol.non_unique_count}/9 tộc/hệ — lên Cấp 9 kẹp thêm 1 tướng cầu nối là đủ 9/9 mở Smeech!`;
+          starReqSummaryOverride =
+            "Cấp 8 là khung chuẩn bị (Smeech chỉ mở từ Cấp 9 trở lên) — giữ máu tốt rồi up Cấp 9 mở Smeech ngay!";
+
+          const bridges = suggestSmeechBridgesClient(sol.unlock_board, embTraitCounts, {
+            excludeSet: excludeSetForBridge,
+            no5NoUnlock: safeGoal === "no_5cost_no_unlock",
+            forbidJazz: safeJazzMode === "none",
+          });
+          roadmap.push(
+            `Khung chuẩn bị Cấp 8 (${sol.total_gold_cost} vàng · ${sol.tank_count} Tank) đạt ${sol.non_unique_count}/9 tộc/hệ không duy nhất — ${uBonus.label_vi}.`
+          );
+          if (bridges.length) {
+            roadmap.push(
+              `Cầu nối khi lên Cấp 9 gợi ý kẹp thêm: ${bridges.map((b) => `${b.name} (${b.cost}v, +${b.gain} hệ)`).join(" · ")}.`
+            );
+          }
+          roadmap.push(
+            `Khi lên Cấp 9 mở được Smeech: ${fBonus.label_vi}. Lắp Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak cho Smeech.`
+          );
+        } else {
+          const shopCap = lvl <= 6 ? 3 : 4;
+          title = `Tempo Cấp ${lvl} · ${sol.creative_web_label} (${sol.non_unique_count} Tộc/Hệ${embSuffix})`;
+          phaseBadge = `Cấp ${lvl} Giữ Máu · ${sol.non_unique_count} Tộc/Hệ`;
+          unlockPhaseLabel = `Khung Cấp ${lvl}`;
+          finalPhaseLabel = `Khung Cấp ${lvl}`;
+          swapSummaryOverride = "";
+          starReqSummaryOverride = `Giai đoạn giữ máu Cấp ${lvl} (chỉ dùng tướng ≤${shopCap} vàng theo tỉ lệ shop) — nâng 2★ giữ chuỗi thắng hướng lên Cấp 9 mở Smeech.`;
+
+          const bridges = suggestSmeechBridgesClient(sol.unlock_board, embTraitCounts, {
+            excludeSet: excludeSetForBridge,
+            no5NoUnlock: safeGoal === "no_5cost_no_unlock",
+            forbidJazz: safeJazzMode === "none",
+          });
+          roadmap.push(
+            `Form giữ máu Cấp ${lvl} (${sol.total_gold_cost} vàng · ${sol.tank_count} Tank) kích ${sol.non_unique_count} tộc/hệ sớm — ${uBonus.label_vi}.`
+          );
+          if (bridges.length) {
+            roadmap.push(
+              `Tướng cầu nối lên Cấp ${lvl + 1}–9 gợi ý mua sẵn trên hàng chờ: ${bridges.map((b) => `${b.name} (${b.cost}v, +${b.gain} hệ)`).join(" · ")}.`
+            );
+          }
+          if (safeJazzMode === "jazz4" && uBonus.tier < 4) {
+            roadmap.push(
+              "Mốc 4 Jazz cần Smeech ở Cấp 9 (hoặc 1 Ấn Jazz) — khung này giữ sẵn 3 Jazz (Lucian + Bard + Galio) để lên 9 thêm Smeech kích ngay 4 Jazz!"
+            );
+          } else {
+            roadmap.push(
+              "Ưu tiên ghép sớm đồ cầm hộ Smeech (Huyết Kiếm, Quyền Năng Khổng Lồ, Móng Vuốt Sterak) hoặc đồ Tank để giữ chuỗi thắng lên Cấp 9."
+            );
+          }
+        }
+
+        const tierRank =
+          (lvl >= 9 && sol.non_unique_count >= 10) || fBonus.tier >= 4 || (lvl === 8 && sol.non_unique_count >= 9)
+            ? "S"
+            : "A";
+
         plans.push(
           makeCard({
-            id: bp.id,
-            name: bp.name,
-            archetype: bp.archetype,
-            tier: "S",
-            targetLevel: 9,
-            phaseBadge: "Cấp 9 · 0 Ấn Vẫn Đủ 9/9 Tộc/Hệ",
-            unlockBoard: bp.unlock_board,
-            finalBoard: bp.final_board,
-            swapOut: bp.swap_out,
-            coreItemsOverride: bp.core_items,
-            unlockStarLevelsOverride: bp.unlock_star_levels || null,
-            starLevelsOverride: bp.star_levels || null,
-            starReqUnitsOverride: bp.star_requirement_units || null,
-            starReqSummaryOverride: bp.star_requirement_summary || "",
-            roadmap: bp.roadmap || [],
+            id: cardId,
+            name: title,
+            archetype: `${sol.web.label} · ${goalLabelsVi[safeGoal] || "Cân bằng"} · ${jazzLabelsVi[safeJazzMode] || "Tự do"}`,
+            tier: tierRank,
+            targetLevel: lvl,
+            phaseBadge,
+            shopOddsBadge: SET19_SHOP_ODDS_VI_CLIENT[lvl] || "",
+            unlockPhaseLabel,
+            finalPhaseLabel,
+            swapSummaryOverride,
+            unlockBoard: sol.unlock_board,
+            finalBoard: sol.final_board,
+            swapOut: sol.swap_out,
+            starReqSummaryOverride,
+            roadmap,
+            jazzTier: sol.jazz_tier,
+            jazzCount: sol.jazz_count,
+            jazzBonus: sol.jazz_bonus,
+            totalGoldCost: sol.total_gold_cost,
+            metaOverlapMax: sol.meta_overlap_max,
+            creativeWebLabel: sol.creative_web_label,
+            noveltyBadge: sol.novelty_badge,
           })
         );
-      }
+      });
     } else if (targetKey === "sona_collab") {
       const groups = cat.collab_groups || [];
       const customClean = (collab_champions || []).filter((c) => state.champById.has(c) && c !== "DA_Sona19");
@@ -18705,12 +19844,34 @@
 
   function buildUnlockRouteCanonical() {
     const qs = new URLSearchParams();
-    if (state.unlockTarget && state.unlockTarget !== "smeech") qs.set("target", state.unlockTarget);
-    if (state.unlockTarget === "sona_collab" && state.unlockCollabGroupId) {
+    const tgt = state.unlockTarget || "smeech";
+    const hasSmeechCustom =
+      tgt === "smeech" &&
+      ((state.unlockJazzMode && state.unlockJazzMode !== "any") ||
+        (state.unlockGoal && state.unlockGoal !== "balanced") ||
+        (Number(state.unlockLevel) || 9) !== 9 ||
+        state.unlockAnchorChampions.length > 0 ||
+        state.unlockExcludeChampions.length > 0 ||
+        !state.unlockAvoidMetaComps ||
+        !state.unlockDiverseVariants ||
+        (Number(state.unlockVariantSeed) || 0) > 0);
+    if (tgt !== "smeech" || hasSmeechCustom) qs.set("target", tgt);
+    if (tgt === "sona_collab" && state.unlockCollabGroupId) {
       qs.set("group", String(state.unlockCollabGroupId));
     }
     if (state.unlockEmblems.length) qs.set("e", state.unlockEmblems.join(","));
-    if (state.unlockTarget === "smeech" && state.unlockLevel !== 9) qs.set("lvl", String(state.unlockLevel));
+    if (tgt === "smeech") {
+      if (state.unlockJazzMode && state.unlockJazzMode !== "any") qs.set("jazz", state.unlockJazzMode);
+      if (state.unlockGoal && state.unlockGoal !== "balanced") qs.set("goal", state.unlockGoal);
+      const lvl = Math.max(5, Math.min(10, Number(state.unlockLevel) || 9));
+      if (lvl !== 9) qs.set("lvl", String(lvl));
+      if (state.unlockAnchorChampions.length) qs.set("pin", state.unlockAnchorChampions.slice(0, 6).join(","));
+      if (state.unlockExcludeChampions.length) qs.set("ban", state.unlockExcludeChampions.slice(0, 20).join(","));
+      if (!state.unlockAvoidMetaComps) qs.set("avoid_meta", "0");
+      if (!state.unlockDiverseVariants) qs.set("diverse", "0");
+      const seed = Math.max(0, Math.min(999, Number(state.unlockVariantSeed) || 0));
+      if (seed > 0) qs.set("seed", String(seed));
+    }
     return qs.toString() ? `/unlocks?${qs.toString()}` : "/unlocks";
   }
 
@@ -18730,12 +19891,22 @@
   }
 
   async function refreshUnlockPlans() {
+    const isSmeech = (state.unlockTarget || "smeech") === "smeech";
+    const lvl = Math.max(5, Math.min(10, Number(state.unlockLevel) || 9));
     const payload = {
       target: state.unlockTarget || "smeech",
       emblems: state.unlockEmblems.slice(),
       collab_group_id: state.unlockTarget === "sona_collab" && !state.unlockCustomCollabMode ? state.unlockCollabGroupId : null,
       collab_champions: state.unlockTarget === "sona_collab" && state.unlockCustomCollabMode ? state.unlockCustomCollabChamps.slice() : [],
-      target_level: state.unlockLevel || 9,
+      target_level: lvl,
+      anchor_champions: isSmeech ? state.unlockAnchorChampions.slice(0, 6) : [],
+      exclude_champions: isSmeech ? state.unlockExcludeChampions.slice(0, 20) : [],
+      jazz_mode: isSmeech && SMEECH_JAZZ_MODES_CLIENT.has(state.unlockJazzMode) ? state.unlockJazzMode : "any",
+      goal: isSmeech && SMEECH_GOALS_CLIENT.has(state.unlockGoal) ? state.unlockGoal : "balanced",
+      avoid_meta_comps: isSmeech ? Boolean(state.unlockAvoidMetaComps) : true,
+      diverse_variants: isSmeech ? Boolean(state.unlockDiverseVariants) : true,
+      max_plans: 4,
+      variant_seed: isSmeech ? Math.max(0, Math.min(999, Number(state.unlockVariantSeed) || 0)) : 0,
     };
     const unlockKey = `${_renderCache.catalogRev}#${state.staticMode ? 1 : 0}#${state.showChampNames ? 1 : 0}#${JSON.stringify(payload)}`;
     if (
@@ -18758,7 +19929,8 @@
     }
 
     if (unlockAbortController) unlockAbortController.abort();
-    unlockAbortController = new AbortController();
+    const reqController = new AbortController();
+    unlockAbortController = reqController;
     state.unlockPlanLoading = true;
     renderUnlockPlanner();
 
@@ -18767,18 +19939,21 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-        signal: unlockAbortController.signal,
+        signal: reqController.signal,
       });
+      if (reqController !== unlockAbortController) return;
       state.unlockPlanData = data;
       _renderCache.unlockPlanKey = unlockKey;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
+      if ((err && err.name === "AbortError") || reqController !== unlockAbortController) return;
       state.unlockPlanData = computeUnlockPlansStatic(payload);
       _renderCache.unlockPlanKey = unlockKey;
     } finally {
-      state.unlockPlanLoading = false;
-      renderUnlockPlanner();
-      updateDocumentTitle();
+      if (reqController === unlockAbortController) {
+        state.unlockPlanLoading = false;
+        renderUnlockPlanner();
+        updateDocumentTitle();
+      }
     }
   }
 
@@ -18789,7 +19964,11 @@
       plan.unlock_board?.length &&
       plan.final_board?.length &&
       plan.unlock_board.join(",") !== plan.final_board.join(",");
-    const defaultPhase = new Set(["mordekaiser", "akali_kda", "aphelios"]).has(state.unlockPlanData?.target) ? "unlock" : "final";
+    const defaultPhase =
+      new Set(["mordekaiser", "akali_kda", "aphelios"]).has(state.unlockPlanData?.target) ||
+      (state.unlockPlanData?.target === "smeech" && Number(plan.target_level) === 8)
+        ? "unlock"
+        : "final";
     const activePhase = hasTwoBoards ? state.unlockPlanBoardView.get(planId) || defaultPhase : "final";
     const champs = activePhase === "unlock" && plan.unlock_board?.length ? plan.unlock_board : plan.final_board || [];
     const activeStarMap =
@@ -18832,6 +20011,229 @@
     navigateTo("/builder");
     showSyncToast(`Đã lắp "${plan.name}" (${champs.length} tướng kèm cấp sao) lên bàn cờ 4×7!`);
     if (window.innerWidth < 768) switchMobileTab("panelBoard");
+  }
+
+  const unlockConstraintFocusIdx = { anchor: -1, exclude: -1 };
+
+  function closeUnlockConstraintSuggests() {
+    if (dom.unlockAnchorSuggest) dom.unlockAnchorSuggest.hidden = true;
+    if (dom.unlockExcludeSuggest) dom.unlockExcludeSuggest.hidden = true;
+    unlockConstraintFocusIdx.anchor = -1;
+    unlockConstraintFocusIdx.exclude = -1;
+  }
+
+  function getUnlockConstraintCandidatesClient(mode, rawQuery) {
+    const q = normalizeText(rawQuery || "");
+    const selectedSet = new Set(mode === "anchor" ? state.unlockAnchorChampions : state.unlockExcludeChampions);
+    const list = [];
+    for (const ch of state.champions || []) {
+      if (!ch || ch.cost >= 7 || selectedSet.has(ch.id)) continue;
+      const nmVi = champDisplayName(ch);
+      const nmEn = ch.name_en || "";
+      const traitNames = (ch.traits || [])
+        .map((tid) => (state.traitById.has(tid) ? traitDisplayName(state.traitById.get(tid)) : ""))
+        .filter(Boolean);
+      const normVi = normalizeText(nmVi);
+      const normEn = normalizeText(nmEn);
+      const normTraits = normalizeText(traitNames.join(" "));
+      let matchRank = 0;
+      if (!q) {
+        matchRank = 1;
+      } else if (normVi.startsWith(q) || normEn.startsWith(q)) {
+        matchRank = 3;
+      } else if (normVi.includes(q) || normEn.includes(q)) {
+        matchRank = 2;
+      } else if (normTraits.includes(q)) {
+        matchRank = 1;
+      } else {
+        continue;
+      }
+      list.push({
+        champ: ch,
+        name: nmVi,
+        traitsText: traitNames.slice(0, 3).join(" · "),
+        matchRank,
+      });
+    }
+    list.sort(
+      (a, b) =>
+        b.matchRank - a.matchRank ||
+        (a.champ.cost || 1) - (b.champ.cost || 1) ||
+        a.name.localeCompare(b.name, "vi")
+    );
+    return list.slice(0, 10);
+  }
+
+  function renderUnlockConstraintSuggest(mode, { open = true } = {}) {
+    const box = mode === "anchor" ? dom.unlockAnchorSuggest : dom.unlockExcludeSuggest;
+    if (!box) return;
+    const rawQuery = mode === "anchor" ? state.unlockAnchorSearch : state.unlockExcludeSearch;
+    const trimmed = String(rawQuery || "").trim();
+    if (!open && !trimmed) {
+      box.hidden = true;
+      unlockConstraintFocusIdx[mode] = -1;
+      return;
+    }
+    const matches = getUnlockConstraintCandidatesClient(mode, trimmed);
+    if (!matches.length) {
+      box.innerHTML = `<div class="unlock-champ-suggest-empty">Không tìm thấy tướng khớp "${escapeHtml(trimmed)}".</div>`;
+      box.hidden = false;
+      unlockConstraintFocusIdx[mode] = -1;
+      return;
+    }
+    const focusIdx = unlockConstraintFocusIdx[mode];
+    const oppositeSet = new Set(mode === "anchor" ? state.unlockExcludeChampions : state.unlockAnchorChampions);
+    box.innerHTML = matches
+      .map((m, idx) => {
+        const ch = m.champ;
+        const icons = getEntityIcons(ch, "champions", ch.id);
+        const oppHint = oppositeSet.has(ch.id) ? (mode === "anchor" ? " · Đang loại trừ" : " · Đang ghim") : "";
+        return `
+          <button
+            type="button"
+            class="unlock-champ-suggest-item ${idx === focusIdx ? "is-focused" : ""}"
+            role="option"
+            aria-selected="${idx === focusIdx ? "true" : "false"}"
+            data-unlock-suggest-mode="${escapeHtml(mode)}"
+            data-unlock-suggest-champ="${escapeHtml(ch.id)}"
+          >
+            <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(m.name)}" width="24" height="24" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(icons)}>
+            <span class="unlock-champ-suggest-name">${escapeHtml(m.name)}</span>
+            <span class="unlock-champ-suggest-meta">${ch.cost}v · ${escapeHtml(m.traitsText)}${escapeHtml(oppHint)}</span>
+          </button>
+        `;
+      })
+      .join("");
+    box.hidden = false;
+  }
+
+  function addUnlockConstraintChamp(mode, rawChampId) {
+    const ch = resolveChamp(rawChampId);
+    if (!ch || ch.cost >= 7) return;
+    const cid = ch.id;
+    const nm = champDisplayName(ch);
+    if (mode === "anchor") {
+      if (state.unlockAnchorChampions.includes(cid)) return;
+      if (state.unlockAnchorChampions.length >= 6) {
+        showSyncToast("Chỉ có thể ghim tối đa 6 tướng cùng lúc.");
+        return;
+      }
+      const exIdx = state.unlockExcludeChampions.indexOf(cid);
+      if (exIdx !== -1) {
+        state.unlockExcludeChampions.splice(exIdx, 1);
+        showSyncToast(`Đã chuyển ${nm} từ Loại trừ sang Ghim tướng.`);
+      }
+      state.unlockAnchorChampions.push(cid);
+      state.unlockAnchorSearch = "";
+      if (dom.unlockAnchorSearch) dom.unlockAnchorSearch.value = "";
+    } else {
+      if (state.unlockExcludeChampions.includes(cid)) return;
+      if (state.unlockExcludeChampions.length >= 20) {
+        showSyncToast("Chỉ có thể loại trừ tối đa 20 tướng cùng lúc.");
+        return;
+      }
+      const anIdx = state.unlockAnchorChampions.indexOf(cid);
+      if (anIdx !== -1) {
+        state.unlockAnchorChampions.splice(anIdx, 1);
+        showSyncToast(`Đã chuyển ${nm} từ Ghim sang Loại trừ.`);
+      }
+      state.unlockExcludeChampions.push(cid);
+      state.unlockExcludeSearch = "";
+      if (dom.unlockExcludeSearch) dom.unlockExcludeSearch.value = "";
+    }
+    closeUnlockConstraintSuggests();
+    syncUnlockRouteUrl();
+    refreshUnlockPlans();
+  }
+
+  function removeUnlockConstraintChamp(mode, champId) {
+    const arr = mode === "anchor" ? state.unlockAnchorChampions : state.unlockExcludeChampions;
+    const idx = arr.indexOf(champId);
+    if (idx === -1) return;
+    arr.splice(idx, 1);
+    syncUnlockRouteUrl();
+    refreshUnlockPlans();
+  }
+
+  function renderUnlockSmeechControls() {
+    const isSmeech = state.unlockTarget === "smeech";
+    if (dom.unlockSmeechControls) {
+      dom.unlockSmeechControls.hidden = !isSmeech;
+    }
+    if (!isSmeech) {
+      closeUnlockConstraintSuggests();
+      return;
+    }
+    if (dom.unlockJazzPills) {
+      for (const btn of dom.unlockJazzPills.querySelectorAll("[data-smeech-jazz]")) {
+        const active = btn.dataset.smeechJazz === state.unlockJazzMode;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+    }
+    if (dom.unlockJazzEmblemShortcut) {
+      const hasJazzEmb = state.unlockEmblems.includes("DA_Jazz19_Emblem");
+      dom.unlockJazzEmblemShortcut.classList.toggle("is-active", hasJazzEmb);
+      dom.unlockJazzEmblemShortcut.setAttribute("aria-pressed", hasJazzEmb ? "true" : "false");
+      dom.unlockJazzEmblemShortcut.textContent = hasJazzEmb ? "✓ Đã bật Ấn Jazz" : "+ Ấn Jazz";
+    }
+    if (dom.unlockGoalPills) {
+      for (const btn of dom.unlockGoalPills.querySelectorAll("[data-smeech-goal]")) {
+        const active = btn.dataset.smeechGoal === state.unlockGoal;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+    }
+    if (dom.unlockAnchorChips) {
+      dom.unlockAnchorChips.innerHTML = state.unlockAnchorChampions
+        .map((cid) => {
+          const ch = state.champById.get(cid);
+          const nm = ch ? champDisplayName(ch) : cid;
+          const icons = getEntityIcons(ch, "champions", cid);
+          return `
+            <button
+              type="button"
+              class="unlock-constraint-chip"
+              role="listitem"
+              data-unlock-anchor-remove="${escapeHtml(cid)}"
+              aria-label="Bỏ ghim ${escapeHtml(nm)}"
+            >
+              <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(nm)}" width="20" height="20" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(icons)}>
+              <span>${escapeHtml(nm)}</span>
+              <span class="unlock-constraint-chip-remove" aria-hidden="true">✕</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+    if (dom.unlockExcludeChips) {
+      dom.unlockExcludeChips.innerHTML = state.unlockExcludeChampions
+        .map((cid) => {
+          const ch = state.champById.get(cid);
+          const nm = ch ? champDisplayName(ch) : cid;
+          const icons = getEntityIcons(ch, "champions", cid);
+          return `
+            <button
+              type="button"
+              class="unlock-constraint-chip unlock-constraint-chip--ban"
+              role="listitem"
+              data-unlock-exclude-remove="${escapeHtml(cid)}"
+              aria-label="Bỏ loại trừ ${escapeHtml(nm)}"
+            >
+              <img src="${escapeHtml(icons.src)}" alt="${escapeHtml(nm)}" width="20" height="20" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(icons)}>
+              <span>${escapeHtml(nm)}</span>
+              <span class="unlock-constraint-chip-remove" aria-hidden="true">✕</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+    if (dom.unlockAvoidMetaToggle) {
+      dom.unlockAvoidMetaToggle.checked = Boolean(state.unlockAvoidMetaComps);
+    }
+    if (dom.unlockDiverseToggle) {
+      dom.unlockDiverseToggle.checked = Boolean(state.unlockDiverseVariants);
+    }
   }
 
   function renderUnlockPlanner() {
@@ -19014,6 +20416,9 @@
       }
     }
 
+    // 3b. Creative Smeech + Jazz Workbench Controls (shown only when target === 'smeech')
+    renderUnlockSmeechControls();
+
     // 4. Optional Emblems Bar
     if (dom.unlockLevelWrap) dom.unlockLevelWrap.hidden = state.unlockTarget !== "smeech";
     if (dom.unlockLevelSelect) dom.unlockLevelSelect.value = String(state.unlockLevel || 9);
@@ -19048,7 +20453,11 @@
       return;
     }
     if (!planData || !planData.plans || !planData.plans.length) {
-      dom.unlockResultsList.innerHTML = `<div class="empty-state"><span>Đang chuẩn bị đội hình mở khóa cho mục tiêu này…</span></div>`;
+      const emptyMsg =
+        state.unlockTarget === "smeech" && !state.unlockPlanLoading
+          ? "Không tìm thấy tổ hợp Smeech khớp toàn bộ ràng buộc Ghim / Loại trừ + mốc Jazz hiện tại. Hãy thử bỏ bớt tướng loại trừ hoặc chuyển mốc Jazz sang Tự do."
+          : "Đang chuẩn bị đội hình mở khóa cho mục tiêu này…";
+      dom.unlockResultsList.innerHTML = `<div class="empty-state"><span>${escapeHtml(emptyMsg)}</span></div>`;
       return;
     }
 
@@ -19066,6 +20475,8 @@
         if (e.trait_id) activeEmbTraitCounts.set(e.trait_id, (activeEmbTraitCounts.get(e.trait_id) || 0) + 1);
       }
     }
+    const jazzTraitObj = state.traitById.get("DA_Jazz19") || null;
+    const jazzIcons = jazzTraitObj ? getEntityIcons(jazzTraitObj, "traits", "DA_Jazz19") : null;
 
     dom.unlockResultsList.innerHTML = planData.plans
       .map((plan) => {
@@ -19073,7 +20484,11 @@
           plan.unlock_board?.length &&
           plan.final_board?.length &&
           plan.unlock_board.join(",") !== plan.final_board.join(",");
-        const defaultPhase = STAR_UNLOCK_DEFAULT_TARGETS.has(planData.target) ? "unlock" : "final";
+        const defaultPhase =
+          STAR_UNLOCK_DEFAULT_TARGETS.has(planData.target) ||
+          (planData.target === "smeech" && Number(plan.target_level) === 8)
+            ? "unlock"
+            : "final";
         const activePhase = hasTwoBoards ? state.unlockPlanBoardView.get(plan.id) || defaultPhase : "final";
         const shownChamps = activePhase === "unlock" ? plan.unlock_board : plan.final_board;
         const activeCode =
@@ -19094,7 +20509,7 @@
         const collabSet = new Set(plan.collab_champions || []);
         const holderByChamp = new Map((plan.emblem_holders || []).map((h) => [h.champion_id, h]));
 
-        // Live stats & traits for the currently visible phase (especially when toggling Lv.6<->Lv.7, Lv.8<->Lv.9, Full Flex<->3 Collab!)
+        // Live stats & traits for the currently visible phase (especially when toggling Khung Mở Khóa <-> Khung Chốt)
         let displayTraits = plan.traits || [];
         let displayTanks = plan.tank_count;
         let displayCarries = plan.carry_count;
@@ -19120,9 +20535,9 @@
           }
           displayTanks = shownChamps.filter((c) => isTrueTankClient(state.champById.get(c))).length;
           displayCarries = shownChamps.length - displayTanks;
-          if (displayOdds && SET19_SHOP_ODDS_VI_CLIENT[shownChamps.length]) {
-            displayOdds = SET19_SHOP_ODDS_VI_CLIENT[shownChamps.length];
-          }
+        }
+        if (hasTwoBoards && displayOdds && SET19_SHOP_ODDS_VI_CLIENT[shownChamps.length]) {
+          displayOdds = SET19_SHOP_ODDS_VI_CLIENT[shownChamps.length];
         }
 
         const unitTilesHtml = shownChamps
@@ -19149,7 +20564,7 @@
                     const eObj = allEmbInfoMap.get(eid) || resolveItem(eid);
                     const eIcons = getEntityIcons(eObj, "items", eid);
                     const eName = eObj ? eObj.name || itemDisplayName(eObj) : eid;
-                    return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>`;
+                    return `<img data-item-id="${escapeHtml(eid)}" src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>`;
                   })
                   .join("")}</span>`
               : "";
@@ -19161,7 +20576,7 @@
                     const it = resolveItem(iid);
                     const iIcons = getEntityIcons(it, "items", iid);
                     const iName = it ? itemDisplayName(it) : iid;
-                    return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
+                    return `<img data-item-id="${escapeHtml(iid)}" src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" title="${escapeHtml(iName)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
                   })
                   .join("")}</div>`
               : "";
@@ -19187,22 +20602,91 @@
           })
           .join("");
 
-        const showSmeechNu = planData.target === "smeech" && plan.non_unique_traits?.length;
+        const isSmeechTarget = planData.target === "smeech";
+        const shownNuTraits = isSmeechTarget
+          ? activePhase === "unlock" || !hasTwoBoards
+            ? plan.non_unique_traits?.length
+              ? plan.non_unique_traits
+              : countActiveNonUniqueTraitsClient(shownChamps, activeEmbTraitCounts)
+            : countActiveNonUniqueTraitsClient(shownChamps, activeEmbTraitCounts)
+          : [];
+        const showSmeechNu = isSmeechTarget && shownNuTraits.length > 0;
+        let nuHeaderText = "";
+        if (showSmeechNu) {
+          const planLvl = Number(plan.target_level) || 9;
+          if (planLvl >= 9) {
+            nuHeaderText =
+              activePhase === "unlock" || !hasTwoBoards
+                ? `✓ Khung Mở Khóa đạt ${shownNuTraits.length}/9 Tộc/Hệ Không Duy Nhất (Mở khóa Smeech ngay ở Cấp ${planLvl}):`
+                : `✓ Khung Chốt duy trì ${shownNuTraits.length} Tộc/Hệ Không Duy Nhất (Khung mở đạt ${plan.non_unique_count}/9 ở Cấp ${planLvl}):`;
+          } else if (planLvl === 8) {
+            nuHeaderText =
+              activePhase === "unlock"
+                ? `Chuẩn bị Cấp 8: Đã gom ${shownNuTraits.length}/9 Tộc/Hệ Không Duy Nhất — lên Cấp 9 để mở Smeech:`
+                : `Dự kiến Cấp 9 (+ Smeech): Kích hoạt ${shownNuTraits.length} Tộc/Hệ Không Duy Nhất:`;
+          } else {
+            nuHeaderText = `Tích lũy sớm Cấp ${planLvl}: Đang kích ${shownNuTraits.length} Tộc/Hệ Không Duy Nhất (hướng lên Cấp 9 mở Smeech):`;
+          }
+        }
         const nuBoxHtml = showSmeechNu
           ? `
             <div class="unlock-nu-box">
-              <div class="unlock-nu-header">✓ Đạt ${plan.non_unique_count}/9 Tộc/Hệ Không Duy Nhất (Mở khóa Smeech ngay ở Cấp ${plan.target_level}):</div>
+              <div class="unlock-nu-header">${escapeHtml(nuHeaderText)}</div>
               <div class="unlock-nu-traits">
-                ${plan.non_unique_traits
+                ${shownNuTraits
                   .map((t) => {
                     const tIcons = getEntityIcons(t, "traits", t.id);
-                    return `<span class="unlock-nu-chip">${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(t.name)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>` : ""}<span>${t.active_breakpoint || t.count} ${escapeHtml(t.name)}</span></span>`;
+                    return `<span class="unlock-nu-chip" data-trait-id="${escapeHtml(t.id)}" data-trait-count="${t.count}" data-trait-bp="${t.active_breakpoint || ""}">${tIcons.src ? `<img src="${escapeHtml(tIcons.src)}" alt="${escapeHtml(t.name)}" width="15" height="15" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(tIcons)}>` : ""}<span>${t.active_breakpoint || t.count} ${escapeHtml(t.name)}</span></span>`;
                   })
                   .join("")}
               </div>
             </div>
           `
           : "";
+
+        // Dynamic Live Jazz Scaling Banner (updates live when switching Khung Mở Khóa <-> Khung Chốt!)
+        let jazzBannerHtml = "";
+        if (isSmeechTarget || (plan.jazz_bonus && (plan.jazz_bonus.unlock || plan.jazz_bonus.final))) {
+          const jbObj = plan.jazz_bonus || {};
+          const phaseKey = activePhase === "unlock" ? "unlock" : "final";
+          const fallbackBonus = computeJazzBonusClient(
+            shownNuTraits.length || countActiveNonUniqueTraitsClient(shownChamps, activeEmbTraitCounts).length,
+            countTraitOnBoardClient(shownChamps, "DA_Jazz19", activeEmbTraitCounts)
+          );
+          const activeJazzBonus =
+            jbObj[phaseKey] && typeof jbObj[phaseKey].tier === "number" ? jbObj[phaseKey] : fallbackBonus;
+          const otherPhaseKey = phaseKey === "unlock" ? "final" : "unlock";
+          const otherJazzBonus = jbObj[otherPhaseKey] && typeof jbObj[otherPhaseKey].tier === "number" ? jbObj[otherPhaseKey] : null;
+          const tierVal = [0, 2, 3, 4].includes(activeJazzBonus.tier) ? activeJazzBonus.tier : 0;
+          let jazzSubText = "";
+          if (hasTwoBoards && phaseKey === "unlock" && otherJazzBonus && otherJazzBonus.tier > tierVal) {
+            jazzSubText = `Đổi sang Khung Chốt (+ Smeech) → đạt ${otherJazzBonus.tier} Jazz!`;
+          } else if (hasTwoBoards) {
+            jazzSubText = phaseKey === "unlock" ? "Đang xem: Khung Mở Khóa" : "Đang xem: Khung Chốt";
+          } else if (tierVal > 0) {
+            jazzSubText = `Scale theo ${activeJazzBonus.non_unique_count} Tộc/Hệ`;
+          } else {
+            jazzSubText = "0 tướng Jazz trên khung";
+          }
+          const jazzIconImg =
+            jazzIcons && jazzIcons.src
+              ? `<img src="${escapeHtml(jazzIcons.src)}" alt="Jazz" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(jazzIcons)}>`
+              : "";
+          jazzBannerHtml = `
+            <div class="unlock-jazz-banner unlock-jazz-tier--${tierVal}" role="note">
+              <span class="unlock-jazz-banner-main">
+                ${jazzIconImg}
+                <strong>${escapeHtml(activeJazzBonus.label_vi || fallbackBonus.label_vi)}</strong>
+              </span>
+              <span class="unlock-jazz-banner-sub">${escapeHtml(jazzSubText)}</span>
+            </div>
+          `;
+        }
+
+        const shownGoldCost =
+          activePhase === "unlock" && Number(plan.total_gold_cost) > 0
+            ? Number(plan.total_gold_cost)
+            : shownChamps.reduce((s, cid) => s + (state.champById.get(cid)?.cost || 1), 0);
 
         // Show Sona Producer tip ONLY when Sona 7g is actually on the displayed board!
         const hasSonaOnShown = shownChamps.includes("DA_Sona19");
@@ -19250,7 +20734,7 @@
 
         const traitsHtml = normalizeAndSortTraitSummaries(displayTraits)
           .filter((t) => t.active_breakpoint != null || t.style > 0)
-          .slice(0, 9)
+          .slice(0, isSmeechTarget ? 12 : 9)
           .map((t) => renderTraitChipHexHtml(t, { compact: true }))
           .join("");
 
@@ -19283,12 +20767,16 @@
                 </div>
               </div>
               <div class="unlock-plan-badges">
+                ${plan.novelty_badge ? `<span class="unlock-novelty-badge">${escapeHtml(plan.novelty_badge)}</span>` : ""}
+                ${plan.creative_web_label ? `<span class="unlock-web-badge">${escapeHtml(plan.creative_web_label)}</span>` : ""}
+                ${isSmeechTarget && shownGoldCost > 0 ? `<span class="unlock-gold-pill" title="Tổng giá vàng gốc của khung tướng đang xem">${shownGoldCost} vàng</span>` : ""}
                 ${plan.phase_badge ? `<span class="unlock-phase-pill">${escapeHtml(plan.phase_badge)}</span>` : ""}
                 ${displayOdds ? `<span class="unlock-odds-pill" title="Tỉ lệ ra tướng 1v/2v/3v/4v/5v trong cửa hàng Set 19">${escapeHtml(displayOdds)}</span>` : ""}
                 <span class="unlock-balance-pill">${displayTanks} Tank · ${displayCarries} Dame</span>
               </div>
             </div>
 
+            ${jazzBannerHtml}
             ${nuBoxHtml}
             ${producerHtml}
             ${swapOrToggleHtml}
@@ -19314,7 +20802,7 @@
                 data-copy-team-label="${escapeHtml(plan.name)}"
                 aria-label="Sao chép mã Team Planner cho ${escapeHtml(plan.name)}"
               >
-                Mã Team Planner
+                Chép mã Team Planner
               </button>
               <button
                 type="button"
@@ -19329,7 +20817,7 @@
                 class="btn btn-sm btn-primary"
                 data-unlock-load-board="${escapeHtml(plan.id)}"
               >
-                Lắp Thử Lên Bàn Cờ
+                Mở trong Builder
               </button>
             </div>
 
@@ -19738,12 +21226,44 @@
       const rawEmbs = (params.get("e") || "").trim();
       const embList = rawEmbs ? rawEmbs.split(",").map((s) => s.trim()).filter(Boolean) : [];
       const lvlRaw = Number(params.get("lvl"));
-      const lvl = Number.isInteger(lvlRaw) && lvlRaw >= 8 && lvlRaw <= 10 ? lvlRaw : 9;
+      const lvl = Number.isInteger(lvlRaw) && lvlRaw >= 5 && lvlRaw <= 10 ? lvlRaw : 9;
+      const jazzRaw = (params.get("jazz") || "any").trim().toLowerCase();
+      const jazzMode = SMEECH_JAZZ_MODES_CLIENT.has(jazzRaw) ? jazzRaw : "any";
+      const goalRaw = (params.get("goal") || "balanced").trim().toLowerCase();
+      const goal = SMEECH_GOALS_CLIENT.has(goalRaw) ? goalRaw : "balanced";
+      const rawPin = (params.get("pin") || "").trim();
+      const anchorChampions = rawPin ? rawPin.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6) : [];
+      const rawBan = (params.get("ban") || "").trim();
+      const excludeChampions = rawBan ? rawBan.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 20) : [];
+      const avoidMetaComps = params.get("avoid_meta") !== "0";
+      const diverseVariants = params.get("diverse") !== "0";
+      const seedRaw = Number(params.get("seed"));
+      const variantSeed = Number.isInteger(seedRaw) && seedRaw >= 0 && seedRaw <= 999 ? seedRaw : 0;
+      const hasSmeechCustom =
+        target === "smeech" &&
+        (jazzMode !== "any" ||
+          goal !== "balanced" ||
+          lvl !== 9 ||
+          anchorChampions.length > 0 ||
+          excludeChampions.length > 0 ||
+          !avoidMetaComps ||
+          !diverseVariants ||
+          variantSeed > 0);
+
       const qs = new URLSearchParams();
-      if (target !== "smeech") qs.set("target", target);
+      if (target !== "smeech" || hasSmeechCustom) qs.set("target", target);
       if (target === "sona_collab" && collabGroupId) qs.set("group", String(collabGroupId));
       if (embList.length) qs.set("e", embList.join(","));
-      if (target === "smeech" && lvl !== 9) qs.set("lvl", String(lvl));
+      if (target === "smeech") {
+        if (jazzMode !== "any") qs.set("jazz", jazzMode);
+        if (goal !== "balanced") qs.set("goal", goal);
+        if (lvl !== 9) qs.set("lvl", String(lvl));
+        if (anchorChampions.length) qs.set("pin", anchorChampions.join(","));
+        if (excludeChampions.length) qs.set("ban", excludeChampions.join(","));
+        if (!avoidMetaComps) qs.set("avoid_meta", "0");
+        if (!diverseVariants) qs.set("diverse", "0");
+        if (variantSeed > 0) qs.set("seed", String(variantSeed));
+      }
       const canonical = qs.toString() ? `/unlocks?${qs.toString()}` : "/unlocks";
       return {
         name: "unlocks",
@@ -19753,6 +21273,14 @@
         collabGroupId,
         emblems: embList,
         level: lvl,
+        jazzMode,
+        goal,
+        anchorChampions,
+        excludeChampions,
+        avoidMetaComps,
+        diverseVariants,
+        variantSeed,
+        hasQueryParams: Boolean(searchStr),
         canonical,
       };
     }
@@ -19997,18 +21525,52 @@
         state.unlockCollabGroupId = info.collabGroupId;
         state.unlockCustomCollabMode = false;
       }
-      if (info.level) state.unlockLevel = info.level;
+      if (info.hasQueryParams) {
+        if (info.level) state.unlockLevel = Math.max(5, Math.min(10, Number(info.level) || 9));
+        if (info.jazzMode && SMEECH_JAZZ_MODES_CLIENT.has(info.jazzMode)) state.unlockJazzMode = info.jazzMode;
+        if (info.goal && SMEECH_GOALS_CLIENT.has(info.goal)) state.unlockGoal = info.goal;
+        if (typeof info.avoidMetaComps === "boolean") state.unlockAvoidMetaComps = info.avoidMetaComps;
+        if (typeof info.diverseVariants === "boolean") state.unlockDiverseVariants = info.diverseVariants;
+        if (Number.isInteger(info.variantSeed)) state.unlockVariantSeed = Math.max(0, Math.min(999, info.variantSeed));
+      }
       if (state.isLoadingInitial) {
         pendingUnlockRoute = {
           target: state.unlockTarget,
           collabGroupId: info.collabGroupId || null,
           emblems: info.emblems || [],
-          level: state.unlockLevel,
+          level: info.hasQueryParams ? state.unlockLevel : null,
+          jazzMode: info.hasQueryParams ? state.unlockJazzMode : null,
+          goal: info.hasQueryParams ? state.unlockGoal : null,
+          anchorChampions: info.anchorChampions || [],
+          excludeChampions: info.excludeChampions || [],
+          avoidMetaComps: info.hasQueryParams ? state.unlockAvoidMetaComps : null,
+          diverseVariants: info.hasQueryParams ? state.unlockDiverseVariants : null,
+          variantSeed: info.hasQueryParams ? state.unlockVariantSeed : null,
+          hasQueryParams: Boolean(info.hasQueryParams),
         };
       } else {
-        if (info.emblems && info.emblems.length) {
+        if (info.hasQueryParams || (info.emblems && info.emblems.length)) {
           const allInfos = listEmblemInfosClient();
-          state.unlockEmblems = info.emblems.map((ref) => resolveEmblemRefClient(ref, allInfos)?.id).filter(Boolean);
+          state.unlockEmblems = (info.emblems || []).map((ref) => resolveEmblemRefClient(ref, allInfos)?.id).filter(Boolean);
+        }
+        if (info.hasQueryParams) {
+          const resolvedPins = Array.from(
+            new Set(
+              (info.anchorChampions || [])
+                .map((ref) => resolveChamp(ref)?.id)
+                .filter((cid) => cid && (state.champById.get(cid)?.cost || 1) < 7)
+            )
+          ).slice(0, 6);
+          const pinSet = new Set(resolvedPins);
+          const resolvedBans = Array.from(
+            new Set(
+              (info.excludeChampions || [])
+                .map((ref) => resolveChamp(ref)?.id)
+                .filter((cid) => cid && !pinSet.has(cid) && (state.champById.get(cid)?.cost || 1) < 7)
+            )
+          ).slice(0, 20);
+          state.unlockAnchorChampions = resolvedPins;
+          state.unlockExcludeChampions = resolvedBans;
         }
         refreshUnlockPlans();
       }
@@ -20139,8 +21701,32 @@
         const allInfos = listEmblemInfosClient();
         state.unlockTarget = req.target || "smeech";
         if (req.collabGroupId) state.unlockCollabGroupId = req.collabGroupId;
-        state.unlockLevel = req.level || 9;
+        if (req.level != null) state.unlockLevel = Math.max(5, Math.min(10, Number(req.level) || 9));
+        if (req.jazzMode && SMEECH_JAZZ_MODES_CLIENT.has(req.jazzMode)) state.unlockJazzMode = req.jazzMode;
+        if (req.goal && SMEECH_GOALS_CLIENT.has(req.goal)) state.unlockGoal = req.goal;
+        if (typeof req.avoidMetaComps === "boolean") state.unlockAvoidMetaComps = req.avoidMetaComps;
+        if (typeof req.diverseVariants === "boolean") state.unlockDiverseVariants = req.diverseVariants;
+        if (Number.isInteger(req.variantSeed)) state.unlockVariantSeed = Math.max(0, Math.min(999, req.variantSeed));
         state.unlockEmblems = (req.emblems || []).map((ref) => resolveEmblemRefClient(ref, allInfos)?.id).filter(Boolean);
+        if (req.hasQueryParams) {
+          const resolvedPins = Array.from(
+            new Set(
+              (req.anchorChampions || [])
+                .map((ref) => resolveChamp(ref)?.id)
+                .filter((cid) => cid && (state.champById.get(cid)?.cost || 1) < 7)
+            )
+          ).slice(0, 6);
+          const pinSet = new Set(resolvedPins);
+          const resolvedBans = Array.from(
+            new Set(
+              (req.excludeChampions || [])
+                .map((ref) => resolveChamp(ref)?.id)
+                .filter((cid) => cid && !pinSet.has(cid) && (state.champById.get(cid)?.cost || 1) < 7)
+            )
+          ).slice(0, 20);
+          state.unlockAnchorChampions = resolvedPins;
+          state.unlockExcludeChampions = resolvedBans;
+        }
       }
       refreshUnlockPlans();
     } else if (state.activeRoute === "builder") {
@@ -28367,11 +29953,126 @@
     if (!nextTarget || nextTarget === state.unlockTarget) return;
     state.unlockTarget = nextTarget;
     state.expandedUnlockHexIds.clear();
+    closeUnlockConstraintSuggests();
     syncUnlockRouteUrl();
     refreshUnlockPlans();
   };
   if (dom.unlockTargetsSpecialGrid) dom.unlockTargetsSpecialGrid.addEventListener("click", onUnlockTargetClick);
   if (dom.unlockTargetsClassicGrid) dom.unlockTargetsClassicGrid.addEventListener("click", onUnlockTargetClick);
+
+  // Creative Smeech + Jazz Workbench Controls (/unlocks)
+  if (dom.unlockJazzPills) {
+    dom.unlockJazzPills.addEventListener("click", (e) => {
+      const embBtn = e.target.closest("#unlockJazzEmblemShortcut");
+      if (embBtn) {
+        const idx = state.unlockEmblems.indexOf("DA_Jazz19_Emblem");
+        if (idx !== -1) state.unlockEmblems.splice(idx, 1);
+        else state.unlockEmblems.push("DA_Jazz19_Emblem");
+        syncUnlockRouteUrl();
+        refreshUnlockPlans();
+        return;
+      }
+      const pill = e.target.closest("[data-smeech-jazz]");
+      if (!pill) return;
+      const nextJazz = pill.dataset.smeechJazz;
+      if (!SMEECH_JAZZ_MODES_CLIENT.has(nextJazz) || nextJazz === state.unlockJazzMode) return;
+      state.unlockJazzMode = nextJazz;
+      state.unlockPlanBoardView.clear();
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.unlockGoalPills) {
+    dom.unlockGoalPills.addEventListener("click", (e) => {
+      const pill = e.target.closest("[data-smeech-goal]");
+      if (!pill) return;
+      const nextGoal = pill.dataset.smeechGoal;
+      if (!SMEECH_GOALS_CLIENT.has(nextGoal) || nextGoal === state.unlockGoal) return;
+      state.unlockGoal = nextGoal;
+      state.unlockPlanBoardView.clear();
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  const bindUnlockConstraintPicker = (mode, inputEl, suggestEl, chipsEl) => {
+    if (inputEl) {
+      inputEl.addEventListener("input", () => {
+        if (mode === "anchor") state.unlockAnchorSearch = inputEl.value;
+        else state.unlockExcludeSearch = inputEl.value;
+        unlockConstraintFocusIdx[mode] = inputEl.value.trim() ? 0 : -1;
+        renderUnlockConstraintSuggest(mode, { open: true });
+      });
+      inputEl.addEventListener("focus", () => {
+        renderUnlockConstraintSuggest(mode, { open: true });
+      });
+      inputEl.addEventListener("keydown", (e) => {
+        if (!suggestEl) return;
+        const items = Array.from(suggestEl.querySelectorAll(".unlock-champ-suggest-item"));
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeUnlockConstraintSuggests();
+          return;
+        }
+        if (!items.length) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          unlockConstraintFocusIdx[mode] = (unlockConstraintFocusIdx[mode] + 1) % items.length;
+          renderUnlockConstraintSuggest(mode, { open: true });
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          unlockConstraintFocusIdx[mode] = (unlockConstraintFocusIdx[mode] - 1 + items.length) % items.length;
+          renderUnlockConstraintSuggest(mode, { open: true });
+        } else if (e.key === "Enter") {
+          const targetIdx = unlockConstraintFocusIdx[mode] >= 0 ? unlockConstraintFocusIdx[mode] : 0;
+          const picked = items[targetIdx];
+          if (picked?.dataset.unlockSuggestChamp) {
+            e.preventDefault();
+            addUnlockConstraintChamp(mode, picked.dataset.unlockSuggestChamp);
+          }
+        }
+      });
+    }
+    if (suggestEl) {
+      suggestEl.addEventListener("click", (e) => {
+        const item = e.target.closest("[data-unlock-suggest-champ]");
+        if (!item) return;
+        addUnlockConstraintChamp(mode, item.dataset.unlockSuggestChamp);
+      });
+    }
+    if (chipsEl) {
+      chipsEl.addEventListener("click", (e) => {
+        const rm = e.target.closest(mode === "anchor" ? "[data-unlock-anchor-remove]" : "[data-unlock-exclude-remove]");
+        if (!rm) return;
+        const cid = mode === "anchor" ? rm.dataset.unlockAnchorRemove : rm.dataset.unlockExcludeRemove;
+        if (cid) removeUnlockConstraintChamp(mode, cid);
+      });
+    }
+  };
+  bindUnlockConstraintPicker("anchor", dom.unlockAnchorSearch, dom.unlockAnchorSuggest, dom.unlockAnchorChips);
+  bindUnlockConstraintPicker("exclude", dom.unlockExcludeSearch, dom.unlockExcludeSuggest, dom.unlockExcludeChips);
+
+  if (dom.unlockAvoidMetaToggle) {
+    dom.unlockAvoidMetaToggle.addEventListener("change", () => {
+      state.unlockAvoidMetaComps = Boolean(dom.unlockAvoidMetaToggle.checked);
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.unlockDiverseToggle) {
+    dom.unlockDiverseToggle.addEventListener("change", () => {
+      state.unlockDiverseVariants = Boolean(dom.unlockDiverseToggle.checked);
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
+  if (dom.unlockShuffleBtn) {
+    dom.unlockShuffleBtn.addEventListener("click", () => {
+      state.unlockVariantSeed = ((Number(state.unlockVariantSeed) || 0) + 1) % 100;
+      state.unlockPlanBoardView.clear();
+      syncUnlockRouteUrl();
+      refreshUnlockPlans();
+    });
+  }
 
   if (dom.collabGroupSearch) {
     dom.collabGroupSearch.addEventListener("input", () => {
@@ -28444,7 +30145,8 @@
 
   if (dom.unlockLevelSelect) {
     dom.unlockLevelSelect.addEventListener("change", () => {
-      state.unlockLevel = Math.min(10, Math.max(8, Number(dom.unlockLevelSelect.value) || 9));
+      state.unlockLevel = Math.min(10, Math.max(5, Number(dom.unlockLevelSelect.value) || 9));
+      state.unlockPlanBoardView.clear();
       syncUnlockRouteUrl();
       refreshUnlockPlans();
     });
@@ -28504,6 +30206,7 @@
       }
     });
     dom.unlockResultsList.addEventListener("mouseover", (e) => {
+      if (e.target.closest("[data-item-id], [data-trait-id]")) return;
       const unit = e.target.closest("[data-tooltip-champ], .static-hex-unit[data-champ-id]");
       if (unit) {
         const cid = unit.dataset.tooltipChamp || unit.dataset.champId;
@@ -28531,6 +30234,7 @@
   });
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".player-input-wrap")) hideAllPlayerSuggests();
+    if (!e.target.closest(".unlock-constraint-input-wrap")) closeUnlockConstraintSuggests();
   });
 
   if (dom.playerSearchForm) {

@@ -16,6 +16,7 @@ Also powers the interactive Unlock & Collab Comp Planner:
 
 from __future__ import annotations
 
+import zlib
 from collections import Counter
 from typing import Any
 
@@ -1391,120 +1392,1110 @@ def export_unlock_catalog(catalog: CatalogProtocol) -> dict[str, Any]:
     }
 
 
+JAZZ_TRAIT_ID = "DA_Jazz19"
+MOSHER_TRAIT_ID = "DA_Mosher19"
+JAZZ_BASE_UNITS: tuple[str, ...] = ("DA_Lucian19", "DA_Bard19", "DA_Galio19")
+
+# Six distinct Set 19 trait-web axes for creative combinatorial Smeech + Jazz exploration.
+SMEECH_CREATIVE_WEBS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "illbeats-edm",
+        "label": "Illbeats · EDM · Dũng Sĩ · Tốc Kích",
+        "traits": {
+            "DA_Illbeats19": 12.0,
+            "DA_EDM19": 14.0,
+            "DA_Juggernaut19": 9.0,
+            "DA_Swiftstriker19": 9.0,
+            "DA_Frontman19": 5.0,
+        },
+        "units": {
+            "DA_Illaoi19": 10.0,
+            "DA_Braum19": 10.0,
+            "DA_Yuumi19": 10.0,
+            "DA_Jax19": 12.0,
+            "DA_Vi19": 10.0,
+            "DA_Draven19": 7.0,
+        },
+    },
+    {
+        "id": "classical-renegade",
+        "label": "Cổ Điển · Ngoại Đạo · Xạ Thuật Sư · Đồ Tể",
+        "traits": {
+            "DA_Virtuosos19": 12.0,
+            "DA_Renegade19": 12.0,
+            "DA_Trickshot19": 11.0,
+            "DA_Mosher19": 10.0,
+            "DA_Bodyguard19": 5.0,
+        },
+        "units": {
+            "DA_Nasus19": 10.0,
+            "DA_Katarina19": 10.0,
+            "DA_Jhin19": 9.0,
+            "DA_Samira19": 12.0,
+            "DA_Draven19": 9.0,
+            "DA_RenataGlasc19": 8.0,
+            "DA_Vladimir19": 9.0,
+            "DA_Pyke19": 9.0,
+        },
+    },
+    {
+        "id": "kda-manager-prodigy",
+        "label": "K/DA · Quản Lý · Phi Thường · Encore",
+        "traits": {
+            "DA_KDA19": 12.0,
+            "DA_Manager19": 13.0,
+            "DA_Prodigy19": 11.0,
+            "DA_Encore19": 8.0,
+            "DA_Bodyguard19": 5.0,
+        },
+        "units": {
+            "DA_Neeko19": 10.0,
+            "DA_Leona19": 12.0,
+            "DA_Gragas19": 9.0,
+            "DA_Ekko19": 10.0,
+            "DA_Alune19": 12.0,
+            "DA_DrMundo19": 9.0,
+            "DA_19_Ahri": 7.0,
+        },
+    },
+    {
+        "id": "rock-pentakill-mosher",
+        "label": "Rock · Pentakill · Biên Đạo · Hát Chính · Đồ Tể",
+        "traits": {
+            "DA_DemonVision19": 12.0,
+            "DA_Pentakill19": 12.0,
+            "DA_Choreographer19": 11.0,
+            "DA_Frontman19": 8.0,
+            "DA_Mosher19": 10.0,
+            "DA_Juggernaut19": 7.0,
+        },
+        "units": {
+            "DA_Swain19": 10.0,
+            "DA_Olaf19": 11.0,
+            "DA_Viego19": 12.0,
+            "DA_Sett19": 9.0,
+            "DA_Yone19": 10.0,
+            "DA_Camille19": 8.0,
+            "DA_Kayn19": 8.0,
+        },
+    },
+    {
+        "id": "td-hitmaker-gufeng",
+        "label": "True Damage · Hitmaker · Cổ Phong · Vệ Sĩ",
+        "traits": {
+            "DA_TrueDamage19": 13.0,
+            "DA_Hitmaker19": 10.0,
+            "DA_Heavenscale19": 13.0,
+            "DA_Bodyguard19": 8.0,
+            "DA_Prodigy19": 7.0,
+        },
+        "units": {
+            "DA_Ekko19": 11.0,
+            "DA_Xayah19": 12.0,
+            "DA_Senna19": 10.0,
+            "DA_KSante19": 9.0,
+            "DA_Lucian19": 8.0,
+            "DA_Janna19": 10.0,
+            "DA_Yasuo19": 9.0,
+            "DA_Wukong19": 9.0,
+        },
+    },
+    {
+        "id": "pure-optimum",
+        "label": "Tối Ưu Tổ Hợp Thuần",
+        "traits": {},
+        "units": {},
+    },
+)
+
+_DISTINCTIVE_WEB_TRAITS: frozenset[str] = frozenset(
+    {
+        "DA_Illbeats19",
+        "DA_EDM19",
+        "DA_Virtuosos19",
+        "DA_Renegade19",
+        "DA_KDA19",
+        "DA_Manager19",
+        "DA_Prodigy19",
+        "DA_Heavenscale19",
+        "DA_DemonVision19",
+        "DA_Pentakill19",
+        "DA_TrueDamage19",
+        "DA_IonicSpark19",
+        "DA_OceanSong19",
+        "DA_Mosher19",
+        "DA_Choreographer19",
+        "DA_Trickshot19",
+        "DA_Swiftstriker19",
+    }
+)
+
+
+def _format_pct(val: float) -> str:
+    """Format a percentage float cleanly (e.g. 15.0 -> '15', 22.5 -> '22.5', 24.75 -> '24.75')."""
+    rounded = round(float(val), 2)
+    if abs(rounded - round(rounded)) < 1e-6:
+        return str(int(round(rounded)))
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
+def compute_jazz_bonus(non_unique_count: int, jazz_count: int) -> dict[str, Any]:
+    """Compute exact Set 19 Jazz trait HP & Damage Amp scaling for a given active non-unique trait count."""
+    n_traits = max(0, int(non_unique_count))
+    j_cnt = max(0, int(jazz_count))
+    if j_cnt >= 4:
+        tier = 4
+        team_pct = round(1.5 * n_traits, 2)
+        jazz_pct = round(2.25 * n_traits, 2)
+        label_vi = (
+            f"4 Jazz × {n_traits} Tộc/Hệ → Toàn đội +{_format_pct(team_pct)}% · "
+            f"Tướng Jazz (Smeech) +{_format_pct(jazz_pct)}% Máu & KĐST"
+        )
+    elif j_cnt >= 3:
+        tier = 3
+        team_pct = round(1.5 * n_traits, 2)
+        jazz_pct = team_pct
+        label_vi = (
+            f"3 Jazz × {n_traits} Tộc/Hệ → Toàn đội +{_format_pct(team_pct)}% Máu & "
+            f"+{_format_pct(team_pct)}% KĐST"
+        )
+    elif j_cnt >= 2:
+        tier = 2
+        team_pct = round(1.0 * n_traits, 2)
+        jazz_pct = team_pct
+        label_vi = (
+            f"2 Jazz × {n_traits} Tộc/Hệ → Toàn đội +{_format_pct(team_pct)}% Máu & "
+            f"+{_format_pct(team_pct)}% KĐST"
+        )
+    else:
+        tier = 0
+        team_pct = 0.0
+        jazz_pct = 0.0
+        if j_cnt == 0:
+            label_vi = "Không dùng Jazz — Nhánh sáng tạo thuần"
+        else:
+            label_vi = "1 Jazz (Chưa kích mốc 2) — Có thể kẹp thêm 1 tướng Jazz hoặc Ấn Jazz"
+
+    return {
+        "count": j_cnt,
+        "tier": tier,
+        "non_unique_count": n_traits,
+        "team_hp_pct": team_pct,
+        "team_amp_pct": team_pct,
+        "jazz_hp_pct": jazz_pct,
+        "jazz_amp_pct": jazz_pct,
+        "label_vi": label_vi,
+    }
+
+
+def _count_trait_on_board(
+    champ_ids: list[str],
+    trait_id: str,
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+) -> int:
+    """Count total active units for trait_id on champ_ids including non-native emblem holders."""
+    unique_ids = list(dict.fromkeys(cid for cid in champ_ids if cid in catalog.champions))
+    native = sum(1 for cid in unique_ids if trait_id in catalog.champions[cid].traits)
+    emb = emblem_trait_counts.get(trait_id, 0)
+    if emb > 0:
+        non_native = sum(1 for cid in unique_ids if trait_id not in catalog.champions[cid].traits)
+        native += min(emb, non_native)
+    return native
+
+
+def _seed_hash(key: str, seed: int) -> int:
+    """Deterministic cross-process 32-bit hash for variant_seed tie-breaking."""
+    return zlib.crc32(f"{seed}:{key}".encode("utf-8")) & 0xFFFFFFFF
+
+
+def _derive_creative_web_label(
+    active_nu_traits: list[CompTraitSummary],
+    axis_label: str,
+    jazz_tier: int,
+) -> str:
+    """Build a concise Vietnamese web badge from the board's actual active non-unique traits."""
+    parts: list[str] = []
+    if jazz_tier >= 2:
+        parts.append(f"Jazz {jazz_tier}")
+
+    # Prefer distinctive non-1-piece traits first, falling back to Heartsteel / R&B only if needed
+    ranked = sorted(
+        [t for t in active_nu_traits if t.id != JAZZ_TRAIT_ID],
+        key=lambda t: (
+            0 if t.id in ("DA_Heartsteel19", "DA_RnB19") else 1,
+            1 if t.id in _DISTINCTIVE_WEB_TRAITS else 0,
+            t.active_breakpoint or 0,
+            t.count,
+            t.name,
+        ),
+        reverse=True,
+    )
+    for tr in ranked:
+        if len(parts) >= 3:
+            break
+        if tr.name not in parts:
+            parts.append(tr.name)
+
+    return " · ".join(parts) if parts else axis_label
+
+
+def _pick_best_smeech_swap(
+    unlock_board: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    *,
+    target_level: int,
+    jazz_mode: str,
+    min_tanks: int,
+    anchor_set: set[str],
+) -> tuple[str | None, list[str]]:
+    """Select the optimal unit to swap out for DA_Smeech19 on Lv.9–10 boards."""
+    unique_board = list(dict.fromkeys(cid for cid in unlock_board if cid in catalog.champions))
+    if not unique_board:
+        return None, ["DA_Smeech19"]
+
+    req_final_jazz = 4 if jazz_mode == "jazz4" else (3 if jazz_mode == "jazz3" else (2 if jazz_mode == "jazz2" else 0))
+    best_swap: str | None = None
+    best_final: list[str] = unique_board[:-1] + ["DA_Smeech19"]
+    best_score = -1e12
+
+    for cand_out in unique_board:
+        f_board = [cid for cid in unique_board if cid != cand_out] + ["DA_Smeech19"]
+        ok_f, _ = check_board_unlock_compatibility(
+            f_board,
+            emblem_trait_counts,
+            target_level,
+            catalog,
+            allow_targets={"DA_Smeech19"},
+        )
+        f_nu = count_active_non_unique_traits(f_board, emblem_trait_counts, catalog)
+        f_jazz = _count_trait_on_board(f_board, JAZZ_TRAIT_ID, emblem_trait_counts, catalog)
+        f_mosher = _count_trait_on_board(f_board, MOSHER_TRAIT_ID, emblem_trait_counts, catalog)
+        f_tanks = sum(1 for cid in f_board if "tank" in (catalog.champions[cid].role or "").lower())
+        out_ch = catalog.champions[cand_out]
+        out_is_jazz = JAZZ_TRAIT_ID in out_ch.traits
+        out_is_tank = "tank" in (out_ch.role or "").lower()
+
+        score = len(f_nu) * 28.0
+        if not ok_f:
+            score -= 2200.0
+        if f_tanks < min_tanks:
+            score -= (min_tanks - f_tanks) * 650.0
+        if req_final_jazz > 0 and f_jazz < req_final_jazz:
+            score -= (req_final_jazz - f_jazz) * 900.0
+
+        # Strongly reward hitting 4 Jazz (Lucian + Bard + Galio + Smeech) and 2 Mosher (Smeech + Mosher)
+        if f_jazz >= 4:
+            score += 180.0 if jazz_mode in ("jazz3", "jazz4") else 105.0
+        elif f_jazz == 3:
+            score += 45.0
+        elif f_jazz == 2:
+            score += 18.0
+        if f_mosher >= 2:
+            score += 44.0
+
+        # Prefer swapping out cheaper non-Jazz, non-tank, non-anchored bridge units
+        if out_is_jazz:
+            score -= 75.0
+        if out_is_tank and f_tanks <= min_tanks:
+            score -= 35.0
+        if cand_out in anchor_set:
+            score -= 190.0
+        score += (5 - min(5, out_ch.cost)) * 5.0
+        # Slight tie-break favoring keeping carry units with higher cost
+        score += sum(catalog.champions[cid].cost for cid in f_board if cid != "DA_Smeech19") * 0.4
+
+        if score > best_score:
+            best_score = score
+            best_swap = cand_out
+            best_final = f_board
+
+    return best_swap, best_final
+
+
+def _suggest_lv9_bridges(
+    unlock_board: list[str],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    *,
+    exclude_set: set[str],
+    no_5cost_no_unlock: bool,
+    jazz_mode: str,
+    max_bridges: int = 3,
+) -> list[str]:
+    """Suggest 1–3 concrete Set 19 bridge champions to scale an early Lv.5–8 board to 9/9 traits at Lv.9."""
+    cur = list(dict.fromkeys(cid for cid in unlock_board if cid in catalog.champions))
+    cur_set = set(cur)
+    suggestions: list[str] = []
+    target_slots = min(9, len(cur) + max_bridges)
+
+    while len(cur) < target_slots:
+        cur_nu = count_active_non_unique_traits(cur, emblem_trait_counts, catalog)
+        if len(cur_nu) >= 9 and len(suggestions) >= 1:
+            break
+        best_cid: str | None = None
+        best_score = -1e9
+        for ch in catalog.champions.values():
+            if ch.id in cur_set or ch.id in exclude_set or ch.cost >= 7 or ch.id == "DA_Smeech19":
+                continue
+            if jazz_mode == "none" and JAZZ_TRAIT_ID in ch.traits:
+                continue
+            ul = SET19_UNLOCK_RULES.get(ch.id)
+            if no_5cost_no_unlock and (ch.cost >= 5 or ul is not None):
+                continue
+            if ul and ul.get("is_hard_commit"):
+                continue
+            if not can_add_unit_unlock_safe(ch.id, cur, emblem_trait_counts, 9, catalog):
+                continue
+            cand = cur + [ch.id]
+            new_nu = count_active_non_unique_traits(cand, emblem_trait_counts, catalog)
+            gain = len(new_nu) - len(cur_nu)
+            is_jazz = JAZZ_TRAIT_ID in ch.traits
+            is_tank = "tank" in (ch.role or "").lower()
+            sc = gain * 40.0 + (12.0 if is_tank else 0.0) + (10.0 if (jazz_mode != "none" and is_jazz) else 0.0)
+            sc += (5 - ch.cost) * 1.5 - (6.0 if ul else 0.0)
+            if sc > best_score:
+                best_score = sc
+                best_cid = ch.id
+        if best_cid is None:
+            break
+        cur.append(best_cid)
+        cur_set.add(best_cid)
+        suggestions.append(best_cid)
+
+    return suggestions
+
+
+def solve_creative_smeech_boards(
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    *,
+    target_level: int = 9,
+    jazz_mode: str = "any",
+    goal: str = "balanced",
+    anchor_champions: list[str] | None = None,
+    exclude_champions: list[str] | None = None,
+    meta_comp_sets: list[frozenset[str]] | None = None,
+    avoid_meta_comps: bool = True,
+    diverse_variants: bool = True,
+    max_plans: int = 4,
+    variant_seed: int = 0,
+) -> list[dict[str, Any]]:
+    """Multi-web combinatorial beam search generating creative, diverse, unlock-legal Smeech + Jazz boards.
+
+    Searches directly over the full Set 19 champion x trait catalog across 6 distinct trait-web axes.
+    Never copy-pastes preset meta comps; `meta_comp_sets` is used solely to compute `meta_overlap_max`
+    and penalize meta clones when `avoid_meta_comps=True`.
+    """
+    lvl = max(5, min(10, int(target_level or 9)))
+    safe_jazz_mode = jazz_mode if jazz_mode in ("any", "none", "prefer", "jazz2", "jazz3", "jazz4") else "any"
+    safe_goal = goal if goal in ("balanced", "cheap", "max_traits", "no_5cost_no_unlock") else "balanced"
+    safe_max_plans = max(1, min(6, int(max_plans or 4)))
+    seed_val = max(0, int(variant_seed or 0))
+    no_5_no_unlock = safe_goal == "no_5cost_no_unlock"
+
+    exclude_set: set[str] = {cid for cid in (exclude_champions or []) if cid in catalog.champions}
+
+    # Build clean anchor list (respecting exclude_set, 7-cost exclusion, and jazz_mode="none")
+    anchors: list[str] = []
+    anchor_seen: set[str] = set()
+    for cid in anchor_champions or []:
+        if cid not in catalog.champions or cid in anchor_seen or cid in exclude_set or cid == "DA_Smeech19":
+            continue
+        ch = catalog.champions[cid]
+        if ch.cost >= 7:
+            continue
+        if safe_jazz_mode == "none" and JAZZ_TRAIT_ID in ch.traits:
+            continue
+        if len(anchors) < lvl:
+            anchors.append(cid)
+            anchor_seen.add(cid)
+    anchor_set = set(anchors)
+    anchor_hard_groups = set(get_hard_commit_groups(anchors).keys())
+
+    # Realistic Set 19 shop-odds max unit cost by level
+    max_unit_cost = 3 if lvl <= 6 else (4 if lvl == 7 else (4 if no_5_no_unlock else 5))
+    min_tanks = (
+        (2 if safe_goal == "max_traits" else 3)
+        if lvl >= 9
+        else ((1 if safe_goal == "max_traits" else 2) if lvl <= 6 else (2 if safe_goal == "max_traits" else 2))
+    )
+    # At Lv.8 balanced/cheap/no_5cost_no_unlock prefer 3 tanks when possible, require >= 2
+    target_tanks = 3 if (lvl >= 8 and safe_goal != "max_traits") else min_tanks
+
+    # Index all non-unique traits for fast bitmask/tuple scoring
+    nu_traits_list: list[Trait] = sorted(
+        [t for t in catalog.traits.values() if is_non_unique_trait(t)],
+        key=lambda t: t.id,
+    )
+    nu_idx_by_id: dict[str, int] = {t.id: i for i, t in enumerate(nu_traits_list)}
+    n_nu = len(nu_traits_list)
+    nu_min_bp: tuple[int, ...] = tuple(min(t.breakpoints or [2]) for t in nu_traits_list)
+    nu_emb_counts: tuple[int, ...] = tuple(max(0, int(emblem_trait_counts.get(t.id, 0))) for t in nu_traits_list)
+    jazz_ti = nu_idx_by_id.get(JAZZ_TRAIT_ID, -1)
+    mosher_ti = nu_idx_by_id.get(MOSHER_TRAIT_ID, -1)
+    jazz_embs = emblem_trait_counts.get(JAZZ_TRAIT_ID, 0)
+
+    # Filter eligible champion pool
+    eligible_champs: list[Champion] = []
+    for ch in sorted(catalog.champions.values(), key=lambda c: (c.cost, c.id)):
+        if ch.cost >= 7 or ch.id == "DA_Smeech19" or ch.id in exclude_set:
+            continue
+        if ch.id not in anchor_set:
+            if ch.cost > max_unit_cost:
+                continue
+            if safe_jazz_mode == "none" and JAZZ_TRAIT_ID in ch.traits:
+                continue
+            ul = SET19_UNLOCK_RULES.get(ch.id)
+            if no_5_no_unlock and (ch.cost >= 5 or ul is not None):
+                continue
+            if ul is not None:
+                if ch.id == "DA_Seraphine19_Indie":
+                    continue
+                if ul.get("is_hard_commit") and ul.get("commit_group") not in anchor_hard_groups:
+                    continue
+        eligible_champs.append(ch)
+
+    m_champs = len(eligible_champs)
+    if m_champs == 0:
+        return []
+
+    ci_by_id: dict[str, int] = {ch.id: i for i, ch in enumerate(eligible_champs)}
+    c_ids: tuple[str, ...] = tuple(ch.id for ch in eligible_champs)
+    c_cost: tuple[int, ...] = tuple(ch.cost for ch in eligible_champs)
+    c_is_tank: tuple[bool, ...] = tuple("tank" in (ch.role or "").lower() for ch in eligible_champs)
+    c_is_carry: tuple[bool, ...] = tuple(not t for t in c_is_tank)
+    c_is_jazz: tuple[bool, ...] = tuple(JAZZ_TRAIT_ID in ch.traits for ch in eligible_champs)
+    c_is_mosher: tuple[bool, ...] = tuple(MOSHER_TRAIT_ID in ch.traits for ch in eligible_champs)
+    c_nu_indices: tuple[tuple[int, ...], ...] = tuple(
+        tuple(nu_idx_by_id[tid] for tid in ch.traits if tid in nu_idx_by_id)
+        for ch in eligible_champs
+    )
+    c_bits: tuple[int, ...] = tuple(1 << i for i in range(m_champs))
+    c_unlock_pen: tuple[float, ...] = tuple(
+        0.0
+        if ch.id not in SET19_UNLOCK_RULES
+        else (-1.5 if SET19_UNLOCK_RULES[ch.id].get("commit_group") == "flex_universal" else -5.5)
+        for ch in eligible_champs
+    )
+
+    # Precompute prerequisite unit bitmasks and mutual-exclusion bitmasks for fast incremental legality
+    c_req_unit_mask: list[int] = [0] * m_champs
+    c_excl_mask: list[int] = [0] * m_champs
+    for i, ch in enumerate(eligible_champs):
+        ul = SET19_UNLOCK_RULES.get(ch.id)
+        if not ul:
+            continue
+        rmask = 0
+        for req_u in ul.get("requires_any_units", ()):
+            if req_u in ci_by_id:
+                rmask |= 1 << ci_by_id[req_u]
+            else:
+                # Required unit unavailable in pool -> mark unsatisfiable unless anchored
+                rmask = -1
+                break
+        c_req_unit_mask[i] = rmask
+        emask = 0
+        for ex_u in ul.get("exclusive_with", ()):
+            if ex_u in ci_by_id:
+                emask |= 1 << ci_by_id[ex_u]
+        c_excl_mask[i] = emask
+
+    # Precompute bitmasks for meta comps (used ONLY for novelty scoring/penalty!)
+    meta_sets_clean: list[frozenset[str]] = [frozenset(s) for s in (meta_comp_sets or []) if s]
+    meta_masks: tuple[int, ...] = tuple(
+        sum(1 << ci_by_id[cid] for cid in mset if cid in ci_by_id)
+        for mset in meta_sets_clean
+    )
+    meta_masks = tuple(m for m in meta_masks if m != 0)
+    novelty_limit = 5 if lvl >= 8 else max(3, lvl - 2)
+
+    # Jazz requirements on unlock_board
+    avail_jazz_cis = [ci_by_id[u] for u in JAZZ_BASE_UNITS if u in ci_by_id]
+    if safe_jazz_mode == "jazz4":
+        req_unlock_jazz_total = 4 if jazz_embs >= 1 else 3
+    elif safe_jazz_mode == "jazz3":
+        req_unlock_jazz_total = 3
+    elif safe_jazz_mode == "jazz2":
+        req_unlock_jazz_total = 2
+    else:
+        req_unlock_jazz_total = 0
+
+    req_native_jazz = max(0, req_unlock_jazz_total - jazz_embs)
+    effective_req_native_jazz = min(req_native_jazz, len(avail_jazz_cis), lvl)
+    effective_req_unlock_jazz = min(req_unlock_jazz_total, len(avail_jazz_cis) + jazz_embs)
+
+    def _make_state(cis: list[int]) -> tuple[float, int, tuple[int, ...], int, int, int, int, int]:
+        mask = 0
+        counts = [0] * n_nu
+        tanks = 0
+        carries = 0
+        gold = 0
+        nj = 0
+        unique_cis: list[int] = []
+        for ci in cis:
+            bit = c_bits[ci]
+            if mask & bit:
+                continue
+            mask |= bit
+            unique_cis.append(ci)
+            for ti in c_nu_indices[ci]:
+                counts[ti] += 1
+            if c_is_tank[ci]:
+                tanks += 1
+            else:
+                carries += 1
+            gold += c_cost[ci]
+            if c_is_jazz[ci]:
+                nj += 1
+        sz = len(unique_cis)
+        active = 0
+        for ti in range(n_nu):
+            eff = counts[ti] + (min(nu_emb_counts[ti], sz - counts[ti]) if nu_emb_counts[ti] else 0)
+            if eff >= nu_min_bp[ti]:
+                active += 1
+        return (0.0, mask, tuple(counts), tanks, carries, gold, nj, active)
+
+    anchor_cis = [ci_by_id[cid] for cid in anchors if cid in ci_by_id]
+    anchor_native_jazz = sum(1 for ci in anchor_cis if c_is_jazz[ci])
+
+    # Build initial seed sets respecting Jazz mode while maximizing variety across Jazz pairs
+    base_seed_lists: list[list[int]] = []
+    extra_jazz_needed = max(0, effective_req_native_jazz - anchor_native_jazz)
+    rem_jazz_cis = [ci for ci in avail_jazz_cis if ci not in anchor_cis]
+
+    if extra_jazz_needed == 0 or not rem_jazz_cis:
+        base_seed_lists.append(list(anchor_cis))
+    elif extra_jazz_needed >= len(rem_jazz_cis):
+        seed_combo = list(anchor_cis) + rem_jazz_cis[: max(0, lvl - len(anchor_cis))]
+        base_seed_lists.append(seed_combo)
+    elif extra_jazz_needed == 1:
+        for jci in rem_jazz_cis:
+            if len(anchor_cis) + 1 <= lvl:
+                base_seed_lists.append(list(anchor_cis) + [jci])
+    elif extra_jazz_needed == 2:
+        for a_idx in range(len(rem_jazz_cis)):
+            for b_idx in range(a_idx + 1, len(rem_jazz_cis)):
+                if len(anchor_cis) + 2 <= lvl:
+                    base_seed_lists.append(list(anchor_cis) + [rem_jazz_cis[a_idx], rem_jazz_cis[b_idx]])
+    else:
+        base_seed_lists.append(list(anchor_cis) + rem_jazz_cis[:extra_jazz_needed])
+
+    if not base_seed_lists:
+        base_seed_lists.append(list(anchor_cis))
+
+    # Run beam search across all 6 Set 19 trait-web axes (rotated by variant_seed)
+    beam_width = 76 if lvl >= 8 else 64
+    top_k_per_axis = 28
+    axis_order = [SMEECH_CREATIVE_WEBS[(idx + seed_val) % len(SMEECH_CREATIVE_WEBS)] for idx in range(len(SMEECH_CREATIVE_WEBS))]
+
+    # Map mask -> (axis_dict, u_board_list)
+    candidate_pool: dict[int, tuple[dict[str, Any], list[str]]] = {}
+    meta_ov_cache: dict[int, int] = {}
+
+    for axis_rank, axis in enumerate(axis_order):
+        axis_id = str(axis["id"])
+        axis_trait_w = tuple(float(axis["traits"].get(nu_traits_list[ti].id, 0.0)) for ti in range(n_nu))
+        axis_unit_w = tuple(float(axis["units"].get(c_ids[ci], 0.0)) for ci in range(m_champs))
+        # Seeded per-unit deterministic micro-bias so variant_seed > 0 genuinely explores fresh creative boards
+        axis_seed_jitter = tuple(
+            ((_seed_hash(f"{axis_id}:{c_ids[ci]}", seed_val) % 100) / 100.0) * (9.5 if seed_val > 0 else 0.35)
+            for ci in range(m_champs)
+        )
+        # In free "any" mode with 0 Jazz emblems, gently tilt 2 of the 6 axes toward non-Jazz webs
+        # so the 4 returned plans naturally showcase rich non-Jazz + Jazz variety!
+        soft_non_jazz_axis = (
+            safe_jazz_mode == "any"
+            and jazz_embs == 0
+            and anchor_native_jazz == 0
+            and axis_id in ("classical-renegade", "kda-manager-prodigy")
+        )
+
+        # Group initial seeds by length (all have identical length here)
+        start_len = len(base_seed_lists[0])
+        beam = [_make_state(sl) for sl in base_seed_lists]
+
+        for cur_len in range(start_len, lvl):
+            step_after = cur_len + 1
+            rem = lvl - cur_len
+            next_by_mask: dict[int, tuple[float, int, tuple[int, ...], int, int, int, int, int]] = {}
+
+            for _sc, b_mask, t_cnts, tanks, carries, gold, nj, active_cnt in beam:
+                need_tanks_now = max(0, min_tanks - tanks)
+                must_pick_tank = rem <= need_tanks_now
+                # Also ensure at least 1 non-tank exists on Lv.9+ if tanks already >= min_tanks so swap_out never starves tanks
+                need_carry_now = max(0, 2 - carries)
+                must_pick_carry = (not must_pick_tank) and (rem <= need_carry_now)
+
+                for ci in range(m_champs):
+                    bit = c_bits[ci]
+                    if b_mask & bit:
+                        continue
+                    if must_pick_tank and not c_is_tank[ci]:
+                        continue
+                    if must_pick_carry and not c_is_carry[ci]:
+                        continue
+                    rmask = c_req_unit_mask[ci]
+                    if rmask == -1 or (rmask != 0 and (b_mask & rmask) == 0):
+                        continue
+                    if c_excl_mask[ci] and (b_mask & c_excl_mask[ci]):
+                        continue
+
+                    new_mask = b_mask | bit
+                    # Update non-unique trait counts and compute incremental gains
+                    new_counts_list = list(t_cnts)
+                    gained_nu = 0
+                    progress_pts = 0.0
+                    axis_trait_pts = 0.0
+                    for ti in c_nu_indices[ci]:
+                        prev_raw = t_cnts[ti]
+                        new_raw = prev_raw + 1
+                        new_counts_list[ti] = new_raw
+                        emb_t = nu_emb_counts[ti]
+                        prev_eff = prev_raw + (min(emb_t, cur_len - prev_raw) if emb_t else 0)
+                        new_eff = new_raw + (min(emb_t, step_after - new_raw) if emb_t else 0)
+                        mbp = nu_min_bp[ti]
+                        if prev_eff < mbp <= new_eff:
+                            gained_nu += 1
+                            axis_trait_pts += axis_trait_w[ti] * 1.4
+                        elif new_eff < mbp:
+                            if new_eff == mbp - 1:
+                                progress_pts += 8.5 + axis_trait_w[ti] * 0.45
+                            elif prev_eff == 0 and mbp == 2:
+                                progress_pts += 3.2 + axis_trait_w[ti] * 0.25
+                        elif new_eff > prev_eff:
+                            # Higher breakpoint chase bonus (especially Jazz 3/4)
+                            if ti == jazz_ti and new_eff in (3, 4):
+                                progress_pts += 12.0
+                            else:
+                                progress_pts += 1.5
+
+                    new_active = active_cnt + gained_nu
+                    new_tanks = tanks + (1 if c_is_tank[ci] else 0)
+                    new_carries = carries + (1 if c_is_carry[ci] else 0)
+                    new_gold = gold + c_cost[ci]
+                    new_nj = nj + (1 if c_is_jazz[ci] else 0)
+
+                    # Core step score
+                    nu_weight = 58.0 if safe_goal == "max_traits" else 44.0
+                    step_score = new_active * nu_weight + progress_pts + axis_trait_pts + axis_unit_w[ci] + axis_seed_jitter[ci]
+
+                    # Tank & carry balance shaping
+                    if new_tanks <= target_tanks:
+                        step_score += new_tanks * 12.0
+                    else:
+                        step_score += target_tanks * 12.0 - (new_tanks - target_tanks) * 6.0
+                    if new_carries >= 2:
+                        step_score += 10.0
+
+                    # Goal-specific shaping
+                    cost_v = c_cost[ci]
+                    if safe_goal == "cheap":
+                        step_score -= new_gold * 5.2
+                    elif safe_goal == "max_traits":
+                        step_score += 1.5 if cost_v <= 4 else 0.5
+                    else:
+                        # Balanced: prefer quality 3-4g cores without spamming 5g at Lv.8
+                        if lvl == 8 and cost_v >= 5:
+                            step_score -= 18.0
+                        else:
+                            step_score += {1: 1.0, 2: 3.5, 3: 6.0, 4: 8.0, 5: 7.5}.get(cost_v, 3.0)
+
+                    # Unlock penalty for smooth shop accessibility
+                    step_score += c_unlock_pen[ci]
+
+                    # Jazz mode shaping
+                    cur_jazz_eff = new_nj + (min(jazz_embs, step_after - new_nj) if jazz_embs else 0)
+                    if safe_jazz_mode == "prefer":
+                        if cur_jazz_eff >= 3:
+                            step_score += 36.0
+                        elif cur_jazz_eff >= 2:
+                            step_score += 24.0
+                        elif cur_jazz_eff == 1:
+                            step_score += 8.0
+                    elif safe_jazz_mode in ("jazz2", "jazz3", "jazz4"):
+                        step_score += min(cur_jazz_eff, 4) * 14.0
+                    elif soft_non_jazz_axis and c_is_jazz[ci]:
+                        step_score -= 26.0
+
+                    # Smeech Mosher synergy (having 1 Mosher on unlock_board activates 2 Mosher on final_board!)
+                    if lvl >= 8 and mosher_ti >= 0 and new_counts_list[mosher_ti] == 1:
+                        step_score += 6.5
+
+                    # Early meta-overlap avoidance (steer away from comps.json clones during search!)
+                    if avoid_meta_comps and meta_masks and step_after >= 5:
+                        max_ov = meta_ov_cache.get(new_mask)
+                        if max_ov is None:
+                            max_ov = 0
+                            for mm in meta_masks:
+                                ov = (new_mask & mm).bit_count()
+                                if ov > max_ov:
+                                    max_ov = ov
+                            meta_ov_cache[new_mask] = max_ov
+                        if max_ov > novelty_limit:
+                            step_score -= (max_ov - novelty_limit) * 85.0
+                        elif max_ov == novelty_limit and step_after < lvl:
+                            step_score -= 14.0
+
+                    prev_entry = next_by_mask.get(new_mask)
+                    if prev_entry is None or step_score > prev_entry[0]:
+                        next_by_mask[new_mask] = (
+                            step_score,
+                            new_mask,
+                            tuple(new_counts_list),
+                            new_tanks,
+                            new_carries,
+                            new_gold,
+                            new_nj,
+                            new_active,
+                        )
+
+            if not next_by_mask:
+                break
+            beam = sorted(next_by_mask.values(), key=lambda s: s[0], reverse=True)[:beam_width]
+
+        # Harvest top finished boards from this axis
+        harvested = 0
+        for st in beam:
+            b_mask = st[1]
+            if b_mask.bit_count() != lvl:
+                continue
+            if b_mask not in candidate_pool:
+                u_board = [c_ids[i] for i in range(m_champs) if (b_mask >> i) & 1]
+                candidate_pool[b_mask] = (axis, u_board)
+            harvested += 1
+            if harvested >= top_k_per_axis:
+                break
+
+    # Strictly validate, enrich, and score every unique candidate board
+    evaluated: list[dict[str, Any]] = []
+    for b_mask, (axis, u_board) in candidate_pool.items():
+        if len(u_board) != lvl:
+            continue
+        # Strict unlock compatibility verification
+        ok_u, _ = check_board_unlock_compatibility(u_board, emblem_trait_counts, lvl, catalog)
+        if not ok_u:
+            continue
+
+        u_set = set(u_board)
+        if not anchor_set.issubset(u_set):
+            continue
+        if u_set & exclude_set:
+            continue
+
+        u_native_jazz = sum(1 for cid in u_board if JAZZ_TRAIT_ID in catalog.champions[cid].traits)
+        if safe_jazz_mode == "none" and u_native_jazz > 0:
+            continue
+        if no_5_no_unlock and any(
+            cid not in anchor_set
+            and (catalog.champions[cid].cost >= 5 or cid in SET19_UNLOCK_RULES)
+            for cid in u_board
+        ):
+            continue
+
+        u_nu_traits = count_active_non_unique_traits(u_board, emblem_trait_counts, catalog)
+        u_nu_count = len(u_nu_traits)
+        u_jazz_count = _count_trait_on_board(u_board, JAZZ_TRAIT_ID, emblem_trait_counts, catalog)
+        if effective_req_unlock_jazz > 0 and u_jazz_count < effective_req_unlock_jazz:
+            continue
+
+        u_tanks = sum(1 for cid in u_board if "tank" in (catalog.champions[cid].role or "").lower())
+        u_carries = lvl - u_tanks
+        total_gold = sum(catalog.champions[cid].cost for cid in u_board)
+
+        # Build final_board & swap_out honestly per target_level
+        swap_out: str | None = None
+        if lvl >= 9:
+            swap_out, f_board = _pick_best_smeech_swap(
+                u_board,
+                emblem_trait_counts,
+                catalog,
+                target_level=lvl,
+                jazz_mode=safe_jazz_mode,
+                min_tanks=min_tanks,
+                anchor_set=anchor_set,
+            )
+            ok_f, _ = check_board_unlock_compatibility(
+                f_board,
+                emblem_trait_counts,
+                lvl,
+                catalog,
+                allow_targets={"DA_Smeech19"},
+            )
+            if not ok_f:
+                continue
+        elif lvl == 8:
+            f_board = u_board + ["DA_Smeech19"]
+        else:
+            f_board = list(u_board)
+
+        f_nu_traits = count_active_non_unique_traits(f_board, emblem_trait_counts, catalog)
+        f_nu_count = len(f_nu_traits)
+        f_jazz_count = _count_trait_on_board(f_board, JAZZ_TRAIT_ID, emblem_trait_counts, catalog)
+        f_mosher_count = _count_trait_on_board(f_board, MOSHER_TRAIT_ID, emblem_trait_counts, catalog)
+        f_tanks = sum(1 for cid in f_board if "tank" in (catalog.champions[cid].role or "").lower())
+        f_carries = len(f_board) - f_tanks
+
+        unlock_jazz_bonus = compute_jazz_bonus(u_nu_count, u_jazz_count)
+        final_jazz_bonus = compute_jazz_bonus(f_nu_count, f_jazz_count)
+
+        # Enforce hard final_board Jazz requirements for jazz2/jazz3/jazz4 at Lv.8-10
+        if lvl >= 8:
+            if safe_jazz_mode == "jazz4" and final_jazz_bonus["tier"] < 4 and (len(avail_jazz_cis) + jazz_embs) >= 3:
+                continue
+            if safe_jazz_mode == "jazz3" and unlock_jazz_bonus["tier"] < 3 and (len(avail_jazz_cis) + jazz_embs) >= 3:
+                continue
+            if safe_jazz_mode == "jazz2" and final_jazz_bonus["tier"] < 2 and (len(avail_jazz_cis) + jazz_embs) >= 2:
+                continue
+
+        # Compute exact meta_overlap_max against comps.json (across BOTH unlock_board and final_board)
+        f_set = set(f_board)
+        meta_overlap_max = 0
+        for mset in meta_sets_clean:
+            ov = max(len(u_set & mset), len(f_set & mset))
+            if ov > meta_overlap_max:
+                meta_overlap_max = ov
+
+        novelty_badge = "Sáng Tạo Mới · Khác Meta" if meta_overlap_max <= novelty_limit else "Biến Thể Linh Hoạt"
+
+        # Holistic ranking score
+        eval_tanks = f_tanks if lvl >= 9 else u_tanks
+        rank_score = u_nu_count * (72.0 if safe_goal == "max_traits" else 48.0) + f_nu_count * 14.0
+        if lvl >= 9 and u_nu_count < 9:
+            rank_score -= (9 - u_nu_count) * 450.0
+        if lvl == 8 and u_nu_count >= 9:
+            rank_score += 80.0
+
+        # Frontline / carry balance
+        if eval_tanks >= target_tanks:
+            rank_score += 55.0
+        elif eval_tanks >= min_tanks:
+            rank_score += 25.0
+        else:
+            rank_score -= (min_tanks - eval_tanks) * 260.0
+        if u_carries >= 2:
+            rank_score += 18.0
+
+        # Jazz mode & Mosher synergy scoring
+        if safe_jazz_mode == "jazz4":
+            rank_score += 160.0 if final_jazz_bonus["tier"] >= 4 else -240.0
+            if jazz_embs >= 1 and unlock_jazz_bonus["tier"] >= 4:
+                rank_score += 80.0
+        elif safe_jazz_mode == "jazz3":
+            rank_score += 100.0 if unlock_jazz_bonus["tier"] >= 3 else -200.0
+            if final_jazz_bonus["tier"] >= 4:
+                rank_score += 75.0
+        elif safe_jazz_mode == "jazz2":
+            rank_score += 65.0 if unlock_jazz_bonus["tier"] >= 2 else -160.0
+            if final_jazz_bonus["tier"] >= 3:
+                rank_score += 22.0
+        elif safe_jazz_mode == "prefer":
+            rank_score += unlock_jazz_bonus["tier"] * 28.0 + final_jazz_bonus["tier"] * 22.0
+        elif safe_jazz_mode == "none" and u_jazz_count == 0:
+            rank_score += 50.0
+
+        if lvl >= 8 and f_mosher_count >= 2:
+            rank_score += 26.0
+
+        # Goal scoring
+        if safe_goal == "cheap":
+            rank_score += max(0, 42 - total_gold) * 11.0
+        elif safe_goal == "max_traits":
+            rank_score += u_nu_count * 36.0 + f_nu_count * 12.0
+        elif safe_goal == "no_5cost_no_unlock":
+            rank_score += 40.0 + sum(min(4, catalog.champions[c].cost) for c in u_board) * 1.4
+        else:
+            # Balanced: reward solid mid/high-cost cores + low unlock friction
+            rank_score += sum(min(5, catalog.champions[c].cost) for c in u_board) * 1.6
+            if lvl == 8:
+                five_costs = sum(1 for c in u_board if catalog.champions[c].cost >= 5)
+                rank_score -= five_costs * 28.0
+
+        # Strong novelty penalty when avoid_meta_comps=True
+        if avoid_meta_comps and meta_overlap_max > novelty_limit:
+            rank_score -= (meta_overlap_max - novelty_limit) * 185.0
+        elif avoid_meta_comps and meta_overlap_max <= novelty_limit - 1:
+            rank_score += 14.0
+
+        # Bounded deterministic seed tie-breaker for variant_seed shuffle
+        b_key = ",".join(sorted(u_board))
+        if seed_val > 0:
+            rank_score += (_seed_hash(b_key, seed_val) % 100) * 0.24
+        else:
+            rank_score += (_seed_hash(b_key, 0) % 100) * 0.01
+
+        primary_jazz = (
+            final_jazz_bonus
+            if (safe_jazz_mode == "jazz4" or (lvl >= 9 and final_jazz_bonus["tier"] > unlock_jazz_bonus["tier"]))
+            else unlock_jazz_bonus
+        )
+        creative_web_label = _derive_creative_web_label(
+            f_nu_traits if lvl >= 9 else u_nu_traits,
+            str(axis["label"]),
+            int(primary_jazz["tier"]),
+        )
+        u_trait_sig = ",".join(sorted(t.id for t in u_nu_traits))
+
+        evaluated.append(
+            {
+                "web_id": str(axis["id"]),
+                "web_label": str(axis["label"]),
+                "creative_web_label": creative_web_label,
+                "unlock_board": sorted(u_board, key=lambda c: (catalog.champions[c].cost, catalog.champions[c].name)),
+                "final_board": sorted(f_board, key=lambda c: (catalog.champions[c].cost, catalog.champions[c].name)),
+                "swap_out": swap_out,
+                "active_non_unique_traits": u_nu_traits,
+                "final_non_unique_traits": f_nu_traits,
+                "non_unique_count": u_nu_count,
+                "final_non_unique_count": f_nu_count,
+                "tank_count": f_tanks if lvl >= 9 else u_tanks,
+                "carry_count": f_carries if lvl >= 9 else u_carries,
+                "total_gold_cost": total_gold,
+                "meta_overlap_max": meta_overlap_max,
+                "novelty_badge": novelty_badge,
+                "jazz_tier": int(primary_jazz["tier"]),
+                "jazz_count": int(primary_jazz["count"]),
+                "jazz_bonus": {
+                    "unlock": unlock_jazz_bonus,
+                    "final": final_jazz_bonus,
+                },
+                "mosher_active_final": f_mosher_count >= 2,
+                "u_set": frozenset(u_board),
+                "u_trait_sig": u_trait_sig,
+                "rank_score": rank_score,
+            }
+        )
+
+    if not evaluated:
+        return []
+
+    # At Lv.9-10 prefer candidates that meet >= 9 non-unique traits AND >= min_tanks first
+    if lvl >= 9:
+        strict_valid = [e for e in evaluated if e["non_unique_count"] >= 9 and e["tank_count"] >= min_tanks]
+        if len(strict_valid) >= safe_max_plans:
+            evaluated = strict_valid
+        else:
+            nu_valid = [e for e in evaluated if e["non_unique_count"] >= 9]
+            if nu_valid:
+                evaluated = nu_valid
+
+    evaluated.sort(key=lambda e: (-e["rank_score"], e["total_gold_cost"], e["creative_web_label"]))
+
+    # Select top max_plans using greedy Jaccard + trait-signature diversity when diverse_variants=True
+    selected: list[dict[str, Any]] = []
+    selected_sets: list[frozenset[str]] = []
+    selected_sigs: set[str] = set()
+    selected_webs: set[str] = set()
+
+    if not diverse_variants:
+        selected = evaluated[:safe_max_plans]
+    else:
+        fixed_cnt = len(anchor_set) + max(0, effective_req_native_jazz - anchor_native_jazz)
+        free_slots = max(1, lvl - fixed_cnt)
+        # Adaptive overlap caps: strict on pass 1, progressively relaxed on passes 2-3 to always fill max_plans
+        pass1_max_shared = min(lvl - 2, fixed_cnt + max(1, free_slots // 2))
+        if lvl >= 9 and fixed_cnt == 0:
+            pass1_max_shared = min(pass1_max_shared, 4)
+        pass2_max_shared = min(lvl - 2, pass1_max_shared + 1)
+        pass3_max_shared = max(1, lvl - 1)
+
+        def _try_add(cand: dict[str, Any], *, max_shared: int, require_new_sig: bool, require_new_web: bool) -> bool:
+            cset = cand["u_set"]
+            if any(cset == s for s in selected_sets):
+                return False
+            if require_new_sig and cand["u_trait_sig"] in selected_sigs:
+                return False
+            if require_new_web and cand["web_id"] in selected_webs:
+                return False
+            if any(len(cset & s) > max_shared for s in selected_sets):
+                return False
+            selected.append(cand)
+            selected_sets.append(cset)
+            selected_sigs.add(cand["u_trait_sig"])
+            selected_webs.add(cand["web_id"])
+            return True
+
+        # Pass 1A: Distinct web axis + distinct trait signature + strict unit diversity
+        for cand in evaluated:
+            if len(selected) >= safe_max_plans:
+                break
+            _try_add(cand, max_shared=pass1_max_shared, require_new_sig=True, require_new_web=True)
+
+        # Pass 1B: Distinct trait signature + strict unit diversity (any axis)
+        if len(selected) < safe_max_plans:
+            for cand in evaluated:
+                if len(selected) >= safe_max_plans:
+                    break
+                _try_add(cand, max_shared=pass1_max_shared, require_new_sig=True, require_new_web=False)
+
+        # Pass 2: Slightly wider unit overlap, still distinct trait signature
+        if len(selected) < safe_max_plans:
+            for cand in evaluated:
+                if len(selected) >= safe_max_plans:
+                    break
+                _try_add(cand, max_shared=pass2_max_shared, require_new_sig=True, require_new_web=False)
+
+        # Pass 3: Relax trait signature uniqueness, keep distinct boards
+        if len(selected) < safe_max_plans:
+            for cand in evaluated:
+                if len(selected) >= safe_max_plans:
+                    break
+                _try_add(cand, max_shared=pass2_max_shared, require_new_sig=False, require_new_web=False)
+
+        # Pass 4: Fallback to fill remaining slots with any distinct board
+        if len(selected) < safe_max_plans:
+            for cand in evaluated:
+                if len(selected) >= safe_max_plans:
+                    break
+                _try_add(cand, max_shared=pass3_max_shared, require_new_sig=False, require_new_web=False)
+
+    # Enrich selected plans with Lv.5-8 bridge suggestions and remove internal set helpers
+    out: list[dict[str, Any]] = []
+    for item in selected:
+        bridges: list[str] = []
+        if lvl <= 8:
+            bridges = _suggest_lv9_bridges(
+                item["unlock_board"],
+                emblem_trait_counts,
+                catalog,
+                exclude_set=exclude_set,
+                no_5cost_no_unlock=no_5_no_unlock,
+                jazz_mode=safe_jazz_mode,
+                max_bridges=3 if lvl <= 6 else 2,
+            )
+        clean_item = {k: v for k, v in item.items() if k not in ("u_set", "u_trait_sig")}
+        clean_item["bridge_suggestions"] = bridges
+        out.append(clean_item)
+    return out
+
+
 def solve_dynamic_smeech_board(
     emblem_trait_counts: Counter[str],
     catalog: CatalogProtocol,
     anchor_champions: list[str] | None = None,
     target_level: int = 9,
 ) -> dict[str, Any] | None:
-    """Dynamically construct a balanced, unlock-legal Level 9 board with >= 9 active non-unique traits for Smeech."""
-    lvl = max(9, min(10, int(target_level or 9)))
-    chosen: list[str] = []
-    chosen_set: set[str] = set()
-
-    # Seed anchor units if provided
-    for cid in anchor_champions or []:
-        if cid in catalog.champions and cid not in chosen_set and cid != "DA_Smeech19":
-            if can_add_unit_unlock_safe(cid, chosen, emblem_trait_counts, lvl, catalog):
-                chosen.append(cid)
-                chosen_set.add(cid)
-
-    # Seed the classic high-efficiency Smeech trait bridges if empty:
-    # Lucian (Jazz+Hitmaker+Encore), Galio (Jazz+Frontman — Tank), K'Sante (Heartsteel[1!]+Bodyguard — Tank), Mel (R&B[1!]+Arcanist+Encore)
-    if not chosen:
-        for seed in ("DA_Galio19", "DA_KSante19", "DA_Lucian19", "DA_Mel19"):
-            if seed in catalog.champions and seed not in chosen_set and len(chosen) < lvl:
-                chosen.append(seed)
-                chosen_set.add(seed)
-
-    # Greedily add units that maximize active non-unique traits while maintaining >= 3 true tanks & 100% legal unlocks
-    while len(chosen) < lvl:
-        rem = lvl - len(chosen)
-        cur_nu = count_active_non_unique_traits(chosen, emblem_trait_counts, catalog)
-        cur_nu_ids = {t.id for t in cur_nu}
-        cur_tanks = sum(1 for cid in chosen if "tank" in (catalog.champions[cid].role or "").lower())
-        need_tanks = max(0, 3 - cur_tanks)
-
-        # Current partial trait counts (1 away from activating a non-unique trait!)
-        partial: Counter[str] = Counter()
-        for cid in chosen:
-            for tid in catalog.champions[cid].traits:
-                partial[tid] += 1
-        for tid, e_cnt in emblem_trait_counts.items():
-            non_n = sum(1 for x in chosen if tid not in catalog.champions[x].traits)
-            partial[tid] += min(e_cnt, non_n)
-
-        best_cid: str | None = None
-        best_score = -1e9
-        for ch in catalog.champions.values():
-            if ch.id in chosen_set or ch.cost >= 7:
-                continue
-            # Prefer non-unlockable or easily unlockable units for reliable Smeech unlock boards
-            ul = SET19_UNLOCK_RULES.get(ch.id)
-            if ul and ul.get("is_hard_commit"):
-                continue
-            if not can_add_unit_unlock_safe(ch.id, chosen, emblem_trait_counts, lvl, catalog):
-                continue
-
-            cand_board = chosen + [ch.id]
-            new_nu = count_active_non_unique_traits(cand_board, emblem_trait_counts, catalog)
-            gained_traits = len(new_nu) - len(cur_nu)
-
-            # Check how many partial traits this unit moves closer to activation
-            progress_pts = 0.0
-            for tid in ch.traits:
-                tr = catalog.traits.get(tid)
-                if tr is None or not is_non_unique_trait(tr) or tid in cur_nu_ids:
-                    continue
-                min_bp = min(tr.breakpoints or [2])
-                if partial.get(tid, 0) + 1 == min_bp - 1:
-                    progress_pts += 7.0
-                elif partial.get(tid, 0) == 0 and min_bp == 2:
-                    progress_pts += 3.0
-
-            is_tank = "tank" in (ch.role or "").lower()
-            tank_bonus = 0.0
-            if rem <= need_tanks:
-                tank_bonus = 90.0 if is_tank else -80.0
-            elif need_tanks > 0 and is_tank:
-                tank_bonus = 24.0
-
-            # Avoid unlockables slightly when an equal non-unlockable unit gives the same trait gain
-            unlock_pen = -6.0 if ul and ul.get("commit_group") != "flex_universal" else 0.0
-            cost_pts = {1: 2.0, 2: 5.0, 3: 9.0, 4: 13.0, 5: 16.0}.get(ch.cost, 6.0)
-            score = gained_traits * 42.0 + progress_pts + tank_bonus + cost_pts + unlock_pen
-            if score > best_score:
-                best_score = score
-                best_cid = ch.id
-
-        if best_cid is None:
-            break
-        chosen.append(best_cid)
-        chosen_set.add(best_cid)
-
-    active_nu = count_active_non_unique_traits(chosen, emblem_trait_counts, catalog)
-    if len(active_nu) < 9:
+    """Backward-compatible single-board wrapper delegating to solve_creative_smeech_boards()."""
+    lvl = max(5, min(10, int(target_level or 9)))
+    results = solve_creative_smeech_boards(
+        emblem_trait_counts=emblem_trait_counts,
+        catalog=catalog,
+        target_level=lvl,
+        jazz_mode="any",
+        goal="balanced",
+        anchor_champions=anchor_champions,
+        avoid_meta_comps=True,
+        diverse_variants=True,
+        max_plans=1,
+        variant_seed=0,
+    )
+    if not results:
         return None
-
-    # Pick the best temporary unit to swap out for Smeech after buying him (prefer non-Jazz low-cost/Mel/Senna)
-    swap_cands = [
-        cid
-        for cid in chosen
-        if "DA_Jazz19" not in catalog.champions[cid].traits
-        and "tank" not in (catalog.champions[cid].role or "").lower()
-    ]
-    if not swap_cands:
-        swap_cands = [cid for cid in chosen if "DA_Jazz19" not in catalog.champions[cid].traits]
-    swap_out = sorted(swap_cands, key=lambda c: (catalog.champions[c].cost, c))[0] if swap_cands else chosen[-1]
-    final_board = [cid for cid in chosen if cid != swap_out] + ["DA_Smeech19"]
-
-    return {
-        "unlock_board": chosen,
-        "final_board": final_board,
-        "swap_out": swap_out,
-        "active_non_unique_traits": active_nu,
-        "non_unique_count": len(active_nu),
-    }
+    top = results[0]
+    if lvl >= 9 and top["non_unique_count"] < 9:
+        return None
+    return top
 
 
 def _ensure_collab_unlock_prereqs(
@@ -2009,18 +3000,24 @@ __all__ = [
     "EXODIA_SONA_FULL_FLEX",
     "EXODIA_SONA_LV9_BRIDGE",
     "HARD_COMMIT_GROUPS",
+    "JAZZ_BASE_UNITS",
+    "JAZZ_TRAIT_ID",
+    "MOSHER_TRAIT_ID",
     "SET19_SHOP_ODDS_VI",
     "SET19_UNLOCK_RULES",
+    "SMEECH_CREATIVE_WEBS",
     "SMEECH_PROVEN_BLUEPRINTS",
     "SONA_PRODUCER_BANDS",
     "UNLOCK_PLANNER_TARGETS",
     "can_add_unit_unlock_safe",
     "check_board_unlock_compatibility",
+    "compute_jazz_bonus",
     "count_active_non_unique_traits",
     "export_unlock_catalog",
     "get_hard_commit_groups",
     "is_non_unique_trait",
     "list_collab_groups",
     "solve_collab_sona_boards",
+    "solve_creative_smeech_boards",
     "solve_dynamic_smeech_board",
 ]

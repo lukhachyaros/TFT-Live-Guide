@@ -1095,7 +1095,14 @@ class UnlockPlannerRequest(BaseModel):
     collab_group_id: int | None = Field(default=None, ge=1, le=40)
     collab_champions: list[str] = Field(default_factory=list, max_length=8)
     anchor_champions: list[str] = Field(default_factory=list, max_length=6)
-    target_level: int = Field(default=9, ge=6, le=10)
+    exclude_champions: list[str] = Field(default_factory=list, max_length=20)
+    target_level: int = Field(default=9, ge=5, le=10)
+    jazz_mode: Literal["any", "none", "prefer", "jazz2", "jazz3", "jazz4"] = "any"
+    goal: Literal["balanced", "cheap", "max_traits", "no_5cost_no_unlock"] = "balanced"
+    avoid_meta_comps: bool = True
+    diverse_variants: bool = True
+    max_plans: int = Field(default=4, ge=1, le=6)
+    variant_seed: int = Field(default=0, ge=0, le=999)
 
 
 class UnlockPlanCard(BaseModel):
@@ -1133,6 +1140,13 @@ class UnlockPlanCard(BaseModel):
     notes: list[str] = Field(default_factory=list)
     tank_count: int = 0
     carry_count: int = 0
+    jazz_tier: int = 0
+    jazz_count: int = 0
+    jazz_bonus: dict[str, Any] = Field(default_factory=dict)
+    total_gold_cost: int = 0
+    meta_overlap_max: int = 0
+    creative_web_label: str = ""
+    novelty_badge: str = ""
 
 
 class UnlockPlannerResponse(BaseModel):

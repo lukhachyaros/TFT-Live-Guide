@@ -550,6 +550,22 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @application.post("/api/unlocks/smeech", response_model=UnlockPlannerResponse)
+    async def unlock_planner_smeech(req: UnlockPlannerRequest) -> UnlockPlannerResponse:
+        active = _active_pipeline()
+        try:
+            catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
+        except Exception as exc:
+            raise HTTPException(503, f"Unlock planner data unavailable: {exc}") from exc
+        try:
+            enriched_comps = _get_enriched_comps(bundle, catalog)
+            smeech_req = req.model_copy(update={"target": "smeech"})
+            return build_unlock_planner_response(
+                smeech_req, enriched_comps, catalog, patch=bundle.patch or catalog.patch
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @application.get("/api/stats/units", response_model=UnitStatsResponse)
     async def get_stats_units(
         rank: Literal["diamond_plus", "emerald_plus", "gm_plus"] = Query(default="diamond_plus"),

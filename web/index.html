@@ -834,6 +834,108 @@
           </div>
         </div>
 
+        <!-- Creative Smeech + Jazz Combinatorial Workbench (shown when target === 'smeech') -->
+        <div id="unlockSmeechControls" class="unlock-smeech-controls">
+          <div class="unlock-smeech-head">
+            <h3 class="unlock-sub-title">Xưởng Sáng Tạo Smeech &amp; Jazz (Tự Ghép Theo Trận Đấu)</h3>
+            <p class="unlock-sub-desc">Tổ hợp trực tiếp từ toàn bộ bể tướng Set 19 — tự do chọn mốc Jazz, mục tiêu mở khóa, ghim tướng đang có hoặc loại trừ tướng bị tranh.</p>
+          </div>
+
+          <div class="unlock-option-row">
+            <span class="unlock-option-label" id="unlockJazzLabel">Kèm Jazz (Tăng Máu &amp; ST theo Tộc/Hệ)</span>
+            <div id="unlockJazzPills" class="unlock-option-pills" role="group" aria-labelledby="unlockJazzLabel">
+              <button type="button" class="unlock-option-pill is-active" data-smeech-jazz="any" aria-pressed="true" aria-label="Chế độ Jazz tự do, khám phá mọi nhánh tộc hệ">Tự do</button>
+              <button type="button" class="unlock-option-pill" data-smeech-jazz="none" aria-pressed="false" aria-label="Không dùng tướng Jazz, tạo nhánh sáng tạo thuần">Không Jazz</button>
+              <button type="button" class="unlock-option-pill" data-smeech-jazz="prefer" aria-pressed="false" aria-label="Ưu tiên đội hình có kích hoạt Jazz">Ưu tiên Jazz</button>
+              <button type="button" class="unlock-option-pill" data-smeech-jazz="jazz2" aria-pressed="false" aria-label="Bắt buộc kích hoạt mốc Jazz 2">Jazz 2</button>
+              <button type="button" class="unlock-option-pill" data-smeech-jazz="jazz3" aria-pressed="false" aria-label="Bắt buộc kích hoạt mốc Jazz 3 trên khung mở khóa">Jazz 3</button>
+              <button type="button" class="unlock-option-pill" data-smeech-jazz="jazz4" aria-pressed="false" aria-label="Bắt buộc đạt mốc Jazz 4 cùng Smeech hoặc Ấn Jazz">Jazz 4 ★</button>
+              <button type="button" id="unlockJazzEmblemShortcut" class="unlock-option-pill unlock-option-pill--emblem" aria-pressed="false" aria-label="Bật hoặc tắt nhanh Ấn Jazz trong danh sách Ấn đang có">+ Ấn Jazz</button>
+            </div>
+          </div>
+
+          <div class="unlock-option-row">
+            <span class="unlock-option-label" id="unlockGoalLabel">Hướng sáng tạo</span>
+            <div id="unlockGoalPills" class="unlock-option-pills" role="group" aria-labelledby="unlockGoalLabel">
+              <button type="button" class="unlock-option-pill is-active" data-smeech-goal="balanced" aria-pressed="true" aria-label="Hướng sáng tạo cân bằng Tank và Carry">Cân bằng Tank+Carry</button>
+              <button type="button" class="unlock-option-pill" data-smeech-goal="cheap" aria-pressed="false" aria-label="Ưu tiên đội hình giá rẻ và mở khóa sớm">Giá rẻ / Mở sớm</button>
+              <button type="button" class="unlock-option-pill" data-smeech-goal="max_traits" aria-pressed="false" aria-label="Tối đa số tộc hệ không duy nhất kích hoạt">Max Tộc/Hệ</button>
+              <button type="button" class="unlock-option-pill" data-smeech-goal="no_5cost_no_unlock" aria-pressed="false" aria-label="Không dùng tướng 5 vàng và không dùng tướng mở khóa">Không 5v · Không Mở Khóa</button>
+            </div>
+          </div>
+
+          <div class="unlock-constraint-grid">
+            <div class="unlock-constraint-box">
+              <label for="unlockAnchorSearch" class="unlock-option-label">Ghim tướng đang có</label>
+              <div class="unlock-constraint-input-wrap">
+                <input
+                  id="unlockAnchorSearch"
+                  type="search"
+                  class="search-input unlock-constraint-input"
+                  placeholder="Ghim tướng đang có (vd: Lucian, Jax)..."
+                  autocomplete="off"
+                  aria-label="Ghim tướng đang có để bắt buộc đưa vào đội hình Smeech"
+                  aria-autocomplete="list"
+                  aria-controls="unlockAnchorSuggest"
+                >
+                <div
+                  id="unlockAnchorSuggest"
+                  class="unlock-champ-suggest"
+                  role="listbox"
+                  aria-label="Gợi ý tướng để ghim vào đội hình Smeech"
+                  hidden
+                ></div>
+              </div>
+              <div id="unlockAnchorChips" class="unlock-constraint-chips" role="list" aria-label="Danh sách tướng đang ghim"></div>
+            </div>
+
+            <div class="unlock-constraint-box">
+              <label for="unlockExcludeSearch" class="unlock-option-label">Loại trừ tướng</label>
+              <div class="unlock-constraint-input-wrap">
+                <input
+                  id="unlockExcludeSearch"
+                  type="search"
+                  class="search-input unlock-constraint-input"
+                  placeholder="Loại trừ tướng không muốn dùng..."
+                  autocomplete="off"
+                  aria-label="Loại trừ tướng không muốn xuất hiện trong đội hình Smeech"
+                  aria-autocomplete="list"
+                  aria-controls="unlockExcludeSuggest"
+                >
+                <div
+                  id="unlockExcludeSuggest"
+                  class="unlock-champ-suggest"
+                  role="listbox"
+                  aria-label="Gợi ý tướng để loại trừ khỏi đội hình Smeech"
+                  hidden
+                ></div>
+              </div>
+              <div id="unlockExcludeChips" class="unlock-constraint-chips" role="list" aria-label="Danh sách tướng đã loại trừ"></div>
+            </div>
+          </div>
+
+          <div class="unlock-toggle-row">
+            <div class="unlock-toggle-group">
+              <label class="unlock-toggle-label">
+                <input type="checkbox" id="unlockAvoidMetaToggle" checked>
+                <span>Tránh trùng đội hình Tier List</span>
+              </label>
+              <label class="unlock-toggle-label">
+                <input type="checkbox" id="unlockDiverseToggle" checked>
+                <span>Đa dạng nhánh tộc/hệ</span>
+              </label>
+            </div>
+            <button
+              type="button"
+              id="unlockShuffleBtn"
+              class="unlock-shuffle-btn"
+              aria-label="Đổi sang bộ biến thể đội hình Smeech sáng tạo khác"
+            >
+              Đổi biến thể sáng tạo
+            </button>
+          </div>
+        </div>
+
         <!-- Optional Emblems Strip (applies to Smeech 9-trait solver, Collab, and all targets) -->
         <div class="unlock-emblem-bar" id="unlockEmblemBar">
           <div class="unlock-emblem-head">
@@ -842,9 +944,12 @@
               <div class="emblem-opt-group" id="unlockLevelWrap">
                 <label for="unlockLevelSelect" class="emblem-opt-label">Cấp độ</label>
                 <select id="unlockLevelSelect" class="tier-sort-select" aria-label="Chọn cấp độ mục tiêu cho bài mở khóa">
-                  <option value="8">Cấp 8</option>
-                  <option value="9" selected>Cấp 9</option>
-                  <option value="10">Cấp 10</option>
+                  <option value="5">Cấp 5 — Giữ máu sớm</option>
+                  <option value="6">Cấp 6 — Tempo sớm</option>
+                  <option value="7">Cấp 7 — Tích tộc/hệ</option>
+                  <option value="8">Cấp 8 — Chuẩn bị mở Smeech</option>
+                  <option value="9" selected>Cấp 9 — Mở khóa Smeech</option>
+                  <option value="10">Cấp 10 — Max Cap</option>
                 </select>
               </div>
               <button

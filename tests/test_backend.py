@@ -5521,5 +5521,278 @@ class StatsAndExplorerTests(unittest.TestCase):
         self.assertGreaterEqual(with_multi_builds, 55)
 
 
+class CreativeSmeechJazzSolverTests(unittest.TestCase):
+    """Comprehensive verification for Creative Combinatorial Smeech + Jazz Planner."""
+
+    def test_compute_jazz_bonus_exact_math(self) -> None:
+        from app.unlock_rules import compute_jazz_bonus
+
+        b0 = compute_jazz_bonus(10, 0)
+        self.assertEqual(b0["tier"], 0)
+        self.assertEqual(b0["team_hp_pct"], 0.0)
+        self.assertEqual(b0["jazz_amp_pct"], 0.0)
+
+        b2 = compute_jazz_bonus(10, 2)
+        self.assertEqual(b2["tier"], 2)
+        self.assertEqual(b2["team_hp_pct"], 10.0)
+        self.assertEqual(b2["team_amp_pct"], 10.0)
+        self.assertEqual(b2["jazz_hp_pct"], 10.0)
+        self.assertEqual(b2["jazz_amp_pct"], 10.0)
+
+        b3 = compute_jazz_bonus(10, 3)
+        self.assertEqual(b3["tier"], 3)
+        self.assertEqual(b3["team_hp_pct"], 15.0)
+        self.assertEqual(b3["team_amp_pct"], 15.0)
+        self.assertEqual(b3["jazz_hp_pct"], 15.0)
+        self.assertEqual(b3["jazz_amp_pct"], 15.0)
+
+        b4 = compute_jazz_bonus(10, 4)
+        self.assertEqual(b4["tier"], 4)
+        self.assertEqual(b4["team_hp_pct"], 15.0)
+        self.assertEqual(b4["team_amp_pct"], 15.0)
+        self.assertEqual(b4["jazz_hp_pct"], 22.5)
+        self.assertEqual(b4["jazz_amp_pct"], 22.5)
+
+        b4_11 = compute_jazz_bonus(11, 4)
+        self.assertEqual(b4_11["team_hp_pct"], 16.5)
+        self.assertEqual(b4_11["jazz_hp_pct"], 24.75)
+
+    def test_default_creative_plans_diverse_and_novel_and_alias_endpoint(self) -> None:
+        from app.unlock_rules import SMEECH_PROVEN_BLUEPRINTS
+
+        blueprint_sets = [frozenset(bp["unlock_board"]) for bp in SMEECH_PROVEN_BLUEPRINTS]
+        application = create_app()
+        with TestClient(application) as client:
+            resp = client.post("/api/unlock-planner", json={"target": "smeech", "target_level": 9})
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            plans = body["plans"]
+            self.assertEqual(len(plans), 4)
+
+            unlock_sets: list[frozenset[str]] = []
+            for p in plans:
+                u_set = frozenset(p["unlock_board"])
+                unlock_sets.append(u_set)
+                self.assertEqual(p["target_level"], 9)
+                self.assertEqual(len(p["unlock_board"]), 9)
+                self.assertEqual(len(p["final_board"]), 9)
+                self.assertIn("DA_Smeech19", p["final_board"])
+                self.assertGreaterEqual(p["non_unique_count"], 9)
+                self.assertGreaterEqual(p["tank_count"], 3)
+                self.assertLessEqual(p["meta_overlap_max"], 5, f"{p['id']} overlaps too much with meta comps")
+                self.assertTrue(p["team_planner_code"].startswith("02"))
+                self.assertTrue(p["creative_web_label"])
+                self.assertTrue(p["novelty_badge"])
+                self.assertGreater(p["total_gold_cost"], 0)
+                self.assertIn("unlock", p["jazz_bonus"])
+                self.assertIn("final", p["jazz_bonus"])
+                self.assertIn(1, p["unlock_star_levels"].values())
+                self.assertEqual(p["star_levels"]["DA_Smeech19"], 2)
+                self.assertNotIn(u_set, blueprint_sets, "Must synthesize fresh boards, never copy static blueprints")
+
+            # Pairwise diversity across the 4 returned plans
+            self.assertEqual(len(set(unlock_sets)), 4)
+            for i in range(len(unlock_sets)):
+                for j in range(i + 1, len(unlock_sets)):
+                    shared = len(unlock_sets[i] & unlock_sets[j])
+                    self.assertLessEqual(shared, 6, f"Plans {i} and {j} share too many units ({shared})")
+
+            # POST /api/unlocks/smeech alias forces target="smeech"
+            alias_resp = client.post(
+                "/api/unlocks/smeech",
+                json={"target": "baron", "target_level": 9, "max_plans": 2},
+            )
+            self.assertEqual(alias_resp.status_code, 200)
+            alias_body = alias_resp.json()
+            self.assertEqual(alias_body["target"], "smeech")
+            self.assertEqual(alias_body["champion_id"], "DA_Smeech19")
+            self.assertEqual(len(alias_body["plans"]), 2)
+            self.assertEqual(alias_body["plans"][0]["unlock_board"], plans[0]["unlock_board"])
+
+    def test_jazz_modes_none_jazz2_jazz3_jazz4_and_jazz_emblem(self) -> None:
+        from app.unlock_rules import JAZZ_TRAIT_ID
+
+        catalog = load_static_snapshot(ROOT / "data" / "snapshots" / "static_set19.json", env="live")
+        application = create_app()
+        with TestClient(application) as client:
+            # jazz_mode="none": strictly 0 Jazz units on unlock_board
+            r_none = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "jazz_mode": "none", "max_plans": 4},
+            )
+            self.assertEqual(r_none.status_code, 200)
+            for p in r_none.json()["plans"]:
+                u_jazz = sum(1 for cid in p["unlock_board"] if JAZZ_TRAIT_ID in catalog.champions[cid].traits)
+                self.assertEqual(u_jazz, 0, f"jazz_mode=none included Jazz unit on {p['id']}")
+                self.assertEqual(p["jazz_bonus"]["unlock"]["count"], 0)
+                self.assertEqual(p["jazz_bonus"]["unlock"]["tier"], 0)
+
+            # jazz_mode="jazz2": >= 2 Jazz on unlock and final with exact bonus math
+            r_j2 = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "jazz_mode": "jazz2", "max_plans": 3},
+            )
+            self.assertEqual(r_j2.status_code, 200)
+            for p in r_j2.json()["plans"]:
+                ub = p["jazz_bonus"]["unlock"]
+                fb = p["jazz_bonus"]["final"]
+                self.assertGreaterEqual(ub["count"], 2)
+                self.assertGreaterEqual(ub["tier"], 2)
+                self.assertGreaterEqual(fb["tier"], 2)
+                expected_u_pct = round((1.5 if ub["tier"] >= 3 else 1.0) * ub["non_unique_count"], 2)
+                self.assertEqual(ub["team_hp_pct"], expected_u_pct)
+
+            # jazz_mode="jazz3": >= 3 Jazz on unlock -> 4 Jazz on final with Smeech
+            r_j3 = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "jazz_mode": "jazz3", "max_plans": 3},
+            )
+            self.assertEqual(r_j3.status_code, 200)
+            for p in r_j3.json()["plans"]:
+                ub = p["jazz_bonus"]["unlock"]
+                fb = p["jazz_bonus"]["final"]
+                self.assertGreaterEqual(ub["count"], 3)
+                self.assertEqual(ub["tier"], 3)
+                self.assertEqual(ub["team_hp_pct"], round(1.5 * ub["non_unique_count"], 2))
+                self.assertEqual(fb["tier"], 4)
+                self.assertEqual(fb["jazz_hp_pct"], round(2.25 * fb["non_unique_count"], 2))
+
+            # jazz_mode="jazz4" (0 emblems): 3 Jazz on unlock -> 4 Jazz on final (Lucian+Bard+Galio+Smeech)
+            r_j4 = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "jazz_mode": "jazz4", "max_plans": 3},
+            )
+            self.assertEqual(r_j4.status_code, 200)
+            for p in r_j4.json()["plans"]:
+                fb = p["jazz_bonus"]["final"]
+                self.assertEqual(p["jazz_tier"], 4)
+                self.assertGreaterEqual(fb["count"], 4)
+                self.assertEqual(fb["tier"], 4)
+                self.assertEqual(fb["team_amp_pct"], round(1.5 * fb["non_unique_count"], 2))
+                self.assertEqual(fb["jazz_amp_pct"], round(2.25 * fb["non_unique_count"], 2))
+
+            # jazz_mode="jazz4" + DA_Jazz19_Emblem: >= 4 Jazz ALREADY on unlock_board AND plans[0].id == smeech-dynamic-custom
+            r_j4_emb = client.post(
+                "/api/unlocks/smeech",
+                json={
+                    "target_level": 9,
+                    "jazz_mode": "jazz4",
+                    "emblems": ["DA_Jazz19_Emblem"],
+                    "max_plans": 3,
+                },
+            )
+            self.assertEqual(r_j4_emb.status_code, 200)
+            plans_emb = r_j4_emb.json()["plans"]
+            self.assertEqual(plans_emb[0]["id"], "smeech-dynamic-custom")
+            for p in plans_emb:
+                ub = p["jazz_bonus"]["unlock"]
+                fb = p["jazz_bonus"]["final"]
+                self.assertGreaterEqual(ub["count"], 4)
+                self.assertEqual(ub["tier"], 4)
+                self.assertEqual(ub["jazz_hp_pct"], round(2.25 * ub["non_unique_count"], 2))
+                self.assertEqual(fb["tier"], 4)
+
+    def test_goals_levels_pin_ban_and_seed_shuffle(self) -> None:
+        from app.unlock_rules import SET19_UNLOCK_RULES
+
+        catalog = load_static_snapshot(ROOT / "data" / "snapshots" / "static_set19.json", env="live")
+        application = create_app()
+        with TestClient(application) as client:
+            # goal="cheap" minimizes total gold cost
+            r_cheap = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "goal": "cheap", "max_plans": 3},
+            )
+            self.assertEqual(r_cheap.status_code, 200)
+            cheap_plans = r_cheap.json()["plans"]
+            self.assertEqual(len(cheap_plans), 3)
+            self.assertLessEqual(cheap_plans[0]["total_gold_cost"], 22)
+            for p in cheap_plans:
+                self.assertGreaterEqual(p["non_unique_count"], 9)
+                self.assertEqual(
+                    p["total_gold_cost"],
+                    sum(catalog.champions[cid].cost for cid in p["unlock_board"]),
+                )
+
+            # goal="max_traits" hits >= 10 non-unique traits
+            r_max = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "goal": "max_traits", "max_plans": 4},
+            )
+            self.assertEqual(r_max.status_code, 200)
+            for p in r_max.json()["plans"]:
+                self.assertGreaterEqual(p["non_unique_count"], 10)
+
+            # goal="no_5cost_no_unlock": 0 5-cost units & 0 unlockables on unlock_board
+            r_no5 = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 9, "goal": "no_5cost_no_unlock", "max_plans": 4},
+            )
+            self.assertEqual(r_no5.status_code, 200)
+            for p in r_no5.json()["plans"]:
+                self.assertGreaterEqual(p["non_unique_count"], 9)
+                for cid in p["unlock_board"]:
+                    self.assertLessEqual(catalog.champions[cid].cost, 4, f"5-cost {cid} in no_5cost_no_unlock")
+                    self.assertNotIn(cid, SET19_UNLOCK_RULES, f"Unlockable {cid} in no_5cost_no_unlock")
+
+            # target_level=8 (8 units on unlock_board, NOT clamped to 9!)
+            r_lv8 = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 8, "max_plans": 3},
+            )
+            self.assertEqual(r_lv8.status_code, 200)
+            for p in r_lv8.json()["plans"]:
+                self.assertEqual(p["target_level"], 8)
+                self.assertEqual(len(p["unlock_board"]), 8)
+                self.assertEqual(len(p["final_board"]), 9)
+                self.assertIn("DA_Smeech19", p["final_board"])
+                self.assertIsNone(p["swap_out"])
+
+            # target_level=6 (6 units on unlock_board & final_board, strictly <= 3 cost)
+            r_lv6 = client.post(
+                "/api/unlocks/smeech",
+                json={"target_level": 6, "max_plans": 3},
+            )
+            self.assertEqual(r_lv6.status_code, 200)
+            for p in r_lv6.json()["plans"]:
+                self.assertEqual(p["target_level"], 6)
+                self.assertEqual(len(p["unlock_board"]), 6)
+                self.assertEqual(len(p["final_board"]), 6)
+                self.assertTrue(all(catalog.champions[cid].cost <= 3 for cid in p["unlock_board"]))
+
+            # anchor_champions + exclude_champions
+            r_pin_ban = client.post(
+                "/api/unlocks/smeech",
+                json={
+                    "target_level": 9,
+                    "anchor_champions": ["DA_Illaoi19", "DA_Jhin19"],
+                    "exclude_champions": ["DA_Galio19", "DA_Mel19"],
+                    "max_plans": 3,
+                },
+            )
+            self.assertEqual(r_pin_ban.status_code, 200)
+            pin_plans = r_pin_ban.json()["plans"]
+            self.assertEqual(len(pin_plans), 3)
+            for p in pin_plans:
+                self.assertIn("DA_Illaoi19", p["unlock_board"])
+                self.assertIn("DA_Jhin19", p["unlock_board"])
+                self.assertNotIn("DA_Galio19", p["unlock_board"])
+                self.assertNotIn("DA_Mel19", p["unlock_board"])
+                self.assertNotIn("DA_Galio19", p["final_board"])
+                self.assertNotIn("DA_Mel19", p["final_board"])
+
+            # variant_seed shuffle produces fresh boards and is deterministic for same seed
+            r_s0 = client.post("/api/unlocks/smeech", json={"target_level": 9, "variant_seed": 0, "max_plans": 4})
+            r_s1 = client.post("/api/unlocks/smeech", json={"target_level": 9, "variant_seed": 1, "max_plans": 4})
+            r_s1_repeat = client.post("/api/unlocks/smeech", json={"target_level": 9, "variant_seed": 1, "max_plans": 4})
+            self.assertEqual(r_s0.status_code, 200)
+            self.assertEqual(r_s1.status_code, 200)
+            boards_s0 = [p["unlock_board"] for p in r_s0.json()["plans"]]
+            boards_s1 = [p["unlock_board"] for p in r_s1.json()["plans"]]
+            boards_s1_rep = [p["unlock_board"] for p in r_s1_repeat.json()["plans"]]
+            self.assertNotEqual(boards_s0, boards_s1)
+            self.assertEqual(boards_s1, boards_s1_rep)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

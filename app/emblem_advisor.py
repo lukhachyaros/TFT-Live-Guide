@@ -38,7 +38,6 @@ from .unlock_rules import (
     COMMIT_GROUP_LABELS_VI,
     SET19_SHOP_ODDS_VI,
     SET19_UNLOCK_RULES,
-    SMEECH_PROVEN_BLUEPRINTS,
     UNLOCK_PLANNER_TARGETS,
     can_add_unit_unlock_safe,
     check_board_unlock_compatibility,
@@ -46,7 +45,7 @@ from .unlock_rules import (
     get_hard_commit_groups,
     list_collab_groups,
     solve_collab_sona_boards,
-    solve_dynamic_smeech_board,
+    solve_creative_smeech_boards,
 )
 
 # Canonical overrides for emblem IDs whose prefix differs from their trait ID.
@@ -3661,6 +3660,13 @@ def _build_unlock_plan_card(
     unlock_phase_label: str = "",
     final_phase_label: str = "",
     swap_summary_override: str = "",
+    jazz_tier: int = 0,
+    jazz_count: int = 0,
+    jazz_bonus: dict[str, Any] | None = None,
+    total_gold_cost: int | None = None,
+    meta_overlap_max: int = 0,
+    creative_web_label: str = "",
+    novelty_badge: str = "",
 ) -> UnlockPlanCard:
     """Assemble a fully populated UnlockPlanCard with traits, items, stars, positioning & Team Planner codes."""
     u_board = list(dict.fromkeys(c for c in unlock_board if c in catalog.champions))
@@ -3770,6 +3776,11 @@ def _build_unlock_plan_card(
 
     tanks = sum(1 for c in f_board if _is_true_tank(catalog.champions[c]))
     carries = sum(1 for c in f_board if not _is_true_tank(catalog.champions[c]))
+    resolved_gold_cost = (
+        int(total_gold_cost)
+        if total_gold_cost is not None
+        else sum(catalog.champions[c].cost for c in u_board if c in catalog.champions)
+    )
 
     combined_notes = list(dict.fromkeys([*(notes or []), *holder_notes]))
     return UnlockPlanCard(
@@ -3805,6 +3816,13 @@ def _build_unlock_plan_card(
         notes=combined_notes,
         tank_count=tanks,
         carry_count=carries,
+        jazz_tier=int(jazz_tier or 0),
+        jazz_count=int(jazz_count or 0),
+        jazz_bonus=dict(jazz_bonus or {}),
+        total_gold_cost=resolved_gold_cost,
+        meta_overlap_max=int(meta_overlap_max or 0),
+        creative_web_label=str(creative_web_label or ""),
+        novelty_badge=str(novelty_badge or ""),
     )
 
 
@@ -3969,75 +3987,242 @@ def build_unlock_planner_response(
     collab_champions_out: list[str] = []
 
     if target_key == "smeech":
-        lvl = max(9, min(10, req.target_level))
-        # 1. Dynamic Smeech 9+ trait solver when user selects emblems OR anchor champions (or Lv.10)
-        if emblem_trait_counts or req.anchor_champions or lvl == 10:
-            solved = solve_dynamic_smeech_board(
+        lvl = max(5, min(10, int(req.target_level or 9)))
+        safe_jazz_mode = req.jazz_mode if req.jazz_mode in ("any", "none", "prefer", "jazz2", "jazz3", "jazz4") else "any"
+        safe_goal = req.goal if req.goal in ("balanced", "cheap", "max_traits", "no_5cost_no_unlock") else "balanced"
+
+        resolved_anchors: list[str] = []
+        for ref in req.anchor_champions:
+            ch_ref = catalog.resolve_champion(ref)
+            cid = ch_ref.id if ch_ref is not None else (ref if ref in catalog.champions else None)
+            if cid and cid not in resolved_anchors:
+                resolved_anchors.append(cid)
+
+        resolved_excludes: list[str] = []
+        for ref in req.exclude_champions:
+            ch_ref = catalog.resolve_champion(ref)
+            cid = ch_ref.id if ch_ref is not None else (ref if ref in catalog.champions else None)
+            if cid and cid not in resolved_excludes:
+                resolved_excludes.append(cid)
+
+        # Use comps ONLY for novelty overlap penalty — NEVER copy preset comps or static blueprints.
+        meta_comp_sets: list[frozenset[str]] = [
+            frozenset(
+                (ch_m.id if (ch_m := catalog.resolve_champion(raw_c)) is not None else raw_c)
+                for raw_c in comp.champions
+            )
+            for comp in comps
+            if comp.champions
+        ]
+
+        solved_list = solve_creative_smeech_boards(
+            emblem_trait_counts=emblem_trait_counts,
+            catalog=catalog,
+            target_level=lvl,
+            jazz_mode=safe_jazz_mode,
+            goal=safe_goal,
+            anchor_champions=resolved_anchors,
+            exclude_champions=resolved_excludes,
+            meta_comp_sets=meta_comp_sets,
+            avoid_meta_comps=bool(req.avoid_meta_comps),
+            diverse_variants=bool(req.diverse_variants),
+            max_plans=max(1, min(6, int(req.max_plans or 4))),
+            variant_seed=max(0, min(999, int(req.variant_seed or 0))),
+        )
+        if not solved_list and req.avoid_meta_comps:
+            solved_list = solve_creative_smeech_boards(
                 emblem_trait_counts=emblem_trait_counts,
                 catalog=catalog,
-                anchor_champions=req.anchor_champions,
                 target_level=lvl,
+                jazz_mode=safe_jazz_mode,
+                goal=safe_goal,
+                anchor_champions=resolved_anchors,
+                exclude_champions=resolved_excludes,
+                meta_comp_sets=meta_comp_sets,
+                avoid_meta_comps=False,
+                diverse_variants=bool(req.diverse_variants),
+                max_plans=max(1, min(6, int(req.max_plans or 4))),
+                variant_seed=max(0, min(999, int(req.variant_seed or 0))),
             )
-            if solved is not None:
-                emb_names = [
-                    catalog.traits[tid].name_vi or catalog.traits[tid].name
-                    for tid in emblem_trait_counts
-                    if tid in catalog.traits
-                ]
-                emb_suffix = f" + Ấn {' & '.join(emb_names[:2])}" if emb_names else ""
-                plans.append(
-                    _build_unlock_plan_card(
-                        plan_id="smeech-dynamic-custom",
-                        name=f"Đội Hình Tùy Biến Mở Smeech ({solved['non_unique_count']}/9 Tộc/Hệ{emb_suffix})",
-                        archetype="Tối Ưu Tự Động · Jazz · R&B · Heartsteel",
-                        tier="S",
-                        target_level=lvl,
-                        phase_badge=f"Cấp {lvl} · {solved['non_unique_count']} Tộc/Hệ Không Duy Nhất",
-                        unlock_board=solved["unlock_board"],
-                        final_board=solved["final_board"],
-                        swap_out=solved["swap_out"],
-                        collab_champions=[],
-                        emblem_trait_counts=emblem_trait_counts,
-                        catalog=catalog,
-                        bis_map=bis_map,
-                        roadmap=[
-                            f"Đội hình được tính tự động với {len(selected_emblems)} Ấn đang chọn — đạt {solved['non_unique_count']}/9 tộc/hệ không duy nhất ngay ở Cấp {lvl} (≥3 Tank chuẩn tuyến trước).",
-                            f"Đánh 1 vòng ở Cấp {lvl} để Smeech xuất hiện trong cửa hàng, sau đó thay {catalog.champions[solved['swap_out']].name} → Smeech.",
-                            "Lắp Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak cho Smeech để gánh giao tranh cuối trận.",
-                        ],
-                        notes=[
-                            "Ấn tộc hệ không duy nhất bạn chọn giúp bứt mốc dễ dàng hơn và thừa 1–2 slot kẹp Tank 4–5 vàng."
-                        ]
-                        if selected_emblems
-                        else [],
-                        target_champ_id="DA_Smeech19",
-                    )
-                )
 
-        # 2. All 4 mathematically verified 0-emblem Smeech blueprints
-        for bp in SMEECH_PROVEN_BLUEPRINTS:
+        emb_names = [
+            catalog.traits[tid].name_vi or catalog.traits[tid].name
+            for tid in emblem_trait_counts
+            if tid in catalog.traits
+        ]
+        emb_suffix = f" + Ấn {' & '.join(emb_names[:2])}" if emb_names else ""
+        goal_labels_vi = {
+            "balanced": "Cân bằng",
+            "cheap": "Tiết kiệm vàng",
+            "max_traits": "Max Tộc/Hệ",
+            "no_5cost_no_unlock": "Không 5v & Không Unlock",
+        }
+        jazz_labels_vi = {
+            "any": "Jazz Tự do",
+            "none": "Thuần Không Jazz",
+            "prefer": "Ưu tiên Jazz",
+            "jazz2": "Kèm Jazz 2",
+            "jazz3": "Kèm Jazz 3",
+            "jazz4": "Kèm Jazz 4",
+        }
+
+        for idx, sol in enumerate(solved_list):
+            plan_id = (
+                "smeech-dynamic-custom"
+                if (idx == 0 and selected_emblems)
+                else f"smeech-creative-{idx + 1}-{sol['web_id']}-lv{lvl}"
+            )
+            u_bonus = sol["jazz_bonus"]["unlock"]
+            f_bonus = sol["jazz_bonus"]["final"]
+            swap_out_id = sol["swap_out"]
+            swap_out_name = (
+                catalog.champions[swap_out_id].name
+                if swap_out_id and swap_out_id in catalog.champions
+                else ""
+            )
+            f_mosher = bool(sol.get("mosher_active_final"))
+            bridges = [
+                catalog.champions[cid]
+                for cid in (sol.get("bridge_suggestions") or [])
+                if cid in catalog.champions
+            ]
+            bridge_text = " · ".join(f"{b.name} ({b.cost}v)" for b in bridges)
+
+            roadmap: list[str] = []
+            if lvl >= 9:
+                title = f"Biến Thể #{idx + 1}: {sol['creative_web_label']} ({sol['non_unique_count']}/9 Tộc/Hệ{emb_suffix})"
+                phase_badge = f"Cấp {lvl} · {sol['non_unique_count']}/9 Tộc/Hệ"
+                unlock_phase_label = f"Khung Mở Khóa (Cấp {lvl} · {sol['non_unique_count']}/9)"
+                final_phase_label = (
+                    f"Khung Chốt (+ Smeech · {f_bonus['tier']} Jazz)"
+                    if f_bonus["tier"] >= 2
+                    else f"Khung Chốt (+ Smeech · {sol['final_non_unique_count']} Hệ)"
+                )
+                swap_summary_override = (
+                    f"Sau khi mở Smeech ở Cấp {lvl}: Thay {swap_out_name} → Smeech"
+                    f"{' (đạt mốc 4 Jazz!)' if f_bonus['tier'] >= 4 else ''}"
+                    f"{' + kích 2 Đồ Tể' if f_mosher else ''}"
+                    if swap_out_name
+                    else f"Hoàn tất mở Smeech ở Cấp {lvl}"
+                )
+                star_req_summary = (
+                    "Không yêu cầu cấp sao mở khóa: Chỉ cần đủ 9/9 tộc/hệ không duy nhất ở Cấp 9 (tướng kẹp 1★ vẫn mở Smeech!)"
+                )
+                roadmap.append(
+                    f"Nhánh sáng tạo {sol['web_label']} (tổng giá khung mở {sol['total_gold_cost']} vàng · {sol['tank_count']} Tank tuyến trước) — "
+                    f"{f_bonus['label_vi'] if f_bonus['tier'] >= 2 else u_bonus['label_vi']}."
+                )
+                if swap_out_name:
+                    roadmap.append(
+                        f"Đánh 1 vòng với Khung Mở Khóa ở Cấp {lvl} ({sol['non_unique_count']}/9 tộc/hệ) để Smeech mở trong shop, "
+                        f"sau đó thay {swap_out_name} → Smeech{' (kích luôn 2 Đồ Tể)' if f_mosher else ''}."
+                    )
+                roadmap.append(
+                    "Trang bị chuẩn Smeech: Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak "
+                    "(tướng Jazz được hưởng thêm +50% hiệu ứng tại mốc 4 Jazz)."
+                )
+            elif lvl == 8:
+                title = f"Chuẩn Bị Cấp 8 · {sol['creative_web_label']} ({sol['non_unique_count']}/9 Tộc/Hệ{emb_suffix})"
+                phase_badge = f"Chuẩn Bị Cấp 8 · {sol['non_unique_count']}/9 Tộc/Hệ"
+                unlock_phase_label = f"Khung Cấp 8 ({sol['non_unique_count']}/9 Hệ)"
+                final_phase_label = (
+                    f"Dự Kiến Cấp 9 (+ Smeech · {f_bonus['tier']} Jazz)"
+                    if f_bonus["tier"] >= 2
+                    else "Dự Kiến Cấp 9 (+ Smeech)"
+                )
+                swap_summary_override = (
+                    "Cấp 8 đã gom đủ 9/9 tộc/hệ — bấm F lên Cấp 9 là kích hoạt mở Smeech ngay, sau đó thêm Smeech vào bàn!"
+                    if sol["non_unique_count"] >= 9
+                    else f"Cấp 8 đã gom {sol['non_unique_count']}/9 tộc/hệ — lên Cấp 9 kẹp thêm 1 tướng cầu nối là đủ 9/9 mở Smeech!"
+                )
+                star_req_summary = (
+                    "Cấp 8 là khung chuẩn bị (Smeech chỉ mở từ Cấp 9 trở lên) — giữ máu tốt rồi up Cấp 9 mở Smeech ngay!"
+                )
+                roadmap.append(
+                    f"Khung chuẩn bị Cấp 8 ({sol['total_gold_cost']} vàng · {sol['tank_count']} Tank) đạt "
+                    f"{sol['non_unique_count']}/9 tộc/hệ không duy nhất — {u_bonus['label_vi']}."
+                )
+                if bridge_text:
+                    roadmap.append(f"Cầu nối khi lên Cấp 9 gợi ý kẹp thêm: {bridge_text}.")
+                roadmap.append(
+                    f"Khi lên Cấp 9 mở được Smeech: {f_bonus['label_vi']}. "
+                    "Lắp Huyết Kiếm + Quyền Năng Khổng Lồ + Móng Vuốt Sterak cho Smeech."
+                )
+            else:
+                shop_cap = 3 if lvl <= 6 else 4
+                title = f"Tempo Cấp {lvl} · {sol['creative_web_label']} ({sol['non_unique_count']} Tộc/Hệ{emb_suffix})"
+                phase_badge = f"Cấp {lvl} Giữ Máu · {sol['non_unique_count']} Tộc/Hệ"
+                unlock_phase_label = f"Khung Cấp {lvl}"
+                final_phase_label = f"Khung Cấp {lvl}"
+                swap_summary_override = ""
+                star_req_summary = (
+                    f"Giai đoạn giữ máu Cấp {lvl} (chỉ dùng tướng ≤{shop_cap} vàng theo tỉ lệ shop) — "
+                    "nâng 2★ giữ chuỗi thắng hướng lên Cấp 9 mở Smeech."
+                )
+                roadmap.append(
+                    f"Form giữ máu Cấp {lvl} ({sol['total_gold_cost']} vàng · {sol['tank_count']} Tank) "
+                    f"kích {sol['non_unique_count']} tộc/hệ sớm — {u_bonus['label_vi']}."
+                )
+                if bridge_text:
+                    roadmap.append(f"Tướng cầu nối lên Cấp {lvl + 1}–9 gợi ý mua sẵn trên hàng chờ: {bridge_text}.")
+                if safe_jazz_mode == "jazz4" and u_bonus["tier"] < 4:
+                    roadmap.append(
+                        "Mốc 4 Jazz cần Smeech ở Cấp 9 (hoặc 1 Ấn Jazz) — khung này giữ sẵn 3 Jazz (Lucian + Bard + Galio) "
+                        "để lên 9 thêm Smeech kích ngay 4 Jazz!"
+                    )
+                else:
+                    roadmap.append(
+                        "Ưu tiên ghép sớm đồ cầm hộ Smeech (Huyết Kiếm, Quyền Năng Khổng Lồ, Móng Vuốt Sterak) "
+                        "hoặc đồ Tank để giữ chuỗi thắng lên Cấp 9."
+                    )
+
+            tier_rank = (
+                "S"
+                if (
+                    (lvl >= 9 and sol["non_unique_count"] >= 10)
+                    or f_bonus["tier"] >= 4
+                    or (lvl == 8 and sol["non_unique_count"] >= 9)
+                )
+                else "A"
+            )
+            plan_notes = (
+                [
+                    "Ấn tộc/hệ không duy nhất bạn chọn giúp bứt mốc dễ dàng hơn và mở thêm nhiều nhánh sáng tạo khác meta."
+                ]
+                if selected_emblems
+                else []
+            )
+
             plans.append(
                 _build_unlock_plan_card(
-                    plan_id=bp["id"],
-                    name=bp["name"],
-                    archetype=bp["archetype"],
-                    tier="S",
-                    target_level=9,
-                    phase_badge="Cấp 9 · 0 Ấn Vẫn Đủ 9/9 Tộc/Hệ",
-                    unlock_board=bp["unlock_board"],
-                    final_board=bp["final_board"],
-                    swap_out=bp["swap_out"],
+                    plan_id=plan_id,
+                    name=title,
+                    archetype=f"{sol['web_label']} · {goal_labels_vi.get(safe_goal, 'Cân bằng')} · {jazz_labels_vi.get(safe_jazz_mode, 'Jazz Tự do')}",
+                    tier=tier_rank,
+                    target_level=lvl,
+                    phase_badge=phase_badge,
+                    shop_odds_badge=SET19_SHOP_ODDS_VI.get(lvl, ""),
+                    unlock_phase_label=unlock_phase_label,
+                    final_phase_label=final_phase_label,
+                    swap_summary_override=swap_summary_override,
+                    unlock_board=sol["unlock_board"],
+                    final_board=sol["final_board"],
+                    swap_out=swap_out_id,
                     collab_champions=[],
                     emblem_trait_counts=emblem_trait_counts,
                     catalog=catalog,
                     bis_map=bis_map,
-                    core_items_override=bp.get("core_items"),
-                    unlock_star_levels_override=bp.get("unlock_star_levels"),
-                    star_levels_override=bp.get("star_levels"),
-                    star_requirement_units_override=bp.get("star_requirement_units"),
-                    star_requirement_summary_override=bp.get("star_requirement_summary", ""),
-                    roadmap=bp.get("roadmap"),
+                    star_requirement_summary_override=star_req_summary,
+                    roadmap=roadmap,
+                    notes=plan_notes,
                     target_champ_id="DA_Smeech19",
+                    jazz_tier=sol["jazz_tier"],
+                    jazz_count=sol["jazz_count"],
+                    jazz_bonus=sol["jazz_bonus"],
+                    total_gold_cost=sol["total_gold_cost"],
+                    meta_overlap_max=sol["meta_overlap_max"],
+                    creative_web_label=sol["creative_web_label"],
+                    novelty_badge=sol["novelty_badge"],
                 )
             )
 
