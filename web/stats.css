@@ -2773,6 +2773,12 @@
   border-radius: var(--radius-md);
 }
 
+.ex2-side-card .exp-autocomplete-wrap {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+}
+
 .ex2-side-head {
   display: flex;
   align-items: center;
@@ -3483,30 +3489,27 @@
 .ex2-lens-tabs {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
   padding: 5px;
   background-color: var(--bg-panel);
   border: 1px solid rgba(200, 170, 110, 0.32);
   border-radius: var(--radius-md);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ex2-lens-tabs::-webkit-scrollbar {
-  display: none;
 }
 
 .ex2-lens-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 6px 13px;
+  justify-content: center;
+  flex: 1 1 auto;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
