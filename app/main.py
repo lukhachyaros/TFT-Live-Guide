@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -112,6 +113,35 @@ def _expected_refresh_token(cfg: Settings) -> str | None:
     return cfg.refresh_token
 
 
+_ASSETS_INTEGRITY_CACHE: tuple[Any, Any, str, bool] | None = None
+
+
+class CachedStaticFiles(StaticFiles):
+    """StaticFiles mount with HTTP Cache-Control headers for assets, bundles, and HTML."""
+
+    def __init__(self, *args: Any, immutable_assets: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._immutable_assets = immutable_assets
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        if getattr(response, "status_code", 0) == 200 and "cache-control" not in response.headers:
+            low = path.lower()
+            qs = scope.get("query_string", b"") if isinstance(scope, dict) else b""
+            if self._immutable_assets or low.endswith((".webp", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".woff2")):
+                response.headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
+            elif low.endswith((".css", ".js")):
+                if b"v=" in qs:
+                    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                else:
+                    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=3600"
+            elif low.endswith(".json"):
+                response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
+            elif low.endswith(".html") or low == "":
+                response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def _build_health_response(
     catalog: StaticCatalog | None,
     bundle: CompsBundle | None,
@@ -119,15 +149,29 @@ def _build_health_response(
     sources_override: dict[str, SourceStatus] | None = None,
     *,
     synced_at: str = "",
+    force_verify: bool = False,
 ) -> HealthResponse:
+    global _ASSETS_INTEGRITY_CACHE
     comps = bundle.comps if bundle is not None else []
     assets_ok = False
     if catalog is not None:
-        assets_ok, _ = verify_assets_integrity(
-            catalog,
-            comps=comps or None,
-            web_root=cfg.web_dir,
-        )
+        web_root_key = str(cfg.web_dir)
+        cached = _ASSETS_INTEGRITY_CACHE
+        if (
+            not force_verify
+            and cached is not None
+            and cached[0] is catalog
+            and cached[1] is bundle
+            and cached[2] == web_root_key
+        ):
+            assets_ok = cached[3]
+        else:
+            assets_ok, _ = verify_assets_integrity(
+                catalog,
+                comps=comps or None,
+                web_root=cfg.web_dir,
+            )
+            _ASSETS_INTEGRITY_CACHE = (catalog, bundle, web_root_key, assets_ok)
 
     counts = {
         "champions": len(catalog.champions) if catalog is not None else 0,
@@ -241,6 +285,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     application.state.pipeline = local_pipeline
     application.state.stats_engine = local_stats_engine
 
+    application.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=3)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
@@ -248,6 +293,48 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Refresh-Token", "X-Host-Token", "Accept"],
     )
+
+    # Memoize pure catalog/bundle derivations keyed by object identity so warm API requests skip ~240ms rebuilds.
+    _enriched_cache: tuple[CompsBundle, StaticCatalog, list[Comp]] | None = None
+    _kb_cache: tuple[StaticCatalog, dict[str, Any]] | None = None
+    _emblems_cache: tuple[StaticCatalog, list[EmblemInfo]] | None = None
+    _unlocks_cache: tuple[StaticCatalog, dict[str, Any]] | None = None
+
+    def _get_enriched_comps(bundle: CompsBundle, catalog: StaticCatalog) -> list[Comp]:
+        nonlocal _enriched_cache
+        cached = _enriched_cache
+        if cached is not None and cached[0] is bundle and cached[1] is catalog:
+            return list(cached[2])
+        enriched = enrich_comps(bundle.comps, catalog)
+        _enriched_cache = (bundle, catalog, enriched)
+        return list(enriched)
+
+    def _get_kb_payload(catalog: StaticCatalog) -> dict[str, Any]:
+        nonlocal _kb_cache
+        cached = _kb_cache
+        if cached is not None and cached[0] is catalog:
+            return cached[1]
+        payload = build_kb_export_payload(catalog)
+        _kb_cache = (catalog, payload)
+        return payload
+
+    def _get_emblem_infos(catalog: StaticCatalog) -> list[EmblemInfo]:
+        nonlocal _emblems_cache
+        cached = _emblems_cache
+        if cached is not None and cached[0] is catalog:
+            return list(cached[1])
+        infos = list_emblem_infos(catalog)
+        _emblems_cache = (catalog, infos)
+        return list(infos)
+
+    def _get_unlock_bundle(catalog: StaticCatalog) -> dict[str, Any]:
+        nonlocal _unlocks_cache
+        cached = _unlocks_cache
+        if cached is not None and cached[0] is catalog:
+            return cached[1]
+        bundle_out = export_full_unlock_bundle(catalog)
+        _unlocks_cache = (catalog, bundle_out)
+        return bundle_out
 
     @application.get("/api/champions", response_model=list[Champion])
     async def get_champions(
@@ -347,7 +434,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog = await active.get_catalog(env=env)
         except Exception as exc:
             raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
-        return build_kb_export_payload(catalog)
+        return _get_kb_payload(catalog)
 
     @application.get("/api/pbe/catalog", response_model=PbeCatalogResponse)
     async def get_pbe_catalog_endpoint(
@@ -403,7 +490,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Compositions unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         return _sort_comps(enriched, sort)
 
     @application.post("/api/suggest", response_model=SuggestResponse)
@@ -424,7 +511,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog = await active.get_catalog(env=env)
         except Exception as exc:
             raise HTTPException(503, f"Static catalog unavailable ({env}): {exc}") from exc
-        return list_emblem_infos(catalog)
+        return _get_emblem_infos(catalog)
 
     @application.post("/api/emblem-advisor", response_model=EmblemAdvisorResponse)
     async def emblem_advisor(req: EmblemAdvisorRequest) -> EmblemAdvisorResponse:
@@ -434,7 +521,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(503, f"Emblem advisor data unavailable: {exc}") from exc
         try:
-            enriched_comps = enrich_comps(bundle.comps, catalog)
+            enriched_comps = _get_enriched_comps(bundle, catalog)
             return recommend_emblem_comps(req, enriched_comps, catalog, patch=bundle.patch or catalog.patch)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -448,7 +535,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog = await active.get_catalog(env=env)
         except Exception as exc:
             raise HTTPException(503, f"Unlock catalog unavailable ({env}): {exc}") from exc
-        return export_full_unlock_bundle(catalog)
+        return _get_unlock_bundle(catalog)
 
     @application.post("/api/unlock-planner", response_model=UnlockPlannerResponse)
     async def unlock_planner(req: UnlockPlannerRequest) -> UnlockPlannerResponse:
@@ -458,7 +545,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(503, f"Unlock planner data unavailable: {exc}") from exc
         try:
-            enriched_comps = enrich_comps(bundle.comps, catalog)
+            enriched_comps = _get_enriched_comps(bundle, catalog)
             return build_unlock_planner_response(req, enriched_comps, catalog, patch=bundle.patch or catalog.patch)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -475,7 +562,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         return await engine.get_unit_stats(catalog, enriched, rank=rank, days=days, force_refresh=refresh)
 
     @application.get("/api/stats/units/{unit_id}", response_model=UnitDetailResponse)
@@ -490,7 +577,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         try:
             return await engine.fetch_unit_detail(unit_id, catalog, enriched, rank=rank, days=days)
         except KeyError as exc:
@@ -508,7 +595,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         return await engine.get_item_stats(catalog, enriched, rank=rank, days=days, force_refresh=refresh)
 
     @application.get("/api/stats/items/{item_id}", response_model=ItemDetailResponse)
@@ -523,7 +610,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         try:
             return await engine.fetch_item_detail(item_id, catalog, enriched, rank=rank, days=days)
         except KeyError as exc:
@@ -541,7 +628,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         return await engine.get_trait_stats(catalog, enriched, rank=rank, days=days, force_refresh=refresh)
 
     @application.post("/api/explorer/query", response_model=ExplorerQueryResponse)
@@ -552,7 +639,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        enriched = enrich_comps(bundle.comps, catalog)
+        enriched = _get_enriched_comps(bundle, catalog)
         return await engine.query_explorer(req, catalog, enriched)
 
     @application.get("/api/player/search", response_model=list[PlayerSearchCandidate])
@@ -601,7 +688,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         return await build_player_analysis(
             raw_bundle,
-            enrich_comps(bundle.comps, catalog),
+            _get_enriched_comps(bundle, catalog),
             catalog,
             gemini_api_key=active.settings.gemini_api_key,
         )
@@ -623,7 +710,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return await fetch_live_match_scout(
                 riot_id=riot_id,
                 region=region,
-                comps=enrich_comps(bundle.comps, catalog),
+                comps=_get_enriched_comps(bundle, catalog),
                 catalog=catalog,
                 puuid=puuid,
                 refresh=refresh,
@@ -648,7 +735,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         try:
             return await fetch_and_build_match_detail(
                 match_id=match_id,
-                comps=enrich_comps(bundle.comps, catalog),
+                comps=_get_enriched_comps(bundle, catalog),
                 catalog=catalog,
                 region=region,
                 focus_riot_id=focus_riot_id,
@@ -669,7 +756,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             catalog, bundle = await asyncio.gather(active.get_catalog(), active.get_bundle())
         except Exception as exc:
             raise HTTPException(503, f"Set 19 reference data unavailable: {exc}") from exc
-        return await live_session_manager.create_room(req, enrich_comps(bundle.comps, catalog), catalog)
+        return await live_session_manager.create_room(req, _get_enriched_comps(bundle, catalog), catalog)
 
     @application.get("/api/live-session/active/list", response_model=list[LiveSessionState])
     async def list_active_live_sessions(
@@ -718,7 +805,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 code=code,
                 host_token=x_host_token or "",
                 req=req,
-                comps=enrich_comps(bundle.comps, catalog),
+                comps=_get_enriched_comps(bundle, catalog),
                 catalog=catalog,
             )
         except KeyError as exc:
@@ -819,26 +906,40 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             bundle,
             active.settings,
             synced_at=active.last_synced_at,
+            force_verify=True,
         )
 
     web_dir: Path = cfg.web_dir
     index_html = web_dir / "index.html"
     guide_html = web_dir / "tft-live-guide.html"
     static_dir = web_dir / "static"
+    _spa_html_cache: tuple[int, int, str] | None = None
 
     def _serve_spa_html() -> HTMLResponse:
-        if not index_html.is_file():
-            raise HTTPException(404, "index.html not found")
-        raw = index_html.read_text(encoding="utf-8")
-        if "<base " not in raw.lower() and "<head>" in raw:
-            raw = raw.replace("<head>", '<head>\n  <base href="/">', 1)
-        return HTMLResponse(content=raw, media_type="text/html; charset=utf-8")
+        nonlocal _spa_html_cache
+        try:
+            st = index_html.stat()
+        except OSError as exc:
+            raise HTTPException(404, "index.html not found") from exc
+        cached = _spa_html_cache
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            raw = cached[2]
+        else:
+            raw = index_html.read_text(encoding="utf-8")
+            if "<base " not in raw.lower() and "<head>" in raw:
+                raw = raw.replace("<head>", '<head>\n  <base href="/">', 1)
+            _spa_html_cache = (st.st_mtime_ns, st.st_size, raw)
+        return HTMLResponse(
+            content=raw,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @application.get("/tft-live-guide.html", include_in_schema=False)
     async def serve_guide_html() -> FileResponse:
         if not guide_html.is_file():
             raise HTTPException(404, "tft-live-guide.html not found")
-        return FileResponse(guide_html, media_type="text/html; charset=utf-8")
+        return FileResponse(guide_html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     @application.get("/tier-list", include_in_schema=False)
     @application.get("/tier-list/", include_in_schema=False)
@@ -877,10 +978,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return _serve_spa_html()
 
     if static_dir.is_dir():
-        application.mount("/static", StaticFiles(directory=static_dir), name="static")
+        application.mount(
+            "/static",
+            CachedStaticFiles(directory=static_dir, immutable_assets=True),
+            name="static",
+        )
 
     if web_dir.is_dir():
-        application.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
+        application.mount("/", CachedStaticFiles(directory=web_dir, html=True), name="web")
 
     return application
 

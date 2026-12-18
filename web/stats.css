@@ -644,7 +644,6 @@
   border-radius: var(--radius-md);
   border: 1px solid rgba(200, 170, 110, 0.34);
   background-color: var(--bg-panel);
-  box-shadow: var(--shadow-card);
 }
 
 .stats-table {
@@ -713,23 +712,17 @@
   opacity: 1;
 }
 
-/* Sticky first column for narrow viewports */
+/* Sticky first column enabled only on narrow viewports where horizontal scroll is active (avoids 100+ sticky paint layers on desktop vertical scroll) */
 .stats-col-sticky {
-  position: sticky;
-  left: 0;
-  z-index: 2;
   background-color: var(--bg-panel);
-  box-shadow: 2px 0 6px rgba(1, 10, 19, 0.22);
 }
 
 .stats-table thead th.stats-col-sticky {
-  z-index: 4;
   background-color: var(--bg-canvas);
 }
 
 .stats-row {
   cursor: pointer;
-  transition: background-color var(--dur-fast) ease;
 }
 
 .stats-row td {
@@ -807,12 +800,11 @@
   overflow: hidden;
   flex-shrink: 0;
   cursor: pointer;
-  transition: transform var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+  transition: border-color var(--dur-fast) ease;
 }
 
 .stats-avatar-btn:hover {
-  transform: scale(1.06);
-  box-shadow: 0 0 0 2px rgba(240, 199, 94, 0.35);
+  border-color: var(--accent);
 }
 
 .stats-avatar-btn:focus-visible {
@@ -4250,3 +4242,48 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* --------------------------------------------------------------------------
+   Scroll Performance Containment & Responsive Sticky First Column
+   -------------------------------------------------------------------------- */
+.stats-subnav,
+.stats-table-wrap,
+.exp-kpi-grid,
+.ex2-kpi-deck {
+  contain: layout style;
+}
+
+.unit-grid-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 138px;
+}
+
+.trait-group-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
+.exp-comp-card,
+.ex2-disc-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+.stats-drawer-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+}
+
+@media (max-width: 960px) {
+  .stats-col-sticky {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    border-right: 1px solid rgba(200, 170, 110, 0.22);
+  }
+
+  .stats-table thead th.stats-col-sticky {
+    z-index: 4;
+  }
+}
+

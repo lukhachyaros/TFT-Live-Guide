@@ -355,6 +355,8 @@
     return `${cleanBase}data/${filename}`;
   }
 
+  let _expCatalogCache = null;
+
   function getCatalog() {
     const bridge = getBridge();
     const st = bridge && typeof bridge.getState === "function" ? bridge.getState() : null;
@@ -362,6 +364,18 @@
     const traits = Array.isArray(st?.traits) ? st.traits : [];
     const items = Array.isArray(st?.items) ? st.items : [];
     const comps = Array.isArray(st?.comps) ? st.comps : [];
+    const patch = st?.patch || "19.2";
+
+    if (
+      _expCatalogCache &&
+      _expCatalogCache.champions === champions &&
+      _expCatalogCache.traits === traits &&
+      _expCatalogCache.items === items &&
+      _expCatalogCache.comps === comps &&
+      _expCatalogCache.patch === patch
+    ) {
+      return _expCatalogCache;
+    }
 
     const champById = new Map();
     const champByNorm = new Map();
@@ -396,7 +410,7 @@
       if (it.name_en) itemByNorm.set(foldSearch(it.name_en), it);
     }
 
-    return {
+    _expCatalogCache = {
       champions,
       traits,
       items,
@@ -407,8 +421,9 @@
       traitByNorm,
       itemById,
       itemByNorm,
-      patch: st?.patch || "19.2",
+      patch,
     };
+    return _expCatalogCache;
   }
 
   function findChamp(cat, idOrName) {
@@ -2764,7 +2779,7 @@
             aria-label="Gắn ${escapeHtml(iName)} lên ${escapeHtml(cName)}"
           >
             <span class="exp-autocomplete-item-left">
-              <img class="exp-chip-icon" src="${escapeHtml(iSrc)}" alt="${escapeHtml(iName)}" width="20" height="20" loading="lazy" />
+              <img class="exp-chip-icon" src="${escapeHtml(iSrc)}" alt="${escapeHtml(iName)}" width="20" height="20" loading="lazy" decoding="async" />
               <span>${escapeHtml(iName)}</span>
             </span>
           </button>
@@ -2806,7 +2821,7 @@
       const showPop = !isEx && expState.activeChipPopoverUnit === uid;
       return `
         <div class="exp-chip${isEx ? " exp-chip--exclude" : ""}">
-          <img class="exp-chip-icon ${cCls}" src="${escapeHtml(src)}" alt="${escapeHtml(name)}" width="22" height="22" loading="lazy" />
+          <img class="exp-chip-icon ${cCls}" src="${escapeHtml(src)}" alt="${escapeHtml(name)}" width="22" height="22" loading="lazy" decoding="async" />
           <span class="exp-chip-name">${escapeHtml(name)}</span>
           <button type="button" class="exp-chip-toggle" data-exp-toggle-unit="${escapeHtml(uid)}" title="Đổi giữa Có (=) và Loại (≠)" aria-label="Đổi chế độ lọc ${escapeHtml(name)}">${isEx ? "≠" : "="}</button>
           ${!isEx ? `<button type="button" class="exp-chip-add-item" data-exp-open-chip-item="${escapeHtml(uid)}" aria-label="Gắn đồ lên ${escapeHtml(name)}">+Đồ</button>` : ""}
@@ -2826,7 +2841,7 @@
           const name = getChampName(ch, uid);
           return `
             <span class="ex2-or-member">
-              <img class="exp-chip-icon ${costClass(ch?.cost || 1)}" src="${escapeHtml(getChampIcon(ch, uid))}" alt="${escapeHtml(name)}" width="18" height="18" loading="lazy" />
+              <img class="exp-chip-icon ${costClass(ch?.cost || 1)}" src="${escapeHtml(getChampIcon(ch, uid))}" alt="${escapeHtml(name)}" width="18" height="18" loading="lazy" decoding="async" />
               <span>${escapeHtml(name)}</span>
               <button type="button" class="ex2-or-subrm" data-exp-rm-or-u="${idx}|${escapeHtml(uid)}" aria-label="Bỏ ${escapeHtml(name)} khỏi nhóm Hoặc">×</button>
             </span>
@@ -2851,9 +2866,9 @@
       const key = `${pair.unit_id}|${pair.item_id}`;
       return `
         <div class="exp-chip${isEx ? " exp-chip--exclude" : ""}">
-          <img class="exp-chip-icon ${costClass(ch?.cost || 1)}" src="${escapeHtml(getChampIcon(ch, pair.unit_id))}" alt="${escapeHtml(uName)}" width="20" height="20" loading="lazy" />
+          <img class="exp-chip-icon ${costClass(ch?.cost || 1)}" src="${escapeHtml(getChampIcon(ch, pair.unit_id))}" alt="${escapeHtml(uName)}" width="20" height="20" loading="lazy" decoding="async" />
           <span aria-hidden="true">+</span>
-          <img class="exp-chip-icon" src="${escapeHtml(getItemIcon(it, pair.item_id))}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(pair.item_id)}" width="20" height="20" loading="lazy" />
+          <img class="exp-chip-icon" src="${escapeHtml(getItemIcon(it, pair.item_id))}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(pair.item_id)}" width="20" height="20" loading="lazy" decoding="async" />
           <span class="exp-chip-name">${escapeHtml(uName)} · ${escapeHtml(iName)}</span>
           <button type="button" class="exp-chip-toggle" data-exp-toggle-ui="${escapeHtml(key)}" aria-label="Đổi Có/Loại ${escapeHtml(uName)} cầm ${escapeHtml(iName)}">${isEx ? "≠" : "="}</button>
           <button type="button" class="exp-chip-remove" data-exp-remove-ui="${escapeHtml(key)}" aria-label="Bỏ ${escapeHtml(uName)} cầm ${escapeHtml(iName)}">×</button>
@@ -2876,7 +2891,7 @@
       return `
         <div class="exp-chip${isEx ? " exp-chip--exclude" : ""}">
           <span class="trait-hex trait-hex--sm ${getTraitHexClass(activeMeta.style)}" data-trait-id="${escapeHtml(tf.trait_id)}" data-trait-count="${activeMeta.min_units}" data-trait-bp="${activeMeta.min_units}">
-            <img src="${escapeHtml(getTraitIcon(tr, tf.trait_id))}" alt="${escapeHtml(name)}" width="14" height="14" loading="lazy" />
+            <img src="${escapeHtml(getTraitIcon(tr, tf.trait_id))}" alt="${escapeHtml(name)}" width="14" height="14" loading="lazy" decoding="async" />
           </span>
           <span class="exp-chip-name">${escapeHtml(name)}</span>
           <select class="exp-chip-select" data-exp-trait-tier="${escapeHtml(tf.trait_id)}" data-exp-trait-exclude="${isEx ? "1" : "0"}" aria-label="Chọn mốc ${escapeHtml(name)}">${optsHtml}</select>
@@ -2894,7 +2909,7 @@
       const name = getItemName(it, iid);
       return `
         <div class="exp-chip${isEx ? " exp-chip--exclude" : ""}">
-          <img class="exp-chip-icon" src="${escapeHtml(getItemIcon(it, iid))}" alt="${escapeHtml(name)}" data-item-id="${escapeHtml(iid)}" width="20" height="20" loading="lazy" />
+          <img class="exp-chip-icon" src="${escapeHtml(getItemIcon(it, iid))}" alt="${escapeHtml(name)}" data-item-id="${escapeHtml(iid)}" width="20" height="20" loading="lazy" decoding="async" />
           <span class="exp-chip-name">${escapeHtml(name)}</span>
           <button type="button" class="exp-chip-toggle" data-exp-toggle-item="${escapeHtml(iid)}" aria-label="Đổi Có/Loại ${escapeHtml(name)}">${isEx ? "≠" : "="}</button>
           <button type="button" class="exp-chip-remove" data-exp-remove-item="${escapeHtml(iid)}" aria-label="Bỏ ${escapeHtml(name)}">×</button>
@@ -2910,7 +2925,7 @@
         .map((iid) => {
           const it = findItem(cat, iid);
           const name = getItemName(it, iid);
-          return `<span class="ex2-or-member"><img class="exp-chip-icon" src="${escapeHtml(getItemIcon(it, iid))}" alt="${escapeHtml(name)}" width="18" height="18" loading="lazy" /><span>${escapeHtml(name)}</span></span>`;
+          return `<span class="ex2-or-member"><img class="exp-chip-icon" src="${escapeHtml(getItemIcon(it, iid))}" alt="${escapeHtml(name)}" width="18" height="18" loading="lazy" decoding="async" /><span>${escapeHtml(name)}</span></span>`;
         })
         .join('<span class="ex2-or-sep">∨</span>');
       chips.push(`
@@ -3034,7 +3049,7 @@
               title="${escapeHtml(name)} (${c.cost || 1}v) — bấm để thêm theo chế độ đang chọn"
               aria-label="${escapeHtml(name)}, ${c.cost || 1} vàng"
             >
-              <img src="${escapeHtml(getChampIcon(c))}" alt="${escapeHtml(name)}" width="34" height="34" loading="lazy" />
+              <img src="${escapeHtml(getChampIcon(c))}" alt="${escapeHtml(name)}" width="34" height="34" loading="lazy" decoding="async" />
               <span class="ex2-tile-name">${escapeHtml(name)}</span>
             </button>
           `;
@@ -3066,7 +3081,7 @@
               data-trait-id="${escapeHtml(t.id)}"
               aria-label="Lọc tộc hệ ${escapeHtml(name)}"
             >
-              <img src="${escapeHtml(getTraitIcon(t))}" alt="${escapeHtml(name)}" width="16" height="16" loading="lazy" />
+              <img src="${escapeHtml(getTraitIcon(t))}" alt="${escapeHtml(name)}" width="16" height="16" loading="lazy" decoding="async" />
               <span>${escapeHtml(name)}</span>
             </button>
           `;
@@ -3112,7 +3127,7 @@
               title="${escapeHtml(name)}"
               aria-label="Lọc trang bị ${escapeHtml(name)}"
             >
-              <img src="${escapeHtml(getItemIcon(it))}" alt="${escapeHtml(name)}" width="30" height="30" loading="lazy" />
+              <img src="${escapeHtml(getItemIcon(it))}" alt="${escapeHtml(name)}" width="30" height="30" loading="lazy" decoding="async" />
               <span class="ex2-tile-name">${escapeHtml(name)}</span>
             </button>
           `;
@@ -3333,10 +3348,10 @@
       const focused = idx === expState.acFocusedIdx;
       const iconHtml =
         opt.kind === "unit"
-          ? `<img class="exp-chip-icon ${costClass(opt.cost)}" src="${escapeHtml(opt.icon_url)}" alt="${escapeHtml(opt.label)}" width="22" height="22" loading="lazy" />`
+          ? `<img class="exp-chip-icon ${costClass(opt.cost)}" src="${escapeHtml(opt.icon_url)}" alt="${escapeHtml(opt.label)}" width="22" height="22" loading="lazy" decoding="async" />`
           : opt.kind === "trait"
-            ? `<span class="trait-hex trait-hex--sm ${getTraitHexClass(opt.style)}"><img src="${escapeHtml(opt.icon_url)}" alt="${escapeHtml(opt.label)}" width="14" height="14" loading="lazy" /></span>`
-            : `<img class="exp-chip-icon" src="${escapeHtml(opt.icon_url)}" alt="${escapeHtml(opt.label)}" width="22" height="22" loading="lazy" />`;
+            ? `<span class="trait-hex trait-hex--sm ${getTraitHexClass(opt.style)}"><img src="${escapeHtml(opt.icon_url)}" alt="${escapeHtml(opt.label)}" width="14" height="14" loading="lazy" decoding="async" /></span>`
+            : `<img class="exp-chip-icon" src="${escapeHtml(opt.icon_url)}" alt="${escapeHtml(opt.label)}" width="22" height="22" loading="lazy" decoding="async" />`;
 
       parts.push(`
         <div class="exp-autocomplete-item${focused ? " is-focused" : ""}" role="option" aria-selected="${focused}" data-exp-ac-idx="${idx}">
@@ -3645,7 +3660,7 @@
           <div class="ex2-disc-row">
             <div class="ex2-disc-left">
               <button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem kỹ năng ${escapeHtml(r.name)}">
-                <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" />
+                <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" decoding="async" />
               </button>
               <div class="ex2-disc-meta">
                 <strong>${escapeHtml(r.name)}</strong>
@@ -3688,7 +3703,7 @@
           <div class="ex2-spike-row">
             <div class="ex2-disc-left">
               <button type="button" class="exp-unit-avatar ${costClass(u.cost)}" data-open-champ-modal="${escapeHtml(u.id)}" aria-label="Xem tướng ${escapeHtml(u.name)}">
-                <img src="${escapeHtml(u.icon_url)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" />
+                <img src="${escapeHtml(u.icon_url)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" decoding="async" />
               </button>
               <div class="ex2-disc-meta">
                 <strong>${escapeHtml(u.name)}</strong>
@@ -3720,7 +3735,7 @@
         (r) => `
           <div class="ex2-disc-row">
             <div class="ex2-disc-left" data-item-id="${escapeHtml(r.id)}">
-              <img class="exp-item-icon" src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" data-item-id="${escapeHtml(r.id)}" width="28" height="28" loading="lazy" />
+              <img class="exp-item-icon" src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" data-item-id="${escapeHtml(r.id)}" width="28" height="28" loading="lazy" decoding="async" />
               <div class="ex2-disc-meta">
                 <strong>${escapeHtml(r.name)}</strong>
                 <span>${fmtPct(r.pick_rate, 1)} · ${fmtNum(r.games)} trận</span>
@@ -3751,7 +3766,7 @@
           <div class="ex2-disc-row">
             <div class="ex2-disc-left" data-trait-id="${escapeHtml(r.trait_id)}" data-trait-count="${r.min_units}" data-trait-bp="${r.min_units}">
               <span class="trait-hex trait-hex--sm ${getTraitHexClass(r.style)}">
-                <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="14" height="14" loading="lazy" />
+                <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="14" height="14" loading="lazy" decoding="async" />
               </span>
               <div class="ex2-disc-meta">
                 <strong>${r.min_units} ${escapeHtml(r.name)}</strong>
@@ -3811,9 +3826,9 @@
           <div class="ex2-disc-row">
             <div class="ex2-disc-left">
               <button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem tướng ${escapeHtml(r.name)}">
-                <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="28" height="28" loading="lazy" />
+                <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="28" height="28" loading="lazy" decoding="async" />
               </button>
-              <img class="exp-item-icon" src="${escapeHtml(r.secondary_icon_url)}" alt="${escapeHtml(r.secondary_name)}" data-item-id="${escapeHtml(r.secondary_id)}" width="24" height="24" loading="lazy" />
+              <img class="exp-item-icon" src="${escapeHtml(r.secondary_icon_url)}" alt="${escapeHtml(r.secondary_name)}" data-item-id="${escapeHtml(r.secondary_id)}" width="24" height="24" loading="lazy" decoding="async" />
               <div class="ex2-disc-meta">
                 <strong>${escapeHtml(r.name)}</strong>
                 <span>${escapeHtml(r.secondary_name)} · ${fmtNum(r.games)}</span>
@@ -3979,7 +3994,7 @@
             <td class="stats-col-left stats-col-sticky">
               <div class="exp-entity-cell">
                 <button type="button" class="exp-unit-avatar ${costClass(u.cost)}" data-open-champ-modal="${escapeHtml(u.id)}" aria-label="Xem kỹ năng ${escapeHtml(u.name)}">
-                  <img src="${escapeHtml(u.icon_url)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" />
+                  <img src="${escapeHtml(u.icon_url)}" alt="${escapeHtml(u.name)}" width="30" height="30" loading="lazy" decoding="async" />
                 </button>
                 <div>
                   <strong>${escapeHtml(u.name)}</strong>
@@ -4096,10 +4111,10 @@
           const liftCls = r.lift >= 4 ? "stat-val--s" : r.lift > 0 ? "stat-val--a" : "stat-val--c";
           const iconHtml =
             kind === "unit"
-              ? `<button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem ${escapeHtml(r.name)}"><img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="28" height="28" loading="lazy" /></button>`
+              ? `<button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem ${escapeHtml(r.name)}"><img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="28" height="28" loading="lazy" decoding="async" /></button>`
               : kind === "item"
-                ? `<img class="exp-item-icon" src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" data-item-id="${escapeHtml(r.id)}" width="26" height="26" loading="lazy" />`
-                : `<span class="trait-hex trait-hex--sm ${getTraitHexClass(r.style)}"><img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="14" height="14" loading="lazy" /></span>`;
+                ? `<img class="exp-item-icon" src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" data-item-id="${escapeHtml(r.id)}" width="26" height="26" loading="lazy" decoding="async" />`
+                : `<span class="trait-hex trait-hex--sm ${getTraitHexClass(r.style)}"><img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="14" height="14" loading="lazy" decoding="async" /></span>`;
           const addAttr =
             kind === "unit"
               ? `data-exp-row-add-unit="${escapeHtml(r.id)}"`
@@ -4453,7 +4468,7 @@
               <td class="stats-col-left stats-col-sticky">
                 <div class="exp-entity-cell">
                   <button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem kỹ năng ${escapeHtml(r.name)}">
-                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" />
+                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" decoding="async" />
                   </button>
                   <div>
                     <strong>${escapeHtml(r.name)}</strong>
@@ -4481,7 +4496,7 @@
             <tr class="stats-row">
               <td class="stats-col-left stats-col-sticky">
                 <div class="exp-entity-cell" data-item-id="${escapeHtml(r.id)}">
-                  <img class="exp-item-icon" src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" data-item-id="${escapeHtml(r.id)}" width="28" height="28" loading="lazy" />
+                  <img class="exp-item-icon" src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" data-item-id="${escapeHtml(r.id)}" width="28" height="28" loading="lazy" decoding="async" />
                   <strong>${escapeHtml(r.name)}</strong>
                 </div>
               </td>
@@ -4506,7 +4521,7 @@
               <td class="stats-col-left stats-col-sticky">
                 <div class="exp-entity-cell" data-trait-id="${escapeHtml(r.trait_id)}" data-trait-count="${r.min_units}" data-trait-bp="${r.min_units}">
                   <span class="trait-hex trait-hex--sm ${getTraitHexClass(r.style)}">
-                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="14" height="14" loading="lazy" />
+                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="14" height="14" loading="lazy" decoding="async" />
                   </span>
                   <strong>${escapeHtml(r.name)}</strong>
                 </div>
@@ -4532,9 +4547,9 @@
               <td class="stats-col-left stats-col-sticky">
                 <div class="exp-entity-cell">
                   <button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem tướng ${escapeHtml(r.name)}">
-                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" />
+                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" decoding="async" />
                   </button>
-                  <img class="exp-item-icon" src="${escapeHtml(r.secondary_icon_url)}" alt="${escapeHtml(r.secondary_name)}" data-item-id="${escapeHtml(r.secondary_id)}" width="26" height="26" loading="lazy" />
+                  <img class="exp-item-icon" src="${escapeHtml(r.secondary_icon_url)}" alt="${escapeHtml(r.secondary_name)}" data-item-id="${escapeHtml(r.secondary_id)}" width="26" height="26" loading="lazy" decoding="async" />
                   <div>
                     <strong>${escapeHtml(r.name)}</strong>
                     <div class="ex2-cell-sub" data-item-id="${escapeHtml(r.secondary_id)}">${escapeHtml(r.secondary_name)}</div>
@@ -4554,7 +4569,7 @@
 
         if (mode === "unit_builds") {
           const iconsHtml = (r.build_item_objs || [])
-            .map((bi) => `<img class="exp-item-icon" src="${escapeHtml(bi.icon_url)}" alt="${escapeHtml(bi.name)}" data-item-id="${escapeHtml(bi.id)}" width="24" height="24" loading="lazy" />`)
+            .map((bi) => `<img class="exp-item-icon" src="${escapeHtml(bi.icon_url)}" alt="${escapeHtml(bi.name)}" data-item-id="${escapeHtml(bi.id)}" width="24" height="24" loading="lazy" decoding="async" />`)
             .join("");
           const bKey = `${r.id}|${(r.build_items || []).join(",")}`;
           return `
@@ -4562,7 +4577,7 @@
               <td class="stats-col-left stats-col-sticky">
                 <div class="exp-entity-cell">
                   <button type="button" class="exp-unit-avatar ${costClass(r.cost)}" data-open-champ-modal="${escapeHtml(r.id)}" aria-label="Xem tướng ${escapeHtml(r.name)}">
-                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" />
+                    <img src="${escapeHtml(r.icon_url)}" alt="${escapeHtml(r.name)}" width="30" height="30" loading="lazy" decoding="async" />
                   </button>
                   <div>
                     <strong>${escapeHtml(r.name)}</strong>
@@ -4652,7 +4667,7 @@
         (t) => `
           <div class="exp-chip ex2-trait-active" data-trait-id="${escapeHtml(t.id)}" data-trait-count="${t.count}" data-trait-bp="${t.active_bp}">
             <span class="trait-hex trait-hex--sm ${getTraitHexClass(t.style)}">
-              <img src="${escapeHtml(t.icon_url)}" alt="${escapeHtml(t.name)}" width="14" height="14" loading="lazy" />
+              <img src="${escapeHtml(t.icon_url)}" alt="${escapeHtml(t.name)}" width="14" height="14" loading="lazy" decoding="async" />
             </span>
             <span class="exp-chip-name"><strong>${t.count}</strong> ${escapeHtml(t.name)}</span>
           </div>
@@ -4662,7 +4677,7 @@
         (t) => `
           <div class="exp-chip ex2-trait-inactive" data-trait-id="${escapeHtml(t.id)}" data-trait-count="${t.count}" data-trait-bp="0">
             <span class="trait-hex trait-hex--sm trait-hex--inactive">
-              <img src="${escapeHtml(t.icon_url)}" alt="${escapeHtml(t.name)}" width="14" height="14" loading="lazy" />
+              <img src="${escapeHtml(t.icon_url)}" alt="${escapeHtml(t.name)}" width="14" height="14" loading="lazy" decoding="async" />
             </span>
             <span class="exp-chip-name">${t.count}${t.next_bp ? `/${t.next_bp}` : ""} ${escapeHtml(t.name)}</span>
           </div>
@@ -5390,11 +5405,21 @@
   // Lifecycle Hooks
   // ---------------------------------------------------------------------------
   function activateExplorer(searchStr) {
+    const incomingSearch = typeof searchStr === "string" ? searchStr : window.location.search || "";
+    if (
+      expState.mounted &&
+      expState.lastParsedSearch === incomingSearch &&
+      expState.lastResult &&
+      !expState.errorMsg &&
+      expState.renderedCatalogReady === expState.catalogReady
+    ) {
+      return;
+    }
+
     if (!expState.mounted) {
       loadSavedQueries();
       if (!mountExplorerShell()) return;
     }
-    const incomingSearch = typeof searchStr === "string" ? searchStr : window.location.search || "";
     if (expState.lastParsedSearch !== incomingSearch) {
       expState.query = parseQueryFromUrl(incomingSearch);
       expState.lastParsedSearch = incomingSearch;
@@ -5404,6 +5429,7 @@
       expState.boardTargetLevel = expState.query.levels[0] || null;
     }
 
+    expState.renderedCatalogReady = expState.catalogReady;
     renderSidebarAll();
     renderLensTabs();
     executeExplorerQuery();

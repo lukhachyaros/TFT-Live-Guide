@@ -157,6 +157,18 @@
     window.location.assign(resolveRouteHref(routePath));
   }
 
+  let _catalogMapCache = null;
+
+  function getCatalogSig() {
+    const b = getBridge();
+    const st = b && typeof b.getState === "function" ? b.getState() || {} : {};
+    const cLen = Array.isArray(st.champions) ? st.champions.length : 0;
+    const iLen = Array.isArray(st.items) ? st.items.length : 0;
+    const tLen = Array.isArray(st.traits) ? st.traits.length : 0;
+    const compLen = Array.isArray(st.comps) ? st.comps.length : 0;
+    return `${cLen}|${iLen}|${tLen}|${compLen}`;
+  }
+
   function getCatalogMaps() {
     const b = getBridge();
     const st = b && typeof b.getState === "function" ? b.getState() || {} : {};
@@ -164,6 +176,16 @@
     const items = Array.isArray(st.items) ? st.items : [];
     const traits = Array.isArray(st.traits) ? st.traits : [];
     const comps = Array.isArray(st.comps) ? st.comps : [];
+
+    if (
+      _catalogMapCache &&
+      _catalogMapCache.champs === champs &&
+      _catalogMapCache.items === items &&
+      _catalogMapCache.traits === traits &&
+      _catalogMapCache.comps === comps
+    ) {
+      return _catalogMapCache;
+    }
 
     const champById = new Map();
     for (const c of champs) {
@@ -177,7 +199,8 @@
     for (const tr of traits) {
       if (tr && tr.id) traitById.set(tr.id, tr);
     }
-    return { champs, items, traits, comps, champById, itemById, traitById };
+    _catalogMapCache = { champs, items, traits, comps, champById, itemById, traitById };
+    return _catalogMapCache;
   }
 
   function costClass(cost) {
@@ -967,7 +990,7 @@
                           alt="${escapeHtml(iName)}"
                           width="24"
                           height="24"
-                          loading="lazy"
+                          loading="lazy" decoding="async"
                         >
                         <span>${escapeHtml(iName)}</span>
                       </span>
@@ -996,7 +1019,7 @@
                   const meta = itemById.get(iid);
                   const iconUrl = resolveAssetUrl(meta?.icon_url || `/static/assets/items/${iid}.webp`);
                   const iName = meta?.name_vi || meta?.name || iid;
-                  return `<img class="stats-bis-item" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(iid)}" width="26" height="26" loading="lazy">`;
+                  return `<img class="stats-bis-item" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(iid)}" width="26" height="26" loading="lazy" decoding="async">`;
                 })
                 .join("");
               return `
@@ -1031,7 +1054,7 @@
                   data-stats-nav="/explorer?u=${encodeURIComponent(unit.id)}&u=${encodeURIComponent(p.unit_id)}"
                   aria-label="Phân tích cặp ${escapeHtml(unit.name_vi || unit.name)} và ${escapeHtml(pName)} trong Explorer"
                 >
-                  <img class="stats-avatar-img ${costClass(p.cost || pChamp?.cost)}" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(pName)}" width="22" height="22" loading="lazy">
+                  <img class="stats-avatar-img ${costClass(p.cost || pChamp?.cost)}" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(pName)}" width="22" height="22" loading="lazy" decoding="async">
                   <span>${escapeHtml(pName)}</span>
                   ${Number.isFinite(Number(p.avg_place)) && Number(p.avg_place) > 0 ? `<span class="num-tabular ${placeClass(p.avg_place)}">${fmtPlace(p.avg_place)}</span>` : ""}
                 </button>
@@ -1209,7 +1232,7 @@
                 const meta = itemById.get(it.item_id);
                 const iUrl = resolveAssetUrl(it.icon_url || meta?.icon_url || `/static/assets/items/${it.item_id}.webp`);
                 const iName = it.name || meta?.name_vi || meta?.name || it.item_id;
-                return `<img class="stats-bis-item" src="${escapeHtml(iUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it.item_id)}" width="24" height="24" loading="lazy">`;
+                return `<img class="stats-bis-item" src="${escapeHtml(iUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it.item_id)}" width="24" height="24" loading="lazy" decoding="async">`;
               })
               .join("");
 
@@ -1229,7 +1252,7 @@
                     data-open-champ="${escapeHtml(unit.id)}"
                     aria-label="Xem kỹ năng ${escapeHtml(unit.name_vi || unit.name)}"
                   >
-                    <img class="stats-avatar-img" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(unit.name_vi || unit.name)}" width="40" height="40" loading="lazy">
+                    <img class="stats-avatar-img" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(unit.name_vi || unit.name)}" width="40" height="40" loading="lazy" decoding="async">
                   </button>
                   <div class="unit-grid-meta">
                     <div class="stats-unit-name-row">
@@ -1298,7 +1321,7 @@
             const meta = itemById.get(it.item_id);
             const iUrl = resolveAssetUrl(it.icon_url || meta?.icon_url || `/static/assets/items/${it.item_id}.webp`);
             const iName = it.name || meta?.name_vi || meta?.name || it.item_id;
-            return `<img class="stats-bis-item" src="${escapeHtml(iUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it.item_id)}" width="26" height="26" loading="lazy">`;
+            return `<img class="stats-bis-item" src="${escapeHtml(iUrl)}" alt="${escapeHtml(iName)}" data-item-id="${escapeHtml(it.item_id)}" width="26" height="26" loading="lazy" decoding="async">`;
           })
           .join("");
         const top4BarW = Math.max(0, Math.min(100, Number(m.top4_rate) || 0));
@@ -1318,7 +1341,7 @@
                   data-open-champ="${escapeHtml(unit.id)}"
                   aria-label="Mở chi tiết kỹ năng ${escapeHtml(uName)}"
                 >
-                  <img class="stats-avatar-img" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(uName)}" width="36" height="36" loading="lazy">
+                  <img class="stats-avatar-img" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(uName)}" width="36" height="36" loading="lazy" decoding="async">
                 </button>
                 <div class="stats-unit-info">
                   <div class="stats-unit-name-row">
@@ -1434,6 +1457,17 @@
     const panel = document.getElementById("panelUnits");
     if (!panel) return;
 
+    const catalogSig = getCatalogSig();
+    if (
+      uiState.units.mounted &&
+      dataStore.units.payload &&
+      uiState.units.renderedPayload === dataStore.units.payload &&
+      uiState.units.renderedCatalogSig === catalogSig &&
+      panel.childElementCount > 0
+    ) {
+      return;
+    }
+
     if (!dataStore.units.payload) {
       panel.innerHTML = `
         <div class="stats-page-wrap">
@@ -1447,6 +1481,15 @@
     }
 
     const payload = await loadStatsData("units");
+    const readyCatalogSig = getCatalogSig();
+    if (
+      uiState.units.mounted &&
+      uiState.units.renderedPayload === payload &&
+      uiState.units.renderedCatalogSig === readyCatalogSig &&
+      panel.childElementCount > 0
+    ) {
+      return;
+    }
     const { traits } = getCatalogMaps();
     let traitSource = traits;
     if (!traitSource.length && Array.isArray(payload.units)) {
@@ -1565,6 +1608,8 @@
 
     syncUnitsToolbarUI(panel);
     renderUnitsResults(panel, payload);
+    uiState.units.renderedPayload = payload;
+    uiState.units.renderedCatalogSig = readyCatalogSig;
     uiState.units.mounted = true;
   }
 
@@ -1619,7 +1664,7 @@
               const cm = itemById.get(cid);
               const cUrl = resolveAssetUrl(cm?.icon_url || `/static/assets/items/${cid}.webp`);
               const cName = cm?.name_vi || cm?.name || cid;
-              return `${idx > 0 ? '<span class="stats-recipe-plus">+</span>' : ""}<img class="stats-bis-item" src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" data-item-id="${escapeHtml(cid)}" width="24" height="24" loading="lazy">`;
+              return `${idx > 0 ? '<span class="stats-recipe-plus">+</span>' : ""}<img class="stats-bis-item" src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" data-item-id="${escapeHtml(cid)}" width="24" height="24" loading="lazy" decoding="async">`;
             })
             .join("")}
         </div>
@@ -1670,7 +1715,7 @@
                           data-open-champ="${escapeHtml(h.unit_id)}"
                           aria-label="Mở kỹ năng ${escapeHtml(cName)}"
                         >
-                          <img class="stats-avatar-img" src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" width="26" height="26" loading="lazy">
+                          <img class="stats-avatar-img" src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" width="26" height="26" loading="lazy" decoding="async">
                         </button>
                         <span>${escapeHtml(cName)}</span>
                       </span>
@@ -1744,7 +1789,7 @@
         spotlightRegion.innerHTML = `
           <div class="item-spotlight-card">
             <div class="stats-item-cell" data-item-id="${escapeHtml(exactMatch.id)}">
-              <img class="stats-item-icon" src="${escapeHtml(eUrl)}" alt="${escapeHtml(exactMatch.name_vi || exactMatch.name)}" width="34" height="34" loading="lazy">
+              <img class="stats-item-icon" src="${escapeHtml(eUrl)}" alt="${escapeHtml(exactMatch.name_vi || exactMatch.name)}" width="34" height="34" loading="lazy" decoding="async">
               <div class="stats-item-info">
                 <div class="stats-unit-name-row">
                   <span class="item-spotlight-badge">Công thức khớp</span>
@@ -1867,7 +1912,7 @@
                 const cm = itemById.get(cid);
                 const cUrl = resolveAssetUrl(cm?.icon_url || `/static/assets/items/${cid}.webp`);
                 const cName = cm?.name_vi || cm?.name || cid;
-                return `${idx > 0 ? '<span class="stats-recipe-plus">+</span>' : ""}<img class="stats-recipe-icon" src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" data-item-id="${escapeHtml(cid)}" width="16" height="16" loading="lazy">`;
+                return `${idx > 0 ? '<span class="stats-recipe-plus">+</span>' : ""}<img class="stats-recipe-icon" src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" data-item-id="${escapeHtml(cid)}" width="16" height="16" loading="lazy" decoding="async">`;
               })
               .join("")}</div>`
           : "";
@@ -1891,7 +1936,7 @@
                 title="${escapeHtml(hName)}${Number.isFinite(Number(h.delta)) ? ` (Δ ${fmtDelta(h.delta)})` : ""}"
                 aria-label="Mở kỹ năng ${escapeHtml(hName)}"
               >
-                <img class="stats-avatar-img" src="${escapeHtml(hUrl)}" alt="${escapeHtml(hName)}" width="30" height="30" loading="lazy">
+                <img class="stats-avatar-img" src="${escapeHtml(hUrl)}" alt="${escapeHtml(hName)}" width="30" height="30" loading="lazy" decoding="async">
               </button>
             `;
           })
@@ -1913,7 +1958,7 @@
                   data-item-id="${escapeHtml(item.id)}"
                   width="34"
                   height="34"
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                 >
                 <div class="stats-item-info">
                   <span class="stats-item-name" data-item-id="${escapeHtml(item.id)}">${escapeHtml(iName)}</span>
@@ -2020,6 +2065,17 @@
     const panel = document.getElementById("panelItems");
     if (!panel) return;
 
+    const catalogSig = getCatalogSig();
+    if (
+      uiState.items.mounted &&
+      dataStore.items.payload &&
+      uiState.items.renderedPayload === dataStore.items.payload &&
+      uiState.items.renderedCatalogSig === catalogSig &&
+      panel.childElementCount > 0
+    ) {
+      return;
+    }
+
     if (!dataStore.items.payload) {
       panel.innerHTML = `
         <div class="stats-page-wrap">
@@ -2033,6 +2089,15 @@
     }
 
     const payload = await loadStatsData("items");
+    const readyCatalogSig = getCatalogSig();
+    if (
+      uiState.items.mounted &&
+      uiState.items.renderedPayload === payload &&
+      uiState.items.renderedCatalogSig === readyCatalogSig &&
+      panel.childElementCount > 0
+    ) {
+      return;
+    }
     const allItems = Array.isArray(payload.items) ? payload.items : [];
     const { itemById } = getCatalogMaps();
 
@@ -2058,7 +2123,7 @@
           aria-label="Lọc trang bị dùng mảnh ${escapeHtml(cName)}"
           aria-pressed="false"
         >
-          <img src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" width="32" height="32" loading="lazy">
+          <img src="${escapeHtml(cUrl)}" alt="${escapeHtml(cName)}" width="32" height="32" loading="lazy" decoding="async">
           <span class="item-comp-badge" hidden>✓</span>
         </button>
       `;
@@ -2144,6 +2209,8 @@
 
     syncItemsToolbarUI(panel);
     renderItemsResults(panel, payload);
+    uiState.items.renderedPayload = payload;
+    uiState.items.renderedCatalogSig = readyCatalogSig;
     uiState.items.mounted = true;
   }
 
@@ -2168,7 +2235,7 @@
           alt="${escapeHtml(tName)}"
           width="16"
           height="16"
-          loading="lazy"
+          loading="lazy" decoding="async"
         >
       </span>
     `;
@@ -2223,7 +2290,7 @@
                   data-open-champ="${escapeHtml(u.id)}"
                   aria-label="Xem kỹ năng ${escapeHtml(uName)}"
                 >
-                  <img class="stats-avatar-img ${costClass(uCost)}" src="${escapeHtml(uUrl)}" alt="${escapeHtml(uName)}" width="24" height="24" loading="lazy">
+                  <img class="stats-avatar-img ${costClass(uCost)}" src="${escapeHtml(uUrl)}" alt="${escapeHtml(uName)}" width="24" height="24" loading="lazy" decoding="async">
                   <span>${escapeHtml(uName)}</span>
                   <span class="stats-cost-pill ${costClass(uCost)}">${uCost}</span>
                 </button>
@@ -2389,7 +2456,7 @@
                   data-open-champ="${escapeHtml(u.id)}"
                   aria-label="Mở kỹ năng ${escapeHtml(uName)}"
                 >
-                  <img class="stats-avatar-img" src="${escapeHtml(uUrl)}" alt="${escapeHtml(uName)}" width="28" height="28" loading="lazy">
+                  <img class="stats-avatar-img" src="${escapeHtml(uUrl)}" alt="${escapeHtml(uName)}" width="28" height="28" loading="lazy" decoding="async">
                 </button>
               `;
             })
@@ -2501,7 +2568,7 @@
                 title="${escapeHtml(uName)} (${uCost} vàng)"
                 aria-label="Mở kỹ năng ${escapeHtml(uName)}"
               >
-                <img class="stats-avatar-img" src="${escapeHtml(uUrl)}" alt="${escapeHtml(uName)}" width="28" height="28" loading="lazy">
+                <img class="stats-avatar-img" src="${escapeHtml(uUrl)}" alt="${escapeHtml(uName)}" width="28" height="28" loading="lazy" decoding="async">
               </button>
             `;
           })
@@ -2617,6 +2684,17 @@
     const panel = document.getElementById("panelTraits");
     if (!panel) return;
 
+    const catalogSig = getCatalogSig();
+    if (
+      uiState.traits.mounted &&
+      dataStore.traits.payload &&
+      uiState.traits.renderedPayload === dataStore.traits.payload &&
+      uiState.traits.renderedCatalogSig === catalogSig &&
+      panel.childElementCount > 0
+    ) {
+      return;
+    }
+
     if (!dataStore.traits.payload) {
       panel.innerHTML = `
         <div class="stats-page-wrap">
@@ -2630,6 +2708,15 @@
     }
 
     const payload = await loadStatsData("traits");
+    const readyCatalogSig = getCatalogSig();
+    if (
+      uiState.traits.mounted &&
+      uiState.traits.renderedPayload === payload &&
+      uiState.traits.renderedCatalogSig === readyCatalogSig &&
+      panel.childElementCount > 0
+    ) {
+      return;
+    }
     const emblemTraitsCount = new Set((payload.tiers || []).filter((t) => t.has_emblem).map((t) => t.trait_id)).size;
     const patchLabel = payload.patch || "19.2";
     const rankLabel = payload.rank_label || "Kim Cương+";
@@ -2700,6 +2787,8 @@
 
     syncTraitsToolbarUI(panel);
     renderTraitsResults(panel, payload);
+    uiState.traits.renderedPayload = payload;
+    uiState.traits.renderedCatalogSig = readyCatalogSig;
     uiState.traits.mounted = true;
   }
 

@@ -3091,7 +3091,7 @@
           alt="${escapeHtml(title)}"
           width="24"
           height="24"
-          loading="lazy"
+          loading="lazy" decoding="async"
           draggable="false"
           ${onlineAttrs(icons)}
         >`
@@ -3101,7 +3101,7 @@
           alt="${escapeHtml(title)}"
           width="42"
           height="42"
-          loading="lazy"
+          loading="lazy" decoding="async"
           draggable="false"
           ${onlineAttrs(icons)}
         >`;
@@ -3181,7 +3181,7 @@
           alt="${escapeHtml(ha.augment_name)}"
           width="18"
           height="18"
-          loading="lazy"
+          loading="lazy" decoding="async"
           draggable="false"
           ${onlineAttrs(augIcons)}
         >
@@ -3230,7 +3230,7 @@
               alt="${escapeHtml(ha.augment_name)}"
               width="40"
               height="40"
-              loading="lazy"
+              loading="lazy" decoding="async"
               draggable="false"
               ${onlineAttrs(augIcons)}
             >
@@ -3252,7 +3252,7 @@
             data-hero-mode="1"
             aria-label="Mở chi tiết ${escapeHtml(ha.champion_name)} ở chế độ Lõi Anh Hùng ${escapeHtml(ha.augment_name)}"
           >
-            ${skillIcons.src ? `<img src="${escapeHtml(skillIcons.src)}" alt="" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(skillIcons)}>` : ""}
+            ${skillIcons.src ? `<img src="${escapeHtml(skillIcons.src)}" alt="" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(skillIcons)}>` : ""}
             <span>Kỹ năng ${escapeHtml(ha.champion_name)}</span>
           </button>
         </div>
@@ -3368,6 +3368,10 @@
     tierListKey: "",
     compsListKey: "",
     changesPanelKey: "",
+    hexBoardKey: "",
+    emblemAdvisorKey: "",
+    emblemAdviceRef: null,
+    unlockPlanKey: "",
     builderCatalogRev: -1,
   };
 
@@ -3376,6 +3380,10 @@
     _renderCache.tierListKey = "";
     _renderCache.compsListKey = "";
     _renderCache.changesPanelKey = "";
+    _renderCache.hexBoardKey = "";
+    _renderCache.emblemAdvisorKey = "";
+    _renderCache.emblemAdviceRef = null;
+    _renderCache.unlockPlanKey = "";
     state.traits = Array.isArray(traits) ? traits.map((t) => enrichTraitClientFallback(t)) : [];
     state.traitById.clear();
     state.traitLookup.clear();
@@ -4669,6 +4677,26 @@
   }
 
   function renderHexBoard() {
+    const hexKey = [
+      _renderCache.catalogRev,
+      state.level,
+      state.selectedHex ?? "",
+      state.previewCompId || "",
+      state.lockedTraitId || "",
+      state.showChampNames ? 1 : 0,
+      state.board.join(","),
+      Array.from(state.boardStars.entries()).sort().join(","),
+      Array.from(state.builderBoardItems.entries())
+        .map(([k, v]) => `${k}:${(v || []).join(".")}`)
+        .sort()
+        .join("|"),
+      Array.from(state.builderHighlightedHexes).sort().join(","),
+    ].join("#");
+    if (hexKey === _renderCache.hexBoardKey && dom.hexBoard && dom.hexBoard.childElementCount > 0) {
+      return;
+    }
+    _renderCache.hexBoardKey = hexKey;
+
     const activeEl = document.activeElement;
     const wasStarBtnFocused = Boolean(activeEl?.classList?.contains("hex-unit-stars--interactive"));
     const activeHexBtn = activeEl?.closest?.("[data-hex-index]");
@@ -6616,7 +6644,7 @@
           const tierCls = augmentTierClass(ha.tier || "Silver");
           return `
             <div class="tt-hero-aug-strip ${tierCls}${isHeroPreview ? " is-active" : ""}">
-              <img src="${escapeHtml(augIcons.src)}" alt="${escapeHtml(ha.name_vi || ha.name)}" width="18" height="18" loading="lazy" draggable="false" ${onlineAttrs(augIcons)}>
+              <img src="${escapeHtml(augIcons.src)}" alt="${escapeHtml(ha.name_vi || ha.name)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(augIcons)}>
               <span>${
                 isHeroPreview
                   ? `<strong>Lõi Anh Hùng:</strong> ${escapeHtml(ha.name_vi || ha.name)}`
@@ -7388,7 +7416,7 @@
                     alt="${escapeHtml(haName)}"
                     width="34"
                     height="34"
-                    loading="lazy"
+                    loading="lazy" decoding="async"
                     draggable="false"
                     ${onlineAttrs(haAugIcons)}
                   >
@@ -15776,6 +15804,26 @@
   function renderEmblemAdvisor() {
     if (!dom.emblemPickerGrid || !dom.emblemSelectedSlots || !dom.emblemResultsList) return;
 
+    const emblemKey = [
+      _renderCache.catalogRev,
+      state.selectedEmblems.join(","),
+      state.emblemTargetLevel,
+      state.emblemFocusMode,
+      state.emblemCraftFilter,
+      state.emblemSearch,
+      state.emblemAdviceLoading ? 1 : 0,
+      state.showChampNames ? 1 : 0,
+    ].join("#");
+    if (
+      emblemKey === _renderCache.emblemAdvisorKey &&
+      _renderCache.emblemAdviceRef === state.emblemAdvice &&
+      dom.emblemPickerGrid.childElementCount > 0
+    ) {
+      return;
+    }
+    _renderCache.emblemAdvisorKey = emblemKey;
+    _renderCache.emblemAdviceRef = state.emblemAdvice;
+
     const allInfos = listEmblemInfosClient();
     const infoById = new Map(allInfos.map((e) => [e.id, e]));
     const countMap = new Map();
@@ -17357,10 +17405,21 @@
       collab_champions: state.unlockTarget === "sona_collab" && state.unlockCustomCollabMode ? state.unlockCustomCollabChamps.slice() : [],
       target_level: state.unlockLevel || 9,
     };
+    const unlockKey = `${_renderCache.catalogRev}#${state.staticMode ? 1 : 0}#${state.showChampNames ? 1 : 0}#${JSON.stringify(payload)}`;
+    if (
+      unlockKey === _renderCache.unlockPlanKey &&
+      state.unlockPlanData &&
+      !state.unlockPlanLoading &&
+      dom.unlockResultsList &&
+      dom.unlockResultsList.childElementCount > 0
+    ) {
+      return;
+    }
 
     if (state.staticMode) {
       state.unlockPlanData = computeUnlockPlansStatic(payload);
       state.unlockPlanLoading = false;
+      _renderCache.unlockPlanKey = unlockKey;
       renderUnlockPlanner();
       updateDocumentTitle();
       return;
@@ -17379,9 +17438,11 @@
         signal: unlockAbortController.signal,
       });
       state.unlockPlanData = data;
+      _renderCache.unlockPlanKey = unlockKey;
     } catch (err) {
       if (err && err.name === "AbortError") return;
       state.unlockPlanData = computeUnlockPlansStatic(payload);
+      _renderCache.unlockPlanKey = unlockKey;
     } finally {
       state.unlockPlanLoading = false;
       renderUnlockPlanner();
@@ -17966,8 +18027,11 @@
   };
 
   let openNavDropdownEl = null;
+  let navDropdownPosRaf = 0;
+  let cachedAppHeaderEl = null;
   const navDropdownCloseTimers = new WeakMap();
   const navDropdownPinned = new WeakSet();
+  const navDropdownHoverBlocked = new WeakSet();
 
   function normalizeRouteAttr(raw) {
     const clean = String(raw || "").trim();
@@ -17985,10 +18049,10 @@
       closeNavDropdownMenu(dd);
       return;
     }
-    const headerEl = document.querySelector(".app-header");
-    if (headerEl && window.getComputedStyle(headerEl).position === "sticky") {
-      const headerBottom = headerEl.getBoundingClientRect().bottom;
-      if (rect.bottom <= headerBottom + 2) {
+    if (!cachedAppHeaderEl) cachedAppHeaderEl = document.querySelector(".app-header");
+    if (cachedAppHeaderEl) {
+      const headerBottom = cachedAppHeaderEl.getBoundingClientRect().bottom;
+      if (headerBottom > 0 && rect.bottom <= headerBottom + 2) {
         closeNavDropdownMenu(dd);
         return;
       }
@@ -18001,10 +18065,8 @@
         return;
       }
     }
-    menu.style.left = "0px";
-    const menuRect = menu.getBoundingClientRect();
-    const menuWidth = Math.max(menu.offsetWidth || 0, Math.ceil(menuRect.width) || 224);
-    const menuHeight = Math.max(menu.offsetHeight || 0, Math.ceil(menuRect.height) || 0);
+    const menuWidth = menu.offsetWidth || 224;
+    const menuHeight = menu.offsetHeight || 0;
     let top = Math.round(rect.bottom + 6);
     if (menuHeight > 0 && top + menuHeight > window.innerHeight - 8) {
       const aboveTop = Math.round(rect.top - menuHeight - 6);
@@ -18016,7 +18078,7 @@
     menu.style.left = `${left}px`;
   }
 
-  function closeNavDropdownMenu(dd, { returnFocus = false } = {}) {
+  function closeNavDropdownMenu(dd, { returnFocus = false, suppressHover = false } = {}) {
     if (!dd) return;
     const pending = navDropdownCloseTimers.get(dd);
     if (pending) {
@@ -18024,6 +18086,7 @@
       navDropdownCloseTimers.delete(dd);
     }
     navDropdownPinned.delete(dd);
+    if (suppressHover) navDropdownHoverBlocked.add(dd);
     dd.classList.remove("is-open");
     const trigger = dd.querySelector(".nav-dropdown-trigger");
     const menu = dd.querySelector(".nav-dropdown-menu");
@@ -18037,15 +18100,16 @@
     if (returnFocus && trigger) trigger.focus();
   }
 
-  function closeAllNavDropdowns({ returnFocus = false } = {}) {
+  function closeAllNavDropdowns({ returnFocus = false, suppressHover = true } = {}) {
     const activeDd = openNavDropdownEl;
     for (const dd of dom.navDropdowns || []) {
-      closeNavDropdownMenu(dd, { returnFocus: returnFocus && dd === activeDd });
+      closeNavDropdownMenu(dd, { returnFocus: returnFocus && dd === activeDd, suppressHover });
     }
   }
 
   function openNavDropdownMenu(dd, { focusIndex = null, pinned = false } = {}) {
     if (!dd) return;
+    navDropdownHoverBlocked.delete(dd);
     const pending = navDropdownCloseTimers.get(dd);
     if (pending) {
       clearTimeout(pending);
@@ -18080,6 +18144,18 @@
     const dropdowns = dom.navDropdowns || [];
     if (!dropdowns.length) return;
     const supportsHover = typeof window.matchMedia === "function" ? window.matchMedia("(hover: hover)").matches : true;
+    let lastPointerMoveTs = 0;
+    if (supportsHover) {
+      document.addEventListener(
+        "pointermove",
+        (e) => {
+          if (e.pointerType !== "touch") {
+            lastPointerMoveTs = performance.now();
+          }
+        },
+        { passive: true }
+      );
+    }
 
     for (const dd of dropdowns) {
       const trigger = dd.querySelector(".nav-dropdown-trigger");
@@ -18095,6 +18171,7 @@
           }
         };
         const scheduleClose = () => {
+          navDropdownHoverBlocked.delete(dd);
           if (navDropdownPinned.has(dd)) return;
           cancelCloseTimer();
           navDropdownCloseTimers.set(
@@ -18108,6 +18185,8 @@
           );
         };
         dd.addEventListener("mouseenter", () => {
+          if (navDropdownHoverBlocked.has(dd)) return;
+          if (performance.now() - lastPointerMoveTs > 250) return;
           cancelCloseTimer();
           if (!dd.classList.contains("is-open")) {
             openNavDropdownMenu(dd, { pinned: false });
@@ -18132,7 +18211,7 @@
             navDropdownPinned.add(dd);
             positionNavDropdownMenu(dd);
           } else {
-            closeNavDropdownMenu(dd);
+            closeNavDropdownMenu(dd, { suppressHover: true });
           }
         } else {
           openNavDropdownMenu(dd, { pinned: true });
@@ -18149,7 +18228,7 @@
         } else if (e.key === "Escape" && dd.classList.contains("is-open")) {
           e.preventDefault();
           e.stopPropagation();
-          closeNavDropdownMenu(dd, { returnFocus: true });
+          closeNavDropdownMenu(dd, { returnFocus: true, suppressHover: true });
         }
       });
 
@@ -18172,7 +18251,7 @@
         } else if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          closeNavDropdownMenu(dd, { returnFocus: true });
+          closeNavDropdownMenu(dd, { returnFocus: true, suppressHover: true });
         } else if (e.key === "Tab") {
           closeNavDropdownMenu(dd);
         }
@@ -18180,15 +18259,19 @@
 
       menu.addEventListener("click", (e) => {
         if (e.target.closest(".nav-dropdown-item")) {
-          closeAllNavDropdowns();
+          closeAllNavDropdowns({ suppressHover: true });
         }
       });
     }
 
     const syncOpenDropdownPosition = () => {
-      if (openNavDropdownEl) {
-        positionNavDropdownMenu(openNavDropdownEl);
-      }
+      if (!openNavDropdownEl || navDropdownPosRaf) return;
+      navDropdownPosRaf = window.requestAnimationFrame(() => {
+        navDropdownPosRaf = 0;
+        if (openNavDropdownEl) {
+          positionNavDropdownMenu(openNavDropdownEl);
+        }
+      });
     };
 
     window.addEventListener("resize", syncOpenDropdownPosition, { passive: true });
@@ -18200,13 +18283,13 @@
 
     document.addEventListener("click", (e) => {
       if (openNavDropdownEl && !openNavDropdownEl.contains(e.target)) {
-        closeAllNavDropdowns();
+        closeAllNavDropdowns({ suppressHover: false });
       }
     });
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && openNavDropdownEl) {
-        closeAllNavDropdowns({ returnFocus: true });
+        closeAllNavDropdowns({ returnFocus: true, suppressHover: true });
       }
     });
   }
