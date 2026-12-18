@@ -4763,6 +4763,22 @@ class Round3TraitAndItemTooltipTests(unittest.TestCase):
         hs = catalog.traits["DA_Heartsteel19"]
         self.assertEqual([e.min_units for e in hs.effects], [1, 3, 5, 7, 7])
         self.assertEqual([e.style for e in hs.effects[-2:]], [3, 4])
+        self.assertEqual(
+            [mb.key for mb in hs.member_bonuses],
+            ["sett", "kayn", "ezreal", "ksante", "alune", "yone", "aphelios", "emblem", "sona"],
+        )
+        for snippet in (
+            "Sett (+75 Máu)",
+            "Kayn (+7% SMCK)",
+            "Ezreal (+10% Tỉ Lệ Chí Mạng)",
+            "K'Sante (+8 Giáp & Kháng Phép)",
+            "Alune (+7% SMPT)",
+            "Yone (+5% Hút Máu Toàn Phần)",
+            "Aphelios (+6% Tốc Độ Đánh)",
+            "Ấn Heartsteel (+3% Chống Chịu)",
+            "Sona (+5% Hồi Máu & Lá Chắn)",
+        ):
+            self.assertIn(snippet, hs.description_vi)
 
         pk = catalog.traits["DA_Pentakill19"]
         self.assertEqual([e.min_units for e in pk.effects], [3, 5, 7, 7])

@@ -26,6 +26,7 @@ from .schemas import (
     Item,
     Trait,
     TraitEffect,
+    TraitMemberBonus,
 )
 
 log = logging.getLogger("tft.static_data")
@@ -1628,6 +1629,173 @@ def _synthesize_oceansong_effects(
     ]
 
 
+_HEARTSTEEL_MEMBER_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "sett",
+        "champion_id": "DA_Sett19",
+        "label_vi": "Sett",
+        "label_en": "Sett",
+        "row": "SettHealth",
+        "fmt": "",
+        "default": "75",
+        "stat_vi": "Máu",
+        "stat_en": "Health",
+        "stat_icons": ["hp"],
+        "token": "hp",
+    },
+    {
+        "key": "kayn",
+        "champion_id": "DA_Kayn19",
+        "label_vi": "Kayn",
+        "label_en": "Kayn",
+        "row": "KaynAD",
+        "fmt": "percent",
+        "default": "7%",
+        "stat_vi": "SMCK",
+        "stat_en": "AD",
+        "stat_icons": ["ad"],
+        "token": "ad",
+    },
+    {
+        "key": "ezreal",
+        "champion_id": "DA_Ezreal19",
+        "label_vi": "Ezreal",
+        "label_en": "Ezreal",
+        "row": "EzrealCritChance",
+        "fmt": "percent",
+        "default": "10%",
+        "stat_vi": "Tỉ Lệ Chí Mạng",
+        "stat_en": "Crit Chance",
+        "stat_icons": ["crit"],
+        "token": "crit",
+    },
+    {
+        "key": "ksante",
+        "champion_id": "DA_KSante19",
+        "label_vi": "K'Sante",
+        "label_en": "K'Sante",
+        "row": "KSanteArmorMR",
+        "fmt": "",
+        "default": "8",
+        "stat_vi": "Giáp & Kháng Phép",
+        "stat_en": "Armor & Magic Resist",
+        "stat_icons": ["armor", "mr"],
+        "token": "armor",
+    },
+    {
+        "key": "alune",
+        "champion_id": "DA_Alune19",
+        "label_vi": "Alune",
+        "label_en": "Alune",
+        "row": "AluneAP",
+        "fmt": "percent",
+        "default": "7%",
+        "stat_vi": "SMPT",
+        "stat_en": "AP",
+        "stat_icons": ["ap"],
+        "token": "ap",
+    },
+    {
+        "key": "yone",
+        "champion_id": "DA_Yone19",
+        "label_vi": "Yone",
+        "label_en": "Yone",
+        "row": "YoneOmnivamp",
+        "fmt": "percent",
+        "default": "5%",
+        "stat_vi": "Hút Máu Toàn Phần",
+        "stat_en": "Omnivamp",
+        "stat_icons": ["omnivamp"],
+        "token": "hp",
+    },
+    {
+        "key": "aphelios",
+        "champion_id": "DA_Aphelios19",
+        "label_vi": "Aphelios",
+        "label_en": "Aphelios",
+        "row": "ApheliosAS",
+        "fmt": "percent",
+        "default": "6%",
+        "stat_vi": "Tốc Độ Đánh",
+        "stat_en": "Attack Speed",
+        "stat_icons": ["as"],
+        "token": "as",
+    },
+    {
+        "key": "emblem",
+        "item_id": "DA_Heartsteel19_Emblem",
+        "label_vi": "Ấn Heartsteel",
+        "label_en": "Heartsteel Emblem",
+        "row": "EmblemDurability",
+        "fmt": "percent",
+        "default": "3%",
+        "stat_vi": "Chống Chịu",
+        "stat_en": "Durability",
+        "stat_icons": ["dura"],
+        "token": "stat",
+    },
+    {
+        "key": "sona",
+        "champion_id": "DA_Sona19",
+        "label_vi": "Sona",
+        "label_en": "Sona",
+        "row": "SonaHealShieldPower",
+        "fmt": "percent",
+        "default": "5%",
+        "stat_vi": "Hồi Máu & Lá Chắn",
+        "stat_en": "Healing & Shielding",
+        "stat_icons": ["shield"],
+        "token": "shield",
+    },
+)
+
+
+def build_heartsteel_member_bonuses(
+    curve_table: dict[str, Any] | None,
+    curve_values: dict[str, Any] | None,
+) -> list[TraitMemberBonus]:
+    """Parse per-member Heartsteel team stat buffs dynamically from CT_Heartsteel19."""
+    bonuses: list[TraitMemberBonus] = []
+    for spec in _HEARTSTEEL_MEMBER_SPECS:
+        raw_val = (
+            _format_series(
+                _extract_curve_series(curve_table, curve_values, spec["row"], column=1),
+                fmt=spec["fmt"],
+            )
+            or spec["default"]
+        )
+        signed = raw_val if raw_val.startswith(("+", "-")) else f"+{raw_val}"
+        bonuses.append(
+            TraitMemberBonus(
+                key=spec["key"],
+                champion_id=spec.get("champion_id"),
+                item_id=spec.get("item_id"),
+                label_vi=spec["label_vi"],
+                label_en=spec["label_en"],
+                value=signed,
+                stat_vi=spec["stat_vi"],
+                stat_en=spec["stat_en"],
+                stat_icons=list(spec["stat_icons"]),
+                token=spec["token"],
+                desc_vi=f"{spec['label_vi']}: {signed} {spec['stat_vi']}",
+                desc_en=f"{spec['label_en']}: {signed} {spec['stat_en']}",
+            )
+        )
+    return bonuses
+
+
+def format_heartsteel_member_summary(bonuses: list[TraitMemberBonus]) -> tuple[str, str]:
+    """Build concise localized summary lines listing every Heartsteel member's team buff."""
+    if not bonuses:
+        return "", ""
+    vi_parts = [f"{b.label_vi} ({b.value} {b.stat_vi})" for b in bonuses]
+    en_parts = [f"{b.label_en} ({b.value} {b.stat_en})" for b in bonuses]
+    return (
+        f"Thưởng chỉ số từng thành viên cho toàn đội: {', '.join(vi_parts)}.",
+        f"Per-member team bonuses: {', '.join(en_parts)}.",
+    )
+
+
 def _clean_effect_prefix(
     trait_id: str,
     min_u: int,
@@ -2387,6 +2555,18 @@ class StaticCatalog:
                 trait.description = intro_vi
                 if not trait.description_en:
                     trait.description_en = intro_en
+            if tid == "DA_Heartsteel19":
+                if not trait.member_bonuses:
+                    trait.member_bonuses = build_heartsteel_member_bonuses(None, None)
+                sum_vi, sum_en = format_heartsteel_member_summary(trait.member_bonuses)
+                if sum_vi and "Sett (" not in (trait.description_vi or ""):
+                    base_vi = (trait.description_vi or _TRAIT_INTRO_SUMMARIES["DA_Heartsteel19"][0]).strip()
+                    trait.description_vi = f"{base_vi}\n{sum_vi}"
+                    trait.description = trait.description_vi
+                    trait.desc_rich = format_augment_desc_rich(trait.description_vi)
+                if sum_en and "Sett (" not in (trait.description_en or ""):
+                    base_en = (trait.description_en or _TRAIT_INTRO_SUMMARIES["DA_Heartsteel19"][1]).strip()
+                    trait.description_en = f"{base_en}\n{sum_en}"
             raw_trait_desc = trait.description_vi or trait.description or trait.description_en
             if raw_trait_desc and (not trait.desc_rich or "\xa0" in trait.desc_rich):
                 trait.desc_rich = format_augment_desc_rich(raw_trait_desc)
@@ -3168,6 +3348,13 @@ async def build_static_catalog_from_remote(
             bp_styles=bp_styles,
         )
 
+        member_bonuses: list[TraitMemberBonus] = []
+        if tid == "DA_Heartsteel19":
+            member_bonuses = build_heartsteel_member_bonuses(
+                m_vi.get("curveTable") or m_en.get("curveTable"),
+                m_vi.get("curveValues") or m_en.get("curveValues"),
+            )
+
         if is_unique and not desc_vi and parsed_effects:
             desc_vi = parsed_effects[0].desc_vi
             desc_en = desc_en or parsed_effects[0].desc_en
@@ -3181,6 +3368,13 @@ async def build_static_catalog_from_remote(
                 desc_vi = "\n".join(f"({e.label}) {e.desc_vi}" for e in parsed_effects)
                 if not desc_en:
                     desc_en = "\n".join(f"({e.label}) {e.desc_en}" for e in parsed_effects)
+
+        if member_bonuses:
+            sum_vi, sum_en = format_heartsteel_member_summary(member_bonuses)
+            if sum_vi and "Sett (" not in desc_vi:
+                desc_vi = f"{desc_vi}\n{sum_vi}" if desc_vi else sum_vi
+            if sum_en and "Sett (" not in desc_en:
+                desc_en = f"{desc_en}\n{sum_en}" if desc_en else sum_en
 
         sid = safe_asset_id(tid)
         # MetaTFT CDN provides crisp 256x256 trait PNGs; fall back to DDragon if needed.
@@ -3211,6 +3405,7 @@ async def build_static_catalog_from_remote(
             description_vi=final_vi,
             desc_rich=format_augment_desc_rich(final_vi),
             effects=parsed_effects,
+            member_bonuses=member_bonuses,
         )
 
     # 2. Champions (DDragon canonical units + any shopUnit=True in MetaTFT for PBE additions)

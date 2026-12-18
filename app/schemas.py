@@ -80,6 +80,23 @@ class TraitEffect(BaseModel):
     desc_rich: str = ""
 
 
+class TraitMemberBonus(BaseModel):
+    """Per-member team buff granted by a trait (e.g., Heartsteel member bonuses)."""
+
+    key: str
+    champion_id: str | None = None
+    item_id: str | None = None
+    label_vi: str
+    label_en: str
+    value: str
+    stat_vi: str
+    stat_en: str
+    stat_icons: list[str] = Field(default_factory=list)
+    token: str = "stat"
+    desc_vi: str = ""
+    desc_en: str = ""
+
+
 class Trait(BaseModel):
     """Canonical Set 19 trait/synergy metadata."""
 
@@ -97,6 +114,7 @@ class Trait(BaseModel):
     description_vi: str = ""
     desc_rich: str = ""
     effects: list[TraitEffect] = Field(default_factory=list)
+    member_bonuses: list[TraitMemberBonus] = Field(default_factory=list)
 
 
 class Item(BaseModel):

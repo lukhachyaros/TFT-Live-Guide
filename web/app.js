@@ -1289,6 +1289,47 @@
     return out;
   }
 
+  const HEARTSTEEL_MEMBER_SPECS = [
+    { key: "sett", champion_id: "DA_Sett19", label_vi: "Sett", label_en: "Sett", row: "SettHealth", fmt: "", defaultVal: "75", stat_vi: "Máu", stat_en: "Health", stat_icons: ["hp"], token: "hp" },
+    { key: "kayn", champion_id: "DA_Kayn19", label_vi: "Kayn", label_en: "Kayn", row: "KaynAD", fmt: "p", defaultVal: "7%", stat_vi: "SMCK", stat_en: "AD", stat_icons: ["ad"], token: "ad" },
+    { key: "ezreal", champion_id: "DA_Ezreal19", label_vi: "Ezreal", label_en: "Ezreal", row: "EzrealCritChance", fmt: "p", defaultVal: "10%", stat_vi: "Tỉ Lệ Chí Mạng", stat_en: "Crit Chance", stat_icons: ["crit"], token: "crit" },
+    { key: "ksante", champion_id: "DA_KSante19", label_vi: "K'Sante", label_en: "K'Sante", row: "KSanteArmorMR", fmt: "", defaultVal: "8", stat_vi: "Giáp & Kháng Phép", stat_en: "Armor & Magic Resist", stat_icons: ["armor", "mr"], token: "armor" },
+    { key: "alune", champion_id: "DA_Alune19", label_vi: "Alune", label_en: "Alune", row: "AluneAP", fmt: "p", defaultVal: "7%", stat_vi: "SMPT", stat_en: "AP", stat_icons: ["ap"], token: "ap" },
+    { key: "yone", champion_id: "DA_Yone19", label_vi: "Yone", label_en: "Yone", row: "YoneOmnivamp", fmt: "p", defaultVal: "5%", stat_vi: "Hút Máu Toàn Phần", stat_en: "Omnivamp", stat_icons: ["omnivamp"], token: "hp" },
+    { key: "aphelios", champion_id: "DA_Aphelios19", label_vi: "Aphelios", label_en: "Aphelios", row: "ApheliosAS", fmt: "p", defaultVal: "6%", stat_vi: "Tốc Độ Đánh", stat_en: "Attack Speed", stat_icons: ["as"], token: "as" },
+    { key: "emblem", item_id: "DA_Heartsteel19_Emblem", label_vi: "Ấn Heartsteel", label_en: "Heartsteel Emblem", row: "EmblemDurability", fmt: "p", defaultVal: "3%", stat_vi: "Chống Chịu", stat_en: "Durability", stat_icons: ["dura"], token: "stat" },
+    { key: "sona", champion_id: "DA_Sona19", label_vi: "Sona", label_en: "Sona", row: "SonaHealShieldPower", fmt: "p", defaultVal: "5%", stat_vi: "Hồi Máu & Lá Chắn", stat_en: "Healing & Shielding", stat_icons: ["shield"], token: "shield" },
+  ];
+
+  function buildHeartsteelMemberBonusesClient(ct, cv) {
+    return HEARTSTEEL_MEMBER_SPECS.map((spec) => {
+      const series = ct || cv ? extractBrowserCurveSeries(ct, cv, spec.row, 1) : [];
+      const rawVal = series.length ? formatBrowserTftNumber(series[0], spec.fmt) : spec.defaultVal;
+      const signed = String(rawVal).startsWith("+") || String(rawVal).startsWith("-") ? String(rawVal) : `+${rawVal}`;
+      return {
+        key: spec.key,
+        champion_id: spec.champion_id || null,
+        item_id: spec.item_id || null,
+        label_vi: spec.label_vi,
+        label_en: spec.label_en,
+        value: signed,
+        stat_vi: spec.stat_vi,
+        stat_en: spec.stat_en,
+        stat_icons: spec.stat_icons.slice(),
+        token: spec.token,
+        desc_vi: `${spec.label_vi}: ${signed} ${spec.stat_vi}`,
+        desc_en: `${spec.label_en}: ${signed} ${spec.stat_en}`,
+      };
+    });
+  }
+
+  function formatHeartsteelMemberSummaryClient(bonuses) {
+    if (!Array.isArray(bonuses) || !bonuses.length) return { vi: "", en: "" };
+    const vi = `Thưởng chỉ số từng thành viên cho toàn đội: ${bonuses.map((b) => `${b.label_vi} (${b.value} ${b.stat_vi})`).join(", ")}.`;
+    const en = `Per-member team bonuses: ${bonuses.map((b) => `${b.label_en} (${b.value} ${b.stat_en})`).join(", ")}.`;
+    return { vi, en };
+  }
+
   function enrichTraitClientFallback(trait) {
     if (!trait || typeof trait !== "object") return trait;
     const bps = Array.isArray(trait.breakpoints)
@@ -1299,6 +1340,29 @@
     trait.breakpoint_styles = bpStyles;
     if (typeof trait.is_unique !== "boolean") {
       trait.is_unique = bps.length === 1 && bps[0] === 1 && bpStyles["1"] === 5;
+    }
+    if (trait.id === "DA_Heartsteel19") {
+      if (!Array.isArray(trait.member_bonuses) || !trait.member_bonuses.length) {
+        trait.member_bonuses = buildHeartsteelMemberBonusesClient(null, null);
+      }
+      const sum = formatHeartsteelMemberSummaryClient(trait.member_bonuses);
+      if (sum.vi && !String(trait.description_vi || "").includes("Sett (")) {
+        const baseVi = String(
+          trait.description_vi ||
+            trait.description ||
+            "Mỗi thành viên Heartsteel trao hiệu ứng thưởng riêng cho toàn đội; đạt mốc cao để chọn Bias và kích hoạt Kim Cương."
+        ).trim();
+        trait.description_vi = `${baseVi}\n${sum.vi}`;
+        trait.description = trait.description_vi;
+        trait.desc_rich = formatAugmentDescRichJs(trait.description_vi);
+      }
+      if (sum.en && !String(trait.description_en || "").includes("Sett (")) {
+        const baseEn = String(
+          trait.description_en ||
+            "Heartsteel members grant team-wide bonuses; reach higher tiers to choose Biases and unlock Prismatic."
+        ).trim();
+        trait.description_en = `${baseEn}\n${sum.en}`;
+      }
     }
     return trait;
   }
@@ -6875,12 +6939,58 @@
         })()
       : "";
 
+    const memberBonuses = Array.isArray(trait.member_bonuses) ? trait.member_bonuses : [];
+    const introForTooltip = memberBonuses.length ? String(introRich || "").split("\n")[0].trim() : introRich;
     const introHtml =
-      introRich && !skipIntroDuplicate
-        ? `<div class="trait-tt-intro trait-tooltip-desc">${renderRichTooltipParagraphs(introRich, "trait-tt-para", "", { traitIcons: true })}</div>`
+      introForTooltip && !skipIntroDuplicate
+        ? `<div class="trait-tt-intro trait-tooltip-desc">${renderRichTooltipParagraphs(introForTooltip, "trait-tt-para", "", { traitIcons: true })}</div>`
         : "";
 
     const onBoardSet = collectContextBoardChamps(anchorEl);
+    const hasBoardContext = cnt > 0 && onBoardSet.size > 0;
+    const memberBonusesHtml = memberBonuses.length
+      ? (() => {
+          const rows = memberBonuses.map((mb) => {
+            const champ = mb.champion_id ? resolveChamp(mb.champion_id) : null;
+            const item = mb.item_id ? resolveItem(mb.item_id) : null;
+            const entityIcons = champ
+              ? getEntityIcons(champ, "champions", champ.id)
+              : item
+                ? getEntityIcons(item, "items", item.id)
+                : mb.champion_id
+                  ? { src: `./static/assets/champions/${safeAssetId(mb.champion_id)}.webp`, online: "", altOnline: "" }
+                  : mb.item_id
+                    ? { src: `./static/assets/items/${safeAssetId(mb.item_id)}.webp`, online: "", altOnline: "" }
+                    : null;
+            const avatarCls = champ ? `trait-tt-member-avatar ${costClass(champ.cost)}` : "trait-tt-member-avatar is-emblem";
+            const avatarHtml = entityIcons?.src
+              ? `<img class="${avatarCls}" src="${escapeHtml(entityIcons.src)}" alt="${escapeHtml(mb.label_vi || mb.label_en)}" width="18" height="18" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(entityIcons)}>`
+              : "";
+            const statIconsHtml = (mb.stat_icons || [])
+              .map((sk) => renderTftStatIconHtml(sk, "trait-tt-member-stat-icon"))
+              .join("");
+            const isActiveMember = Boolean(hasBoardContext && mb.champion_id && onBoardSet.has(mb.champion_id));
+            const rowStateCls = !hasBoardContext ? "is-ref" : isActiveMember ? "is-active" : "is-inactive";
+            const tokCls = mb.token ? `spell-tok--${escapeHtml(mb.token)}` : "aug-tok--stat";
+            return `
+              <div class="trait-tt-member-row ${rowStateCls}" role="listitem">
+                ${avatarHtml}
+                <span class="trait-tt-member-name">${escapeHtml(mb.label_vi || mb.label_en)}</span>
+                <span class="trait-tt-member-val ${tokCls}">${escapeHtml(mb.value)}</span>
+                ${statIconsHtml}
+                <span class="trait-tt-member-stat">${escapeHtml(mb.stat_vi || mb.stat_en)}</span>
+              </div>
+            `;
+          });
+          return `
+            <div class="trait-tt-members-block" aria-label="Chỉ số thưởng cho toàn đội từ từng thành viên ${escapeHtml(summary.name)}">
+              <div class="trait-tt-members-label">Buff toàn đội theo từng thành viên</div>
+              <div class="trait-tt-members-grid" role="list">${rows.join("")}</div>
+            </div>
+          `;
+        })()
+      : "";
+
     const traitUnits = state.champions
       .filter((c) => (c.traits || []).includes(trait.id))
       .slice()
@@ -6917,6 +7027,7 @@
       ? "Di chuột sang tộc/hệ hoặc trang bị khác để tra cứu nhanh"
       : "Nhấn tộc/hệ để khóa làm sáng tướng tương ứng";
 
+    targetEl.classList.toggle("has-member-bonuses", memberBonuses.length > 0);
     targetEl.innerHTML = `
       <div class="trait-tt-head trait-tooltip-head">
         ${renderTraitHexBadgeHtml(summary, 28)}
@@ -6931,8 +7042,9 @@
       ${bps.length ? `<div class="trait-tt-bps">${renderTraitBpLadderHtml(summary)}</div>` : ""}
       ${introHtml}
       ${effectsHtml}
+      ${memberBonusesHtml}
       ${
-        unitsHtml
+        unitsHtml && !memberBonuses.length
           ? `
             <div class="trait-tt-units-block" aria-label="Danh sách tướng thuộc tộc hệ ${escapeHtml(summary.name)}">
               <div class="trait-tt-units-label">Tướng thuộc tộc/hệ (${traitUnits.length})</div>
@@ -11203,6 +11315,18 @@
       if (!descEn && effects.length === 1 && effects[0].desc_en) {
         descEn = effects[0].desc_en;
       }
+      const memberBonuses =
+        tid === "DA_Heartsteel19"
+          ? buildHeartsteelMemberBonusesClient(mVi.curveTable || mEn.curveTable, mVi.curveValues || mEn.curveValues)
+          : [];
+      if (tid === "DA_Heartsteel19") {
+        if (!descVi) {
+          descVi = "Mỗi thành viên Heartsteel trao hiệu ứng thưởng riêng cho toàn đội; đạt mốc cao để chọn Bias và kích hoạt Kim Cương.";
+        }
+        if (!descEn) {
+          descEn = "Heartsteel members grant team-wide bonuses; reach higher tiers to choose Biases and unlock Prismatic.";
+        }
+      }
       const fallbackDesc = descVi || descEn || effects.map((e) => `(${e.label}) ${e.desc_vi}`).filter(Boolean).join(" · ");
       const sid = safeAssetId(tid);
       const imgFull = dEn.image?.full || "";
@@ -11217,6 +11341,7 @@
         breakpoints: bps,
         breakpoint_styles: bpStyles,
         effects,
+        member_bonuses: memberBonuses,
         is_unique: bps.length === 1 && bps[0] === 1 && (bpStyles["1"] === 5 || !bpStyles["1"]),
         icon_url: `./static/assets/traits/${sid}.webp`,
         online_icon_url: onlineUrl,

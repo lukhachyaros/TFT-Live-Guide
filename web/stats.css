@@ -4287,3 +4287,132 @@
   }
 }
 
+/* --------------------------------------------------------------------------
+   Per-Member Trait Team Buffs (/traits Drawer & Grouped View — Heartsteel)
+   -------------------------------------------------------------------------- */
+.stats-member-bonuses-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(200, 170, 110, 0.34);
+  background-color: var(--bg-canvas);
+}
+
+.stats-member-bonuses-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.stats-member-bonuses-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 6px;
+}
+
+.stats-member-bonus-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(149, 130, 90, 0.32);
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+button.stats-member-bonus-item {
+  cursor: pointer;
+}
+
+button.stats-member-bonus-item:hover {
+  border-color: var(--accent);
+  background-color: var(--bg-elevated-hover);
+}
+
+button.stats-member-bonus-item:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.stats-member-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1.5px solid var(--cost-color, var(--border-strong));
+}
+
+.stats-member-avatar.is-emblem {
+  border-color: var(--accent);
+}
+
+.stats-member-name {
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.stats-member-stat-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+  text-align: right;
+}
+
+.stats-member-val {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stats-inline-stat-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.stats-member-stat {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.trait-group-member-bonuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.trait-group-bonus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(149, 130, 90, 0.32);
+  background-color: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.trait-group-bonus-pill strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+

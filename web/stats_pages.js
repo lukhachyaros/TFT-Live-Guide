@@ -2241,10 +2241,78 @@
     `;
   }
 
+  const STAT_ICON_LABELS = {
+    hp: "Máu",
+    ad: "SMCK",
+    ap: "SMPT",
+    armor: "Giáp",
+    mr: "Kháng Phép",
+    as: "Tốc Độ Đánh",
+    crit: "Tỉ Lệ Chí Mạng",
+    omnivamp: "Hút Máu Toàn Phần",
+    dura: "Chống Chịu",
+    shield: "Lá Chắn",
+  };
+
+  function renderStatIconMiniHtml(statKey) {
+    const label = STAT_ICON_LABELS[statKey] || statKey;
+    const src = resolveAssetUrl(`/static/assets/stats/${statKey}.webp`);
+    return `<img class="stats-inline-stat-icon" src="${escapeHtml(src)}" alt="${escapeHtml(label)}" title="${escapeHtml(label)}" width="14" height="14" loading="lazy" decoding="async">`;
+  }
+
+  function renderTraitMemberBonusesHtml(memberBonuses, champById, itemById) {
+    if (!Array.isArray(memberBonuses) || !memberBonuses.length) return "";
+    const rows = memberBonuses
+      .map((mb) => {
+        const champ = mb.champion_id ? champById.get(mb.champion_id) : null;
+        const item = mb.item_id ? itemById.get(mb.item_id) : null;
+        const iconPath =
+          champ?.icon_url ||
+          item?.icon_url ||
+          (mb.champion_id
+            ? `/static/assets/champions/${mb.champion_id}.webp`
+            : mb.item_id
+              ? `/static/assets/items/${mb.item_id}.webp`
+              : "");
+        const iconUrl = iconPath ? resolveAssetUrl(iconPath) : "";
+        const avatarCls = champ ? `stats-member-avatar ${costClass(champ.cost)}` : "stats-member-avatar is-emblem";
+        const avatarHtml = iconUrl
+          ? `<img class="${avatarCls}" src="${escapeHtml(iconUrl)}" alt="${escapeHtml(mb.label_vi || mb.label_en)}" width="22" height="22" loading="lazy" decoding="async">`
+          : "";
+        const iconsHtml = (mb.stat_icons || []).map((sk) => renderStatIconMiniHtml(sk)).join("");
+        const tokCls = mb.token ? RICH_TOKEN_CLASSES[mb.token] || "aug-tok--stat" : "aug-tok--stat";
+        const inner = `
+          ${avatarHtml}
+          <span class="stats-member-name">${escapeHtml(mb.label_vi || mb.label_en)}</span>
+          <span class="stats-member-stat-wrap">
+            <span class="stats-member-val ${tokCls}">${escapeHtml(mb.value)}</span>
+            ${iconsHtml}
+            <span class="stats-member-stat">${escapeHtml(mb.stat_vi || mb.stat_en)}</span>
+          </span>
+        `;
+        if (mb.champion_id) {
+          return `<button type="button" class="stats-member-bonus-item" data-open-champ="${escapeHtml(mb.champion_id)}" aria-label="${escapeHtml(mb.label_vi || mb.label_en)}: ${escapeHtml(mb.value)} ${escapeHtml(mb.stat_vi || mb.stat_en)} cho toàn đội">${inner}</button>`;
+        }
+        if (mb.item_id) {
+          return `<div class="stats-member-bonus-item is-emblem" data-item-id="${escapeHtml(mb.item_id)}">${inner}</div>`;
+        }
+        return `<div class="stats-member-bonus-item">${inner}</div>`;
+      })
+      .join("");
+    return `
+      <div class="stats-member-bonuses-box" aria-label="Chỉ số thưởng cho toàn đội theo từng thành viên">
+        <h5 class="stats-member-bonuses-title">Buff toàn đội theo từng thành viên</h5>
+        <div class="stats-member-bonuses-grid">${rows}</div>
+      </div>
+    `;
+  }
+
   function renderTraitDrawerHtml(tier, totalGames) {
-    const { traitById, champById } = getCatalogMaps();
+    const { traitById, champById, itemById } = getCatalogMaps();
     const trMeta = traitById.get(tier.trait_id);
     const descRich = trMeta?.desc_rich || trMeta?.description_vi || trMeta?.description || "";
+    const memberBonuses = Array.isArray(trMeta?.member_bonuses) ? trMeta.member_bonuses : [];
+    const introDescRich = memberBonuses.length ? String(descRich || "").split("\n")[0].trim() : descRich;
     const effects = Array.isArray(trMeta?.effects) ? trMeta.effects : [];
     const units = Array.isArray(tier.units) ? tier.units : [];
     const topComps = Array.isArray(tier.top_comps) ? tier.top_comps : [];
@@ -2273,6 +2341,7 @@
       : tier.effect_desc
         ? `<div class="stats-effect-row is-active"><span class="stats-effect-bp">(${escapeHtml(tier.min_units)})</span><span>${renderRichText(tier.effect_desc)}</span></div>`
         : "";
+    const memberBonusesHtml = renderTraitMemberBonusesHtml(memberBonuses, champById, itemById);
 
     const unitsHtml = units.length
       ? `
@@ -2345,8 +2414,9 @@
         <div class="stats-drawer-grid">
           <section class="stats-drawer-section" aria-label="Mô tả và hiệu ứng các mốc của ${escapeHtml(tier.name_vi || tier.name)}">
             <h4 class="stats-drawer-heading">Hiệu Ứng Tộc / Hệ</h4>
-            <p class="stats-rich-desc">${renderRichText(descRich)}</p>
+            <p class="stats-rich-desc">${renderRichText(introDescRich)}</p>
             ${effectsHtml}
+            ${memberBonusesHtml}
           </section>
 
           <section class="stats-drawer-section" aria-label="Tướng thuộc tộc hệ và phân bổ thứ hạng của ${escapeHtml(tier.name_vi || tier.name)}">
@@ -2463,6 +2533,15 @@
             .join("");
 
           const shortDesc = String(trMeta?.description_vi || trMeta?.description || "").split("\n")[0];
+          const groupBonuses = Array.isArray(trMeta?.member_bonuses) ? trMeta.member_bonuses : [];
+          const groupBonusesHtml = groupBonuses.length
+            ? `<div class="trait-group-member-bonuses" aria-label="Buff toàn đội theo từng thành viên ${escapeHtml(lead.name_vi || lead.name)}">${groupBonuses
+                .map(
+                  (mb) =>
+                    `<span class="trait-group-bonus-pill"><strong>${escapeHtml(mb.label_vi || mb.label_en)}</strong> <span class="${RICH_TOKEN_CLASSES[mb.token] || "aug-tok--stat"}">${escapeHtml(mb.value)}</span> ${escapeHtml(mb.stat_vi || mb.stat_en)}</span>`
+                )
+                .join("")}</div>`
+            : "";
 
           return `
             <article class="trait-group-card">
@@ -2483,6 +2562,7 @@
               <div class="trait-group-bps">${bpChipsHtml}</div>
               <div class="trait-group-units">${unitsStripHtml}</div>
               ${shortDesc ? `<p class="trait-group-desc">${escapeHtml(shortDesc)}</p>` : ""}
+              ${groupBonusesHtml}
               ${expandedTier ? renderTraitDrawerHtml(expandedTier, totalGames) : ""}
             </article>
           `;
