@@ -16294,7 +16294,7 @@
 
       const roleScore = (ch, chosenIds) => {
         const tanksNow = chosenIds.filter((x) => isTrueTankClient(state.champById.get(x))).length;
-        const frontNow = chosenIds.filter((x) => isTankOrFrontlineClient(state.champById.get(x))).length;
+        const frontNow = chosenIds.filter((x) => isFrontlineClient(state.champById.get(x))).length;
         const carriesNow = chosenIds.filter((x) => isTrueCarryClient(state.champById.get(x))).length;
         let bonus = 0;
         if (isTrueTankClient(ch)) {
@@ -16449,7 +16449,7 @@
         .sort((a, b) => (earlyHolderMap.has(a.id) ? 0 : 1) - (earlyHolderMap.has(b.id) ? 0 : 1) || a.cost - b.cost || a.name.localeCompare(b.name));
       if (!earlyTanks.length) {
         earlyTanks = earlyObjs
-          .filter((c) => isTankOrFrontlineClient(c))
+          .filter((c) => isFrontlineClient(c))
           .sort((a, b) => (earlyHolderMap.has(a.id) ? 0 : 1) - (earlyHolderMap.has(b.id) ? 0 : 1) || a.cost - b.cost || a.name.localeCompare(b.name));
       }
       const earlyCarries = earlyObjs
@@ -17444,6 +17444,10 @@
 
   async function refreshEmblemAdvice() {
     if (!state.selectedEmblems.length) {
+      if (emblemAbortController) {
+        emblemAbortController.abort();
+        emblemAbortController = null;
+      }
       state.emblemAdvice = null;
       state.emblemAdviceLoading = false;
       renderEmblemAdvisor();
@@ -17463,7 +17467,8 @@
     }
 
     if (emblemAbortController) emblemAbortController.abort();
-    emblemAbortController = new AbortController();
+    const controller = new AbortController();
+    emblemAbortController = controller;
     state.emblemAdviceLoading = true;
     renderEmblemAdvisor();
 
@@ -17477,11 +17482,12 @@
           focus_mode: state.emblemFocusMode,
           max_results: 12,
         }),
-        signal: emblemAbortController.signal,
+        signal: controller.signal,
       });
+      if (controller !== emblemAbortController) return;
       state.emblemAdvice = data;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
+      if ((err && err.name === "AbortError") || controller !== emblemAbortController) return;
       // Seamless local engine fallback
       state.emblemAdvice = computeEmblemAdviceStatic(
         state.selectedEmblems,
@@ -17490,8 +17496,10 @@
         12
       );
     } finally {
-      state.emblemAdviceLoading = false;
-      renderEmblemAdvisor();
+      if (controller === emblemAbortController) {
+        state.emblemAdviceLoading = false;
+        renderEmblemAdvisor();
+      }
     }
   }
 
@@ -17515,6 +17523,11 @@
   }
 
   function clearSelectedEmblems() {
+    if (emblemAbortController) {
+      emblemAbortController.abort();
+      emblemAbortController = null;
+    }
+    state.emblemAdviceLoading = false;
     state.selectedEmblems = [];
     state.emblemAdvice = null;
     state.expandedEmblemHexIds.clear();

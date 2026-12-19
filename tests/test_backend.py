@@ -3247,6 +3247,15 @@ class EmblemAdvisorTests(unittest.TestCase):
                         self.assertIn(tp["early_champ"], ed["champions"])
                         self.assertIn(tp["emblem_id"], emb_by_id)
 
+    def test_web_app_js_has_no_undefined_client_helper_calls(self) -> None:
+        """Guard static-mode parity in web/app.js against undefined *Client() helper typos."""
+        src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        defs = set(re.findall(r"\b(?:function|const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*Client)\b", src))
+        refs = set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*Client)\s*\(", src))
+        missing = sorted(refs - defs)
+        self.assertEqual(missing, [], f"Undefined *Client() helper calls in web/app.js: {missing}")
+        self.assertNotIn("isTankOrFrontlineClient", src)
+
 
 class TeamPlannerCodeTests(unittest.TestCase):
     """Verify official Riot Set 19 Team Planner v2 codes (02 + 10x3hex + TFTSet19)."""
