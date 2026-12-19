@@ -18,6 +18,7 @@ from .schemas import (
     EmblemAdvisorRequest,
     EmblemAdvisorResponse,
     EmblemCompRecommendation,
+    EmblemEarlyDefense,
     EmblemHolderAssignment,
     EmblemInfo,
     EmblemSwapPlan,
@@ -747,6 +748,439 @@ def _build_core_items_for_board(
         if items:
             core[cid] = items[:3]
     return core
+
+
+def _build_early_defense_plan(
+    final_champs: list[str],
+    final_holders: list[EmblemHolderAssignment],
+    final_core_items: dict[str, list[str]],
+    final_level: int,
+    selected_emblems: list[EmblemInfo],
+    emblem_trait_counts: Counter[str],
+    catalog: CatalogProtocol,
+    bis_map: dict[str, list[str]],
+    meta_freq: Counter[str],
+    meta_comp: Comp | None = None,
+) -> EmblemEarlyDefense:
+    """Build a realistic Stage 2-5 (Lv.5) early-game defense board using the selected emblems.
+
+    Uses only non-unlockable 1-3 cost shop units (heavily favoring 1-2 cost), keeps
+    unlock compatibility strict, aims to activate selected emblem breakpoints early
+    with solid frontline/backline balance, and maps exact emblem transfers to the
+    final Level 8-10 board.
+    """
+    early_level = 5
+    emblem_tids = set(emblem_trait_counts.keys())
+    selected_emblem_ids = {e.id for e in selected_emblems}
+    final_set = set(final_champs)
+    meta_early_set: set[str] = set()
+    if meta_comp is not None:
+        for raw_cid in getattr(meta_comp, "early_champions", None) or []:
+            ch = catalog.resolve_champion(raw_cid)
+            if ch is not None:
+                meta_early_set.add(ch.id)
+
+    # Strict base shop pool for Stage 2-3 defense: cost 1..3, not unlockable
+    base_pool = [
+        ch
+        for ch in catalog.champions.values()
+        if 1 <= ch.cost <= 3 and not ch.is_unlockable
+    ]
+    base_pool_ids = {ch.id for ch in base_pool}
+    if not base_pool:
+        return EmblemEarlyDefense(stage="2-5 · Cấp 5", target_level=early_level)
+
+    def _trait_activation_stats(champ_ids: list[str]) -> tuple[int, int, int, int]:
+        """Return (emb_active_count, emb_progress, sec_active_count, tank_sec_active)."""
+        traits_now = _compute_traits_with_emblems(champ_ids, emblem_trait_counts, catalog)
+        emb_active = 0
+        emb_prog = 0
+        sec_active = 0
+        tank_sec_active = 0
+        for t in traits_now:
+            if t.id in emblem_tids:
+                if t.active_breakpoint is not None:
+                    emb_active += 1
+                min_bp = min(t.breakpoints) if t.breakpoints else 2
+                emb_prog += min(t.count, min_bp)
+            elif t.active_breakpoint is not None:
+                is_real_team_trait = t.style != 5 and (len(t.breakpoints) > 1 or (t.breakpoints and min(t.breakpoints) >= 2))
+                if is_real_team_trait:
+                    sec_active += 1
+                    if t.id in _TANK_TRAIT_IDS:
+                        tank_sec_active += 1
+        return emb_active, emb_prog, sec_active, tank_sec_active
+
+    def _role_score(ch: Champion, chosen_ids: list[str]) -> float:
+        tanks_now = sum(1 for x in chosen_ids if _is_true_tank(catalog.champions[x]))
+        front_now = sum(1 for x in chosen_ids if _is_tank_or_frontline(catalog.champions[x]))
+        carries_now = sum(1 for x in chosen_ids if _is_true_carry(catalog.champions[x]))
+        bonus = 0.0
+        if _is_true_tank(ch):
+            if tanks_now == 0:
+                bonus += 42.0
+            elif tanks_now == 1:
+                bonus += 26.0
+            elif tanks_now >= 3:
+                bonus -= 18.0
+        elif _is_bruiser_frontline(ch):
+            if front_now < 2:
+                bonus += 18.0
+            elif front_now >= 3:
+                bonus -= 8.0
+        if _is_true_carry(ch):
+            if carries_now == 0:
+                bonus += 32.0
+            elif carries_now == 1:
+                bonus += 15.0
+            elif carries_now >= 3:
+                bonus -= 12.0
+        return bonus
+
+    def _holder_fit_bonus(ch: Champion) -> float:
+        best = 0.0
+        for tid in emblem_tids:
+            if tid in ch.traits:
+                continue
+            aff, _ = _emblem_holder_affinity(ch, tid)
+            if tid in _TANK_TRAIT_IDS and _is_true_tank(ch):
+                aff += 10.0
+            if aff > best:
+                best = aff
+        return best * 0.45
+
+    def _seed_candidates() -> list[Champion]:
+        """Prioritize cheap native/early units from the comp or emblem traits as anchors."""
+        seeds: list[Champion] = []
+        seen: set[str] = set()
+        # 1) Valid cheap units from meta comp's early list or final board carrying emblem traits
+        priority_ids = list(meta_early_set) + list(final_champs)
+        for cid in priority_ids:
+            if cid in base_pool_ids and cid not in seen:
+                ch = catalog.champions[cid]
+                if any(t in emblem_tids for t in ch.traits):
+                    seeds.append(ch)
+                    seen.add(cid)
+        # 2) Valid cheap native emblem units from the full Set 19 shop pool
+        if not seeds:
+            natives = [ch for ch in base_pool if any(t in emblem_tids for t in ch.traits)]
+            natives.sort(key=lambda c: (c.cost, -meta_freq.get(c.id, 0), c.name))
+            for ch in natives[:3]:
+                if ch.id not in seen:
+                    seeds.append(ch)
+                    seen.add(ch.id)
+        # 3) Always keep a strong cheap tank seed available if none yet
+        if not seeds:
+            fallback_tanks = sorted(
+                [ch for ch in base_pool if _is_true_tank(ch)],
+                key=lambda c: (c.cost, -meta_freq.get(c.id, 0), c.name),
+            )
+            if fallback_tanks:
+                seeds.append(fallback_tanks[0])
+        seeds.sort(
+            key=lambda c: (
+                0 if c.cost <= 2 else 1,
+                0 if c.id in meta_early_set else (1 if c.id in final_set else 2),
+                0 if _is_true_tank(c) else 1,
+                c.cost,
+                -meta_freq.get(c.id, 0),
+                c.name,
+            )
+        )
+        return seeds[:1]
+
+    chosen: list[str] = []
+    for seed in _seed_candidates():
+        if check_board_unlock_compatibility([seed.id], emblem_trait_counts, early_level, catalog)[0]:
+            chosen.append(seed.id)
+
+    while len(chosen) < early_level:
+        cur_emb_act, cur_emb_prog, cur_sec_act, cur_tank_sec = _trait_activation_stats(chosen)
+        cur_3cost = sum(1 for x in chosen if catalog.champions[x].cost == 3)
+        best_cid: str | None = None
+        best_score = -1e9
+
+        for ch in base_pool:
+            if ch.id in chosen:
+                continue
+            trial = chosen + [ch.id]
+            if not check_board_unlock_compatibility(trial, emblem_trait_counts, early_level, catalog)[0]:
+                continue
+
+            new_emb_act, new_emb_prog, new_sec_act, new_tank_sec = _trait_activation_stats(trial)
+            emb_act_gain = new_emb_act - cur_emb_act
+            emb_prog_gain = new_emb_prog - cur_emb_prog
+            sec_act_gain = new_sec_act - cur_sec_act
+            tank_sec_gain = new_tank_sec - cur_tank_sec
+
+            # Reward opening non-native holder slots for every selected emblem
+            holder_slot_gain = 0.0
+            for tid, e_cnt in emblem_trait_counts.items():
+                nn_before = sum(1 for x in chosen if tid not in catalog.champions[x].traits)
+                if nn_before < e_cnt and tid not in ch.traits:
+                    holder_slot_gain += 24.0
+
+            # Cheap progress toward a 2-unit secondary trait (good Stage 2 tempo)
+            cur_counts = Counter(t for x in chosen for t in catalog.champions[x].traits)
+            sec_prog_gain = 0.0
+            for tid in ch.traits:
+                if tid in emblem_tids:
+                    continue
+                tr = catalog.traits.get(tid)
+                if tr is None or not tr.breakpoints:
+                    continue
+                min_bp = min(tr.breakpoints)
+                if min_bp == 2 and cur_counts.get(tid, 0) == 1:
+                    sec_prog_gain += 8.0
+                elif min_bp == 2 and cur_counts.get(tid, 0) == 0:
+                    sec_prog_gain += 3.5
+
+            cost_score = 16.0 if ch.cost == 1 else (11.5 if ch.cost == 2 else 1.5)
+            if ch.cost == 3 and cur_3cost >= 2:
+                cost_score -= 16.0
+            overlap_bonus = (16.0 if ch.id in meta_early_set else 0.0) + (11.0 if ch.id in final_set else 0.0)
+            freq_bonus = min(6.0, meta_freq.get(ch.id, 0) * 0.4)
+            role_bonus = _role_score(ch, chosen)
+            holder_bonus = _holder_fit_bonus(ch) if any(t not in ch.traits for t in emblem_tids) else 0.0
+
+            score = (
+                emb_act_gain * 68.0
+                + emb_prog_gain * 22.0
+                + sec_act_gain * 28.0
+                + tank_sec_gain * 14.0
+                + sec_prog_gain
+                + holder_slot_gain
+                + role_bonus
+                + overlap_bonus
+                + cost_score
+                + freq_bonus
+                + holder_bonus
+            )
+            # Deterministic tie-breaker favoring cheaper cost & stable ID
+            if score > best_score:
+                best_score = score
+                best_cid = ch.id
+
+        if best_cid is None:
+            break
+        chosen.append(best_cid)
+
+    # Order frontline first, then carries; assign emblems onto optimal valid early holders
+    early_traits = _compute_traits_with_emblems(chosen, emblem_trait_counts, catalog)
+    early_holders, early_placed = _assign_emblems_to_board(
+        chosen,
+        selected_emblems,
+        catalog,
+        core_item_champs=set(),
+        meta_freq=meta_freq,
+    )
+    early_holder_ids = {h.champion_id: list(h.emblem_ids) for h in early_holders}
+
+    # Attach early emblems + 1-2 slam-friendly items borrowed from the final board's main tank/carry
+    early_core_items: dict[str, list[str]] = {
+        cid: list(eids[:3]) for cid, eids in early_holder_ids.items() if eids
+    }
+    early_champs_obj = [catalog.champions[cid] for cid in chosen if cid in catalog.champions]
+    early_tanks = sorted(
+        [c for c in early_champs_obj if _is_true_tank(c)],
+        key=lambda c: (0 if c.id in early_holder_ids else 1, c.cost, c.name),
+    )
+    if not early_tanks:
+        early_tanks = sorted(
+            [c for c in early_champs_obj if _is_tank_or_frontline(c)],
+            key=lambda c: (0 if c.id in early_holder_ids else 1, c.cost, c.name),
+        )
+    early_carries = sorted(
+        [c for c in early_champs_obj if _is_true_carry(c)],
+        key=lambda c: (0 if c.id in early_holder_ids else 1, c.cost, c.name),
+    )
+
+    final_tank_slam: str | None = None
+    final_carry_slam: str | None = None
+    for fcid in final_champs:
+        fch = catalog.champions.get(fcid)
+        if fch is None:
+            continue
+        non_embs = [iid for iid in final_core_items.get(fcid, []) if iid not in selected_emblem_ids and iid in catalog.items]
+        if not non_embs:
+            continue
+        if final_tank_slam is None and _is_true_tank(fch):
+            final_tank_slam = non_embs[0]
+        if final_carry_slam is None and _is_true_carry(fch):
+            final_carry_slam = non_embs[0]
+    if final_tank_slam is None:
+        final_tank_slam = next((fid for fid in _SET19_TANK_FALLBACK_ITEMS if fid in catalog.items), None)
+
+    if early_tanks and final_tank_slam:
+        tid_holder = early_tanks[0].id
+        cur_its = list(early_core_items.get(tid_holder, []))
+        if len(cur_its) < 3 and final_tank_slam not in cur_its:
+            cur_its.append(final_tank_slam)
+            early_core_items[tid_holder] = cur_its
+
+    if early_carries:
+        cid_holder = early_carries[0].id
+        if final_carry_slam is None:
+            role_low = (early_carries[0].role or "").lower()
+            cands = _SET19_AP_FALLBACK_ITEMS if "magic" in role_low else _SET19_AD_FALLBACK_ITEMS
+            final_carry_slam = next((fid for fid in cands if fid in catalog.items), None)
+        if final_carry_slam:
+            cur_its = list(early_core_items.get(cid_holder, []))
+            if len(cur_its) < 3 and final_carry_slam not in cur_its:
+                cur_its.append(final_carry_slam)
+                early_core_items[cid_holder] = cur_its
+        elif cid_holder in bis_map:
+            cur_its = list(early_core_items.get(cid_holder, []))
+            for bid in bis_map[cid_holder]:
+                if len(cur_its) < 3 and bid in catalog.items and bid not in cur_its:
+                    cur_its.append(bid)
+                    break
+            if cur_its:
+                early_core_items[cid_holder] = cur_its
+
+    early_pos = _auto_position_board(chosen, catalog, set(early_core_items.keys()))
+    total_gold = sum(catalog.champions[cid].cost for cid in chosen if cid in catalog.champions)
+
+    # Realistic Stage 2-5 star levels (1g -> 2★, 2g holder/carry/tank -> 2★, 3g -> 1★)
+    primary_early_ids = set(early_holder_ids.keys())
+    if early_tanks:
+        primary_early_ids.add(early_tanks[0].id)
+    if early_carries:
+        primary_early_ids.add(early_carries[0].id)
+    early_stars: dict[str, int] = {}
+    for cid in chosen:
+        cost = catalog.champions[cid].cost
+        if cost == 1:
+            early_stars[cid] = 2
+        elif cost == 2:
+            early_stars[cid] = 2 if cid in primary_early_ids else 1
+        else:
+            early_stars[cid] = 1
+
+    # Map exact emblem transfers from early holders to final holders
+    final_slots: list[tuple[str, str, str, str]] = []
+    for fh in final_holders:
+        for idx, eid in enumerate(fh.emblem_ids):
+            e_name = fh.emblem_names[idx] if idx < len(fh.emblem_names) else eid
+            final_slots.append((eid, fh.champion_id, fh.champion_name, e_name))
+    used_final_slots: set[int] = set()
+    transfer_plan: list[dict[str, str]] = []
+    for eh in early_holders:
+        for idx, eid in enumerate(eh.emblem_ids):
+            e_name = eh.emblem_names[idx] if idx < len(eh.emblem_names) else eid
+            matched_idx: int | None = None
+            # Prefer matching exact same champion first ("Giữ nguyên")
+            for fi, (feid, fcid, _, _) in enumerate(final_slots):
+                if fi not in used_final_slots and feid == eid and fcid == eh.champion_id:
+                    matched_idx = fi
+                    break
+            if matched_idx is None:
+                for fi, (feid, _, _, _) in enumerate(final_slots):
+                    if fi not in used_final_slots and feid == eid:
+                        matched_idx = fi
+                        break
+            if matched_idx is not None:
+                used_final_slots.add(matched_idx)
+                _, fcid, fname, _ = final_slots[matched_idx]
+                transfer_plan.append(
+                    {
+                        "early_champ": eh.champion_id,
+                        "early_name": eh.champion_name,
+                        "target_champ": fcid,
+                        "target_name": fname,
+                        "emblem_id": eid,
+                        "emblem_name": e_name,
+                    }
+                )
+            else:
+                transfer_plan.append(
+                    {
+                        "early_champ": eh.champion_id,
+                        "early_name": eh.champion_name,
+                        "target_champ": eh.champion_id,
+                        "target_name": eh.champion_name,
+                        "emblem_id": eid,
+                        "emblem_name": e_name,
+                    }
+                )
+
+    # Concise Vietnamese early-defense tips
+    tips: list[str] = []
+    active_emb_labels = [
+        f"{t.active_breakpoint} {t.name}"
+        for t in early_traits
+        if t.id in emblem_tids and t.active_breakpoint is not None
+    ]
+    active_sec_labels = [
+        f"{t.active_breakpoint} {t.name}"
+        for t in early_traits
+        if t.id not in emblem_tids
+        and t.active_breakpoint is not None
+        and t.style != 5
+        and (len(t.breakpoints) > 1 or (t.breakpoints and min(t.breakpoints) >= 2))
+    ]
+    holder_pairs = [
+        f"{eh.champion_name} ({', '.join(eh.emblem_names[:2])})"
+        for eh in early_holders[:2]
+    ]
+    if active_emb_labels:
+        combo_txt = " + ".join(active_emb_labels + active_sec_labels[:2])
+        tips.append(
+            f"Gắn {', '.join(holder_pairs)} ở Cấp 5 kích ngay {combo_txt}, giữ máu mượt và ép chuỗi thắng Stage 2."
+        )
+    elif early_holders:
+        emb_trait_names = ", ".join(
+            (catalog.traits[tid].name_vi or catalog.traits[tid].name)
+            for tid in emblem_trait_counts
+            if tid in catalog.traits
+        )
+        sec_txt = f" kết hợp {' + '.join(active_sec_labels[:2])}" if active_sec_labels else ""
+        tips.append(
+            f"Ở Cấp 5 chưa đủ tướng chạm mốc đầu của {emb_trait_names}; tạm cho {', '.join(holder_pairs)} cầm Ấn{sec_txt} để def máu chờ lên cấp."
+        )
+
+    front_names = [catalog.champions[c.id].name for c in early_tanks[:2]]
+    back_names = [catalog.champions[c.id].name for c in early_carries[:1]]
+    slam_parts: list[str] = []
+    if final_tank_slam and final_tank_slam in catalog.items and early_tanks:
+        it = catalog.items[final_tank_slam]
+        slam_parts.append(f"{it.name_vi or it.name} ({early_tanks[0].name})")
+    if final_carry_slam and final_carry_slam in catalog.items and early_carries:
+        it = catalog.items[final_carry_slam]
+        slam_parts.append(f"{it.name_vi or it.name} ({early_carries[0].name})")
+    if front_names or back_names:
+        pos_txt = f"Xếp {', '.join(front_names)} hàng trước" if front_names else "Giữ tuyến trước đủ chắc"
+        if back_names:
+            pos_txt += f", {', '.join(back_names)} góc sau"
+        if slam_parts:
+            pos_txt += f"; ưu tiên ghép sớm {', '.join(slam_parts)}"
+        tips.append(pos_txt + ".")
+
+    if transfer_plan:
+        tr_parts: list[str] = []
+        for tp in transfer_plan[:2]:
+            if tp["early_champ"] == tp["target_champ"]:
+                tr_parts.append(f"Giữ {tp['emblem_name']} trên {tp['early_name']}")
+            else:
+                tr_parts.append(f"{tp['early_name']} → {tp['target_name']} ({tp['emblem_name']})")
+        tips.append(f"Lộ trình chuyển Ấn lên Cấp {final_level}: {' · '.join(tr_parts)}.")
+    elif early_placed == 0:
+        tips.append("Mọi tướng đầu game đều trùng tộc hệ của Ấn — giữ Ấn ở hàng chờ cho tới khi bắt được tướng cầm phù hợp.")
+
+    return EmblemEarlyDefense(
+        stage="2-5 · Cấp 5",
+        target_level=early_level,
+        champions=chosen,
+        positioning=early_pos,
+        core_items=early_core_items,
+        traits=early_traits,
+        emblem_holders=early_holders,
+        star_levels=early_stars,
+        transfer_plan=transfer_plan,
+        total_gold_cost=total_gold,
+        tips=tips[:3],
+        team_planner_code=catalog.build_team_planner_code(chosen),
+    )
 
 
 def _build_trait_progress(
@@ -1587,6 +2021,19 @@ def _build_synthesized_focused_comps(
             else:
                 star_levels[cid] = 2
 
+        early_def = _build_early_defense_plan(
+            final_champs=unique_ids,
+            final_holders=holders,
+            final_core_items=core_items,
+            final_level=board_level,
+            selected_emblems=selected_emblems,
+            emblem_trait_counts=emblem_trait_counts,
+            catalog=catalog,
+            bis_map=bis_map,
+            meta_freq=meta_freq,
+            meta_comp=None,
+        )
+
         return EmblemCompRecommendation(
             id=rec_id,
             name=name,
@@ -1613,6 +2060,7 @@ def _build_synthesized_focused_comps(
             playstyle=playstyle,
             is_synthesized=True,
             star_levels=star_levels,
+            early_defense=early_def,
         )
 
     # Case A: Single distinct emblem trait (any number of copies of the same emblem)
@@ -2397,6 +2845,19 @@ def _adapt_meta_comps_for_emblems(
                 else:
                     rec_star_levels[cid] = 2
 
+        early_def = _build_early_defense_plan(
+            final_champs=adapted_champs,
+            final_holders=holders,
+            final_core_items=merged_core,
+            final_level=eff_target_lvl,
+            selected_emblems=selected_emblems,
+            emblem_trait_counts=emblem_trait_counts,
+            catalog=catalog,
+            bis_map=bis_map,
+            meta_freq=meta_freq,
+            meta_comp=comp,
+        )
+
         results.append(
             EmblemCompRecommendation(
                 id=f"meta-{comp.id}",
@@ -2428,6 +2889,7 @@ def _adapt_meta_comps_for_emblems(
                 playstyle=playstyle,
                 is_synthesized=False,
                 star_levels=rec_star_levels,
+                early_defense=early_def,
             )
         )
 

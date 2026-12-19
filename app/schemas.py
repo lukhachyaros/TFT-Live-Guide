@@ -1044,6 +1044,23 @@ class EmblemSwapPlan(BaseModel):
     summary: str = ""
 
 
+class EmblemEarlyDefense(BaseModel):
+    """Realistic Stage 2-3 (Lv.5) early-game defense plan showing how to hold HP with selected emblems."""
+
+    stage: str = "2-5 · Cấp 5"
+    target_level: int = 5
+    champions: list[str] = Field(default_factory=list)
+    positioning: dict[str, int] = Field(default_factory=dict)
+    core_items: dict[str, list[str]] = Field(default_factory=dict)
+    traits: list[CompTraitSummary] = Field(default_factory=list)
+    emblem_holders: list[EmblemHolderAssignment] = Field(default_factory=list)
+    star_levels: dict[str, int] = Field(default_factory=dict)
+    transfer_plan: list[dict[str, str]] = Field(default_factory=list)
+    total_gold_cost: int = 0
+    tips: list[str] = Field(default_factory=list)
+    team_planner_code: str = ""
+
+
 class EmblemCompRecommendation(BaseModel):
     """Optimal focused or meta-upgraded composition tailored to selected emblems."""
 
@@ -1072,6 +1089,7 @@ class EmblemCompRecommendation(BaseModel):
     playstyle: str = "Thuần hệ"
     is_synthesized: bool = False
     star_levels: dict[str, int] = Field(default_factory=dict)
+    early_defense: EmblemEarlyDefense | None = None
 
 
 class EmblemAdvisorResponse(BaseModel):
@@ -1574,6 +1592,7 @@ __all__ = [
     "EmblemAdvisorRequest",
     "EmblemAdvisorResponse",
     "EmblemCompRecommendation",
+    "EmblemEarlyDefense",
     "EmblemHolderAssignment",
     "EmblemInfo",
     "EmblemSwapPlan",

@@ -5713,6 +5713,242 @@ a.btn {
   display: none;
 }
 
+/* Stage 2-5 Early-Game Defense Plan inside /emblems recommendation cards */
+.emblem-early-def-box {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--status-ok);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.emblem-early-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.emblem-early-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.emblem-early-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: #0d2b2b;
+  border: 1px solid var(--status-ok);
+  color: var(--status-ok);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.emblem-early-stage {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.emblem-early-cost {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: #241c0d;
+  border: 1px solid var(--ht-gold-frame);
+  color: var(--ht-gold-title);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.emblem-early-traits {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+}
+
+.emblem-early-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.emblem-early-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px 14px;
+  align-items: start;
+}
+
+.emblem-early-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+
+.emblem-early-unit {
+  width: 52px;
+}
+
+.emblem-early-unit .ta-unit-avatar {
+  width: 44px;
+  height: 44px;
+}
+
+.emblem-early-unit .ta-unit-avatar img {
+  width: 40px;
+  height: 40px;
+}
+
+.emblem-early-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.emblem-early-transfer-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
+.emblem-transfer-label {
+  font-weight: 800;
+  color: var(--text-secondary);
+  margin-right: 2px;
+}
+
+.emblem-transfer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.emblem-transfer-chip.is-keep {
+  border-color: var(--status-ok);
+  background: #0d2b2b;
+  color: var(--status-ok);
+}
+
+.emblem-transfer-chip img {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.emblem-early-tips {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3.5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.44;
+}
+
+.emblem-hex-stage-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.emblem-hex-stage-btn {
+  padding: 5px 12px;
+  min-height: 32px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.emblem-hex-stage-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.emblem-hex-stage-btn.is-active {
+  background: #14364a;
+  border-color: var(--status-ok);
+  color: var(--text-primary);
+}
+
+@media (max-width: 899px) {
+  .emblem-early-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .emblem-early-strip {
+    flex-wrap: nowrap;
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .emblem-early-unit {
+    width: 48px;
+    flex: 0 0 auto;
+  }
+
+  .emblem-early-unit .ta-unit-avatar {
+    width: 42px;
+    height: 42px;
+  }
+
+  .emblem-early-unit .ta-unit-avatar img {
+    width: 38px;
+    height: 38px;
+  }
+
+  .emblem-early-actions {
+    width: 100%;
+  }
+
+  .emblem-early-actions .btn,
+  .emblem-hex-stage-btn {
+    min-height: 36px;
+  }
+}
+
 /* ============================================================
    Player Search Autocomplete, Tactics.tools Analytics Dashboard
    & Illustrated AI Coaching / Flex Playbook

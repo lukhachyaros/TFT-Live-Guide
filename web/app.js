@@ -692,6 +692,7 @@
     emblemAdvice: null,
     emblemAdviceLoading: false,
     expandedEmblemHexIds: new Set(),
+    emblemHexStageById: new Map(),
     unlockCatalog: null,
     unlockTarget: "smeech",
     unlockLevel: 9,
@@ -16234,6 +16235,369 @@
       return core;
     };
 
+    const buildEarlyDefense = (finalChamps, finalHolders, finalCoreItems, finalLevel, metaComp = null) => {
+      const earlyLevel = 5;
+      const emblemTids = new Set(emblemTraitCounts.keys());
+      const selectedEmbIds = new Set(selectedInfos.map((e) => e.id));
+      const finalSet = new Set(finalChamps);
+      const metaEarlySet = new Set();
+      if (metaComp && Array.isArray(metaComp.early_champions)) {
+        for (const rawCid of metaComp.early_champions) {
+          const ch = resolveChamp(rawCid);
+          if (ch) metaEarlySet.add(ch.id);
+        }
+      }
+
+      const basePool = state.champions.filter((ch) => {
+        const c = safeCost(ch.cost);
+        return c >= 1 && c <= 3 && !ch.is_unlockable;
+      });
+      const basePoolIds = new Set(basePool.map((ch) => ch.id));
+      if (!basePool.length) {
+        return {
+          stage: "2-5 · Cấp 5",
+          target_level: earlyLevel,
+          champions: [],
+          positioning: {},
+          core_items: {},
+          traits: [],
+          emblem_holders: [],
+          star_levels: {},
+          transfer_plan: [],
+          total_gold_cost: 0,
+          tips: [],
+        };
+      }
+
+      const traitStats = (champIds) => {
+        const traitsNow = computeTraitsWithEmblemsClient(champIds, emblemTraitCounts);
+        let embActive = 0;
+        let embProg = 0;
+        let secActive = 0;
+        let tankSecActive = 0;
+        for (const t of traitsNow) {
+          if (emblemTids.has(t.id)) {
+            if (t.active_breakpoint != null) embActive += 1;
+            const minBp = t.breakpoints?.length ? Math.min(...t.breakpoints) : 2;
+            embProg += Math.min(t.count || 0, minBp);
+          } else if (t.active_breakpoint != null) {
+            const bps = t.breakpoints || [];
+            const isRealTeamTrait = t.style !== 5 && (bps.length > 1 || (bps.length > 0 && Math.min(...bps) >= 2));
+            if (isRealTeamTrait) {
+              secActive += 1;
+              if (TANK_TRAIT_IDS_CLIENT.has(t.id)) tankSecActive += 1;
+            }
+          }
+        }
+        return { embActive, embProg, secActive, tankSecActive };
+      };
+
+      const roleScore = (ch, chosenIds) => {
+        const tanksNow = chosenIds.filter((x) => isTrueTankClient(state.champById.get(x))).length;
+        const frontNow = chosenIds.filter((x) => isTankOrFrontlineClient(state.champById.get(x))).length;
+        const carriesNow = chosenIds.filter((x) => isTrueCarryClient(state.champById.get(x))).length;
+        let bonus = 0;
+        if (isTrueTankClient(ch)) {
+          if (tanksNow === 0) bonus += 42;
+          else if (tanksNow === 1) bonus += 26;
+          else if (tanksNow >= 3) bonus -= 18;
+        } else if (isBruiserFrontlineClient(ch)) {
+          if (frontNow < 2) bonus += 18;
+          else if (frontNow >= 3) bonus -= 8;
+        }
+        if (isTrueCarryClient(ch)) {
+          if (carriesNow === 0) bonus += 32;
+          else if (carriesNow === 1) bonus += 15;
+          else if (carriesNow >= 3) bonus -= 12;
+        }
+        return bonus;
+      };
+
+      const holderFitBonus = (ch) => {
+        let best = 0;
+        for (const tid of emblemTids) {
+          if ((ch.traits || []).includes(tid)) continue;
+          let aff = holderAffinityClient(ch, tid).score;
+          if (TANK_TRAIT_IDS_CLIENT.has(tid) && isTrueTankClient(ch)) aff += 10;
+          if (aff > best) best = aff;
+        }
+        return best * 0.45;
+      };
+
+      const seedCandidates = [];
+      const seenSeeds = new Set();
+      for (const cid of [...metaEarlySet, ...finalChamps]) {
+        if (basePoolIds.has(cid) && !seenSeeds.has(cid)) {
+          const ch = state.champById.get(cid);
+          if (ch && (ch.traits || []).some((t) => emblemTids.has(t))) {
+            seedCandidates.push(ch);
+            seenSeeds.add(cid);
+          }
+        }
+      }
+      if (!seedCandidates.length) {
+        const natives = basePool
+          .filter((ch) => (ch.traits || []).some((t) => emblemTids.has(t)))
+          .sort((a, b) => a.cost - b.cost || (metaFreq.get(b.id) || 0) - (metaFreq.get(a.id) || 0) || a.name.localeCompare(b.name));
+        for (const ch of natives.slice(0, 3)) {
+          if (!seenSeeds.has(ch.id)) {
+            seedCandidates.push(ch);
+            seenSeeds.add(ch.id);
+          }
+        }
+      }
+      if (!seedCandidates.length) {
+        const tanks = basePool
+          .filter((ch) => isTrueTankClient(ch))
+          .sort((a, b) => a.cost - b.cost || (metaFreq.get(b.id) || 0) - (metaFreq.get(a.id) || 0) || a.name.localeCompare(b.name));
+        if (tanks.length) seedCandidates.push(tanks[0]);
+      }
+      seedCandidates.sort(
+        (a, b) =>
+          (a.cost <= 2 ? 0 : 1) - (b.cost <= 2 ? 0 : 1) ||
+          (metaEarlySet.has(a.id) ? 0 : finalSet.has(a.id) ? 1 : 2) -
+            (metaEarlySet.has(b.id) ? 0 : finalSet.has(b.id) ? 1 : 2) ||
+          (isTrueTankClient(a) ? 0 : 1) - (isTrueTankClient(b) ? 0 : 1) ||
+          a.cost - b.cost ||
+          (metaFreq.get(b.id) || 0) - (metaFreq.get(a.id) || 0) ||
+          a.name.localeCompare(b.name)
+      );
+
+      const chosen = [];
+      if (
+        seedCandidates.length &&
+        checkBoardUnlockCompatibilityClient([seedCandidates[0].id], emblemTraitCounts, earlyLevel).valid
+      ) {
+        chosen.push(seedCandidates[0].id);
+      }
+
+      while (chosen.length < earlyLevel) {
+        const curStats = traitStats(chosen);
+        const cur3Cost = chosen.filter((x) => (state.champById.get(x)?.cost || 1) === 3).length;
+        const curCounts = new Map();
+        for (const x of chosen) {
+          for (const tid of state.champById.get(x)?.traits || []) {
+            curCounts.set(tid, (curCounts.get(tid) || 0) + 1);
+          }
+        }
+        let bestCid = null;
+        let bestScore = -1e9;
+        for (const ch of basePool) {
+          if (chosen.includes(ch.id)) continue;
+          const trial = [...chosen, ch.id];
+          if (!checkBoardUnlockCompatibilityClient(trial, emblemTraitCounts, earlyLevel).valid) continue;
+          const nxtStats = traitStats(trial);
+          let holderSlotGain = 0;
+          for (const [tid, eCnt] of emblemTraitCounts.entries()) {
+            const nnBefore = chosen.filter((x) => !(state.champById.get(x)?.traits || []).includes(tid)).length;
+            if (nnBefore < eCnt && !(ch.traits || []).includes(tid)) holderSlotGain += 24;
+          }
+          let secProgGain = 0;
+          for (const tid of ch.traits || []) {
+            if (emblemTids.has(tid)) continue;
+            const tr = state.traitById.get(tid);
+            const bps = tr?.breakpoints || [];
+            if (!bps.length) continue;
+            const minBp = Math.min(...bps);
+            const cnt = curCounts.get(tid) || 0;
+            if (minBp === 2 && cnt === 1) secProgGain += 8;
+            else if (minBp === 2 && cnt === 0) secProgGain += 3.5;
+          }
+          let costScore = ch.cost === 1 ? 16 : ch.cost === 2 ? 11.5 : 1.5;
+          if (ch.cost === 3 && cur3Cost >= 2) costScore -= 16;
+          const overlapBonus = (metaEarlySet.has(ch.id) ? 16 : 0) + (finalSet.has(ch.id) ? 11 : 0);
+          const freqBonus = Math.min(6, (metaFreq.get(ch.id) || 0) * 0.4);
+          const rBonus = roleScore(ch, chosen);
+          const hBonus = (ch.traits || []).every((t) => emblemTids.has(t)) ? 0 : holderFitBonus(ch);
+          const score =
+            (nxtStats.embActive - curStats.embActive) * 68 +
+            (nxtStats.embProg - curStats.embProg) * 22 +
+            (nxtStats.secActive - curStats.secActive) * 28 +
+            (nxtStats.tankSecActive - curStats.tankSecActive) * 14 +
+            secProgGain +
+            holderSlotGain +
+            rBonus +
+            overlapBonus +
+            costScore +
+            freqBonus +
+            hBonus;
+          if (score > bestScore) {
+            bestScore = score;
+            bestCid = ch.id;
+          }
+        }
+        if (!bestCid) break;
+        chosen.push(bestCid);
+      }
+
+      const earlyTraits = computeTraitsWithEmblemsClient(chosen, emblemTraitCounts);
+      const { holders: earlyHolders, placed: earlyPlaced } = assignEmblemsToBoardClient(
+        chosen,
+        selectedInfos,
+        new Set(),
+        metaFreq
+      );
+      const earlyHolderMap = new Map(earlyHolders.map((h) => [h.champion_id, h.emblem_ids.slice()]));
+      const earlyCoreItems = {};
+      for (const [cid, eids] of earlyHolderMap.entries()) {
+        if (eids.length) earlyCoreItems[cid] = eids.slice(0, 3);
+      }
+
+      const earlyObjs = chosen.map((cid) => state.champById.get(cid)).filter(Boolean);
+      let earlyTanks = earlyObjs
+        .filter((c) => isTrueTankClient(c))
+        .sort((a, b) => (earlyHolderMap.has(a.id) ? 0 : 1) - (earlyHolderMap.has(b.id) ? 0 : 1) || a.cost - b.cost || a.name.localeCompare(b.name));
+      if (!earlyTanks.length) {
+        earlyTanks = earlyObjs
+          .filter((c) => isTankOrFrontlineClient(c))
+          .sort((a, b) => (earlyHolderMap.has(a.id) ? 0 : 1) - (earlyHolderMap.has(b.id) ? 0 : 1) || a.cost - b.cost || a.name.localeCompare(b.name));
+      }
+      const earlyCarries = earlyObjs
+        .filter((c) => isTrueCarryClient(c))
+        .sort((a, b) => (earlyHolderMap.has(a.id) ? 0 : 1) - (earlyHolderMap.has(b.id) ? 0 : 1) || a.cost - b.cost || a.name.localeCompare(b.name));
+
+      let finalTankSlam = null;
+      let finalCarrySlam = null;
+      for (const fcid of finalChamps) {
+        const fch = state.champById.get(fcid);
+        if (!fch) continue;
+        const nonEmbs = (finalCoreItems?.[fcid] || []).filter((iid) => !selectedEmbIds.has(iid) && state.itemById.has(iid));
+        if (!nonEmbs.length) continue;
+        if (!finalTankSlam && isTrueTankClient(fch)) finalTankSlam = nonEmbs[0];
+        if (!finalCarrySlam && isTrueCarryClient(fch)) finalCarrySlam = nonEmbs[0];
+      }
+      if (!finalTankSlam) finalTankSlam = SET19_TANK_FALLBACK_ITEMS.find((fid) => state.itemById.has(fid)) || null;
+      if (earlyTanks.length && finalTankSlam) {
+        const tidH = earlyTanks[0].id;
+        const cur = (earlyCoreItems[tidH] || []).slice();
+        if (cur.length < 3 && !cur.includes(finalTankSlam)) {
+          cur.push(finalTankSlam);
+          earlyCoreItems[tidH] = cur;
+        }
+      }
+      if (earlyCarries.length) {
+        const cidH = earlyCarries[0].id;
+        if (!finalCarrySlam) {
+          const rLow = String(earlyCarries[0].role || "").toLowerCase();
+          const cands = rLow.includes("magic") ? SET19_AP_FALLBACK_ITEMS : SET19_AD_FALLBACK_ITEMS;
+          finalCarrySlam = cands.find((fid) => state.itemById.has(fid)) || null;
+        }
+        if (finalCarrySlam) {
+          const cur = (earlyCoreItems[cidH] || []).slice();
+          if (cur.length < 3 && !cur.includes(finalCarrySlam)) {
+            cur.push(finalCarrySlam);
+            earlyCoreItems[cidH] = cur;
+          }
+        }
+      }
+
+      const earlyPos = autoPositionClient(chosen, new Set(Object.keys(earlyCoreItems)));
+      const totalGold = chosen.reduce((sum, cid) => sum + safeCost(state.champById.get(cid)?.cost || 1), 0);
+      const primaryEarlyIds = new Set(earlyHolderMap.keys());
+      if (earlyTanks.length) primaryEarlyIds.add(earlyTanks[0].id);
+      if (earlyCarries.length) primaryEarlyIds.add(earlyCarries[0].id);
+      const earlyStars = {};
+      for (const cid of chosen) {
+        const cost = safeCost(state.champById.get(cid)?.cost || 1);
+        earlyStars[cid] = cost === 1 ? 2 : cost === 2 ? (primaryEarlyIds.has(cid) ? 2 : 1) : 1;
+      }
+
+      const finalSlots = [];
+      for (const fh of finalHolders || []) {
+        (fh.emblem_ids || []).forEach((eid, idx) => {
+          finalSlots.push({ eid, cid: fh.champion_id, cname: fh.champion_name, ename: (fh.emblem_names && fh.emblem_names[idx]) || eid });
+        });
+      }
+      const usedSlots = new Set();
+      const transferPlan = [];
+      for (const eh of earlyHolders) {
+        (eh.emblem_ids || []).forEach((eid, idx) => {
+          const eName = (eh.emblem_names && eh.emblem_names[idx]) || eid;
+          let mIdx = finalSlots.findIndex((s, fi) => !usedSlots.has(fi) && s.eid === eid && s.cid === eh.champion_id);
+          if (mIdx === -1) mIdx = finalSlots.findIndex((s, fi) => !usedSlots.has(fi) && s.eid === eid);
+          if (mIdx !== -1) {
+            usedSlots.add(mIdx);
+            transferPlan.push({
+              early_champ: eh.champion_id,
+              early_name: eh.champion_name,
+              target_champ: finalSlots[mIdx].cid,
+              target_name: finalSlots[mIdx].cname,
+              emblem_id: eid,
+              emblem_name: eName,
+            });
+          } else {
+            transferPlan.push({
+              early_champ: eh.champion_id,
+              early_name: eh.champion_name,
+              target_champ: eh.champion_id,
+              target_name: eh.champion_name,
+              emblem_id: eid,
+              emblem_name: eName,
+            });
+          }
+        });
+      }
+
+      const tips = [];
+      const actEmbLabels = earlyTraits.filter((t) => emblemTids.has(t.id) && t.active_breakpoint != null).map((t) => `${t.active_breakpoint} ${t.name}`);
+      const actSecLabels = earlyTraits
+        .filter((t) => {
+          if (emblemTids.has(t.id) || t.active_breakpoint == null || t.style === 5) return false;
+          const bps = t.breakpoints || [];
+          return bps.length > 1 || (bps.length > 0 && Math.min(...bps) >= 2);
+        })
+        .map((t) => `${t.active_breakpoint} ${t.name}`);
+      const holderPairs = earlyHolders.slice(0, 2).map((eh) => `${eh.champion_name} (${(eh.emblem_names || []).slice(0, 2).join(", ")})`);
+      if (actEmbLabels.length) {
+        tips.push(`Gắn ${holderPairs.join(", ")} ở Cấp 5 kích ngay ${[...actEmbLabels, ...actSecLabels.slice(0, 2)].join(" + ")}, giữ máu mượt và ép chuỗi thắng Stage 2.`);
+      } else if (earlyHolders.length) {
+        const embTraitNames = Array.from(emblemTraitCounts.keys())
+          .map((tid) => (state.traitById.has(tid) ? traitDisplayName(state.traitById.get(tid)) : tid))
+          .join(", ");
+        const secTxt = actSecLabels.length ? ` kết hợp ${actSecLabels.slice(0, 2).join(" + ")}` : "";
+        tips.push(`Ở Cấp 5 chưa đủ tướng chạm mốc đầu của ${embTraitNames}; tạm cho ${holderPairs.join(", ")} cầm Ấn${secTxt} để def máu chờ lên cấp.`);
+      }
+      const frontNames = earlyTanks.slice(0, 2).map((c) => champDisplayName(c));
+      const backNames = earlyCarries.slice(0, 1).map((c) => champDisplayName(c));
+      const slamParts = [];
+      if (finalTankSlam && earlyTanks.length && state.itemById.has(finalTankSlam)) {
+        slamParts.push(`${itemDisplayName(state.itemById.get(finalTankSlam))} (${champDisplayName(earlyTanks[0])})`);
+      }
+      if (finalCarrySlam && earlyCarries.length && state.itemById.has(finalCarrySlam)) {
+        slamParts.push(`${itemDisplayName(state.itemById.get(finalCarrySlam))} (${champDisplayName(earlyCarries[0])})`);
+      }
+      if (frontNames.length || backNames.length) {
+        let posTxt = frontNames.length ? `Xếp ${frontNames.join(", ")} hàng trước` : "Giữ tuyến trước đủ chắc";
+        if (backNames.length) posTxt += `, ${backNames.join(", ")} góc sau`;
+        if (slamParts.length) posTxt += `; ưu tiên ghép sớm ${slamParts.join(", ")}`;
+        tips.push(`${posTxt}.`);
+      }
+      if (transferPlan.length) {
+        const trParts = transferPlan.slice(0, 2).map((tp) =>
+          tp.early_champ === tp.target_champ
+            ? `Giữ ${tp.emblem_name} trên ${tp.early_name}`
+            : `${tp.early_name} → ${tp.target_name} (${tp.emblem_name})`
+        );
+        tips.push(`Lộ trình chuyển Ấn lên Cấp ${finalLevel}: ${trParts.join(" · ")}.`);
+      } else if (earlyPlaced === 0) {
+        tips.push("Mọi tướng đầu game đều trùng tộc hệ của Ấn — giữ Ấn ở hàng chờ cho tới khi bắt được tướng cầm phù hợp.");
+      }
+
+      return {
+        stage: "2-5 · Cấp 5",
+        target_level: earlyLevel,
+        champions: chosen,
+        positioning: earlyPos,
+        core_items: earlyCoreItems,
+        traits: earlyTraits,
+        emblem_holders: earlyHolders,
+        star_levels: earlyStars,
+        transfer_plan: transferPlan,
+        total_gold_cost: totalGold,
+        tips: tips.slice(0, 3),
+      };
+    };
+
     const finalizeSynth = (id, name, strategyType, strategyLabel, champIds, boardLevel, extraReasons, playstyle) => {
       const uniqueIds = Array.from(new Set(champIds.filter((cid) => state.champById.has(cid))));
       if (!uniqueIds.length) return null;
@@ -16289,6 +16653,7 @@
         const cost = ch ? safeCost(ch.cost) : 1;
         starLevels[cid] = cost >= 5 ? ((coreItems[cid]?.length || 0) > 0 || boardLevel >= 9 ? 2 : 1) : 2;
       }
+      const earlyDef = buildEarlyDefense(uniqueIds, holders, coreItems, boardLevel, null);
       return {
         id,
         name,
@@ -16314,6 +16679,7 @@
         playstyle,
         is_synthesized: true,
         star_levels: starLevels,
+        early_defense: earlyDef,
       };
     };
 
@@ -17014,6 +17380,7 @@
         playstyle,
         is_synthesized: false,
         star_levels: recStarLevels,
+        early_defense: buildEarlyDefense(adapted, holders, mergedCore, effLvl, comp),
       });
     }
 
@@ -17151,6 +17518,7 @@
     state.selectedEmblems = [];
     state.emblemAdvice = null;
     state.expandedEmblemHexIds.clear();
+    state.emblemHexStageById.clear();
     syncEmblemRouteUrl();
     updateDocumentTitle();
     renderEmblemAdvisor();
@@ -17164,14 +17532,16 @@
       .filter(Boolean);
     state.selectedEmblems = ids;
     state.expandedEmblemHexIds.clear();
+    state.emblemHexStageById.clear();
     syncEmblemRouteUrl();
     updateDocumentTitle();
     refreshEmblemAdvice();
   }
 
-  function loadEmblemRecOntoBoard(recId) {
-    const rec = (state.emblemAdvice?.results || []).find((r) => r.id === recId);
+  function loadEmblemBoardVariantOntoBuilder(rec, stage = "final") {
     if (!rec) return;
+    const isEarly = stage === "early" && rec.early_defense && Array.isArray(rec.early_defense.champions) && rec.early_defense.champions.length;
+    const src = isEarly ? rec.early_defense : rec;
 
     state.board.fill(null);
     state.boardStars.clear();
@@ -17179,8 +17549,10 @@
     state.selectedHex = null;
     state.previewCompId = null;
 
-    const starMap = computeCompStarLevelsClient(rec, "final");
-    const posMap = rec.positioning || {};
+    const starMap = isEarly
+      ? src.star_levels || {}
+      : computeCompStarLevelsClient(rec, "final");
+    const posMap = src.positioning || {};
     const placedSet = new Set();
     for (const [cidRaw, hexRaw] of Object.entries(posMap)) {
       const ch = resolveChamp(cidRaw);
@@ -17188,24 +17560,24 @@
       const idx = Number(hexRaw);
       if (state.champById.has(cid) && Number.isInteger(idx) && idx >= 0 && idx < BOARD_SIZE && !state.board[idx]) {
         state.board[idx] = cid;
-        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, 2));
+        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, isEarly ? 1 : 2));
         placedSet.add(cid);
       }
     }
-    for (const cidRaw of rec.champions || []) {
+    for (const cidRaw of src.champions || []) {
       const ch = resolveChamp(cidRaw);
       const cid = ch ? ch.id : cidRaw;
       if (!cid || placedSet.has(cid) || !state.champById.has(cid)) continue;
       const slot = findOptimalEmptySlot(cid);
       if (slot !== -1) {
         state.board[slot] = cid;
-        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, 2));
+        state.boardStars.set(cid, resolveUnitStarFromMap(starMap, cidRaw, ch, isEarly ? 1 : 2));
         placedSet.add(cid);
       }
     }
 
     for (const cid of placedSet) {
-      const its = rec.core_items?.[cid] || [];
+      const its = src.core_items?.[cid] || [];
       if (its.length) state.builderBoardItems.set(cid, its.slice(0, 3));
     }
 
@@ -17213,21 +17585,39 @@
     for (const eid of state.selectedEmblems) {
       state.ownedItems.add(eid);
     }
-    state.level = Math.min(10, Math.max(3, Number(rec.target_level) || 8));
+    state.level = Math.min(10, Math.max(3, Number(src.target_level) || (isEarly ? 5 : 8)));
     if (dom.levelSelect) dom.levelSelect.value = String(state.level);
     renderOwnedPickers();
     onBoardChanged();
 
     navigateTo("/builder");
-    showSyncToast(`Đã lắp "${rec.name}" cùng ${state.selectedEmblems.length} Ấn và cấp sao từng tướng lên bàn cờ 4×7!`);
+    if (isEarly) {
+      showSyncToast(`Đã lắp khung Def Đầu Game Cấp ${state.level} của "${rec.name}" lên bàn cờ 4×7!`);
+    } else {
+      showSyncToast(`Đã lắp "${rec.name}" cùng ${state.selectedEmblems.length} Ấn và cấp sao từng tướng lên bàn cờ 4×7!`);
+    }
     if (window.innerWidth < 768) {
       switchMobileTab("panelBoard");
     }
   }
 
+  function loadEmblemRecOntoBoard(recId) {
+    const rec = (state.emblemAdvice?.results || []).find((r) => r.id === recId);
+    loadEmblemBoardVariantOntoBuilder(rec, "final");
+  }
+
+  function loadEmblemEarlyDefOntoBoard(recId) {
+    const rec = (state.emblemAdvice?.results || []).find((r) => r.id === recId);
+    loadEmblemBoardVariantOntoBuilder(rec, "early");
+  }
+
   function renderEmblemAdvisor() {
     if (!dom.emblemPickerGrid || !dom.emblemSelectedSlots || !dom.emblemResultsList) return;
 
+    const hexStageKey = Array.from(state.emblemHexStageById.entries())
+      .map(([k, v]) => `${k}:${v}`)
+      .join(",");
+    const hexOpenKey = Array.from(state.expandedEmblemHexIds.values()).join(",");
     const emblemKey = [
       _renderCache.catalogRev,
       state.selectedEmblems.join(","),
@@ -17237,6 +17627,8 @@
       state.emblemSearch,
       state.emblemAdviceLoading ? 1 : 0,
       state.showChampNames ? 1 : 0,
+      hexOpenKey,
+      hexStageKey,
     ].join("#");
     if (
       emblemKey === _renderCache.emblemAdvisorKey &&
@@ -17602,8 +17994,201 @@
             ? `<span class="panel-meta">Hạng TB ${formatNumber(rec.avg_placement, 2)} · Top 4 ${formatPercent(rec.top4_rate, 1)} · Win ${formatPercent(rec.win_rate, 1)}</span>`
             : `<span class="panel-meta">${escapeHtml(rec.playstyle)} · ${rec.board_size} tướng</span>`;
 
+        const earlyDef = rec.early_defense && Array.isArray(rec.early_defense.champions) && rec.early_defense.champions.length
+          ? rec.early_defense
+          : null;
         const isHexOpen = state.expandedEmblemHexIds.has(rec.id);
-        const hexHtml = isHexOpen ? renderStaticHexBoardHtml(rec, { starLevels: recStarMap }) : "";
+        const activeHexStage = earlyDef && state.emblemHexStageById.get(rec.id) === "early" ? "early" : "final";
+        let hexHtml = "";
+        if (isHexOpen) {
+          const stageBoardObj = activeHexStage === "early" && earlyDef
+            ? {
+                ...earlyDef,
+                name: `${rec.name} — Def Đầu Game`,
+                id: `${rec.id}-early`,
+                target_level: earlyDef.target_level || 5,
+              }
+            : rec;
+          const stageStarMap = activeHexStage === "early" && earlyDef
+            ? earlyDef.star_levels || {}
+            : recStarMap;
+          const stageTabsHtml = earlyDef
+            ? `
+              <div class="emblem-hex-stage-bar" role="tablist" aria-label="Chọn giai đoạn xếp bài cho ${escapeHtml(rec.name)}">
+                <button
+                  type="button"
+                  role="tab"
+                  class="emblem-hex-stage-btn ${activeHexStage === "early" ? "is-active" : ""}"
+                  aria-selected="${activeHexStage === "early" ? "true" : "false"}"
+                  data-emblem-hex-stage="early"
+                  data-emblem-hex-rec="${escapeHtml(rec.id)}"
+                >
+                  Def Đầu Game (Cấp ${escapeHtml(earlyDef.target_level || 5)})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="emblem-hex-stage-btn ${activeHexStage === "final" ? "is-active" : ""}"
+                  aria-selected="${activeHexStage === "final" ? "true" : "false"}"
+                  data-emblem-hex-stage="final"
+                  data-emblem-hex-rec="${escapeHtml(rec.id)}"
+                >
+                  Chốt Bài (Cấp ${escapeHtml(rec.target_level || rec.board_size || 8)})
+                </button>
+              </div>
+            `
+            : "";
+          hexHtml = `${stageTabsHtml}${renderStaticHexBoardHtml(stageBoardObj, { starLevels: stageStarMap })}`;
+        }
+
+        let earlyDefBoxHtml = "";
+        if (earlyDef) {
+          const earlyHolderMap = new Map((earlyDef.emblem_holders || []).map((h) => [h.champion_id, h]));
+          const earlySortedTraits = normalizeAndSortTraitSummaries(earlyDef.traits || [])
+            .filter((t) => t.active_breakpoint != null || t.style > 0)
+            .filter((t) => {
+              const bps = t.breakpoints || [];
+              const isUniqueOne = t.style === 5 && bps.length <= 1;
+              return !isUniqueOne || (rec.emblem_trait_progress || []).some((p) => p.trait_id === t.id);
+            })
+            .slice(0, 5);
+          const earlyTraitsHtml = earlySortedTraits
+            .map((t) => renderTraitChipHexHtml(t, { compact: true }))
+            .join("");
+
+          const earlySortedUnits = earlyDef.champions.slice().sort((a, b) => {
+            const ha = earlyHolderMap.has(a) ? 0 : 1;
+            const hb = earlyHolderMap.has(b) ? 0 : 1;
+            if (ha !== hb) return ha - hb;
+            const ta = isTrueTankClient(resolveChamp(a)) ? 0 : 1;
+            const tb = isTrueTankClient(resolveChamp(b)) ? 0 : 1;
+            if (ta !== tb) return ta - tb;
+            return (resolveChamp(a)?.cost || 1) - (resolveChamp(b)?.cost || 1);
+          });
+
+          const earlyStripHtml = earlySortedUnits
+            .map((cid) => {
+              const ch = resolveChamp(cid);
+              const resolvedId = ch?.id || cid;
+              const name = ch ? champDisplayName(ch) : cid;
+              const cIcons = getEntityIcons(ch, "champions", cid);
+              const holder = earlyHolderMap.get(cid);
+              const unitStar = resolveUnitStarFromMap(earlyDef.star_levels || {}, cid, ch, 1);
+              const items = (earlyDef.core_items?.[cid] || []).filter(
+                (iid) => !(holder?.emblem_ids || []).includes(iid)
+              );
+              const holderBadgeHtml = holder
+                ? `<span class="emblem-holder-badge" aria-label="Cầm sớm ${escapeHtml((holder.emblem_names || []).join(" + "))}">${(holder.emblem_ids || [])
+                    .map((eid) => {
+                      const eObj = infoById.get(eid) || resolveItem(eid);
+                      const canonEmbId = eObj?.id || eid;
+                      const eIcons = getEntityIcons(eObj, "items", eid);
+                      const eName = eObj ? eObj.name || itemDisplayName(eObj) : eid;
+                      return `<img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(eName)}" aria-label="${escapeHtml(eName)}" data-item-id="${escapeHtml(canonEmbId)}" width="14" height="14" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>`;
+                    })
+                    .join("")}</span>`
+                : "";
+              const slamItemsHtml = items.length
+                ? `<div class="ta-unit-items">${items
+                    .slice(0, 2)
+                    .map((iid) => {
+                      const it = resolveItem(iid);
+                      const canonItemId = it?.id || iid;
+                      const iIcons = getEntityIcons(it, "items", iid);
+                      const iName = it ? itemDisplayName(it) : iid;
+                      return `<img src="${escapeHtml(iIcons.src)}" alt="${escapeHtml(iName)}" aria-label="${escapeHtml(iName)}" data-item-id="${escapeHtml(canonItemId)}" width="14" height="14" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(iIcons)}>`;
+                    })
+                    .join("")}</div>`
+                : "";
+              return `
+                <div
+                  class="emblem-unit-tile emblem-early-unit ${holder ? "is-holder" : ""}"
+                  data-tooltip-champ="${escapeHtml(resolvedId)}"
+                  data-champ-id="${escapeHtml(resolvedId)}"
+                  tabindex="0"
+                  role="button"
+                  aria-label="Def đầu game: ${escapeHtml(name)} (${unitStar} sao, ${ch?.cost || 1} vàng) — nhấn xem chi tiết"
+                >
+                  ${renderPortraitStarBadgeHtml(unitStar)}
+                  ${holderBadgeHtml}
+                  <div class="ta-unit-avatar ${costClass(ch?.cost || 1)}">
+                    <img
+                      src="${escapeHtml(cIcons.src)}"
+                      alt="${escapeHtml(name)}"
+                      width="40"
+                      height="40"
+                      loading="lazy" decoding="async"
+                      draggable="false"
+                      ${onlineAttrs(cIcons)}
+                    >
+                  </div>
+                  ${slamItemsHtml}
+                  <span class="ta-unit-name">${escapeHtml(name)}</span>
+                </div>
+              `;
+            })
+            .join("");
+
+          const transferHtml = (earlyDef.transfer_plan || [])
+            .slice(0, 3)
+            .map((tp) => {
+              const eObj = infoById.get(tp.emblem_id) || resolveItem(tp.emblem_id);
+              const eIcons = getEntityIcons(eObj, "items", tp.emblem_id);
+              const isSame = tp.early_champ === tp.target_champ;
+              const txt = isSame
+                ? `Giữ trên ${tp.early_name}`
+                : `${tp.early_name} → ${tp.target_name}`;
+              return `
+                <span class="emblem-transfer-chip ${isSame ? "is-keep" : ""}" data-item-id="${escapeHtml(eObj?.id || tp.emblem_id)}" aria-label="${escapeHtml(tp.emblem_name)}: ${escapeHtml(txt)}">
+                  <img src="${escapeHtml(eIcons.src)}" alt="${escapeHtml(tp.emblem_name)}" width="14" height="14" loading="lazy" decoding="async" draggable="false" ${onlineAttrs(eIcons)}>
+                  <span>${escapeHtml(txt)}</span>
+                </span>
+              `;
+            })
+            .join("");
+
+          const earlyTipsHtml = (earlyDef.tips || [])
+            .map((tip) => `<li>${escapeHtml(tip)}</li>`)
+            .join("");
+
+          earlyDefBoxHtml = `
+            <div class="emblem-early-def-box" aria-label="Cách def đầu game với Ấn cho ${escapeHtml(rec.name)}">
+              <div class="emblem-early-head">
+                <div class="emblem-early-title-group">
+                  <span class="emblem-early-badge">Def Đầu Game</span>
+                  <span class="emblem-early-stage">${escapeHtml(earlyDef.stage || "2-5 · Cấp 5")}</span>
+                  <span class="emblem-early-cost">~${escapeHtml(earlyDef.total_gold_cost || 0)} vàng</span>
+                </div>
+                <div class="emblem-early-traits">${earlyTraitsHtml}</div>
+                <div class="emblem-early-actions">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-emblem-early-hex-toggle="${escapeHtml(rec.id)}"
+                    aria-label="Xem bàn cờ xếp bài def đầu game cho ${escapeHtml(rec.name)}"
+                  >
+                    ${isHexOpen && activeHexStage === "early" ? "Ẩn bàn Def" : "Bàn Def 4×7"}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-emblem-load-early="${escapeHtml(rec.id)}"
+                    aria-label="Lắp khung def đầu game cấp ${escapeHtml(earlyDef.target_level || 5)} lên bàn cờ"
+                  >
+                    Lắp Def Lv.${escapeHtml(earlyDef.target_level || 5)}
+                  </button>
+                </div>
+              </div>
+              <div class="emblem-early-grid">
+                <div class="emblem-early-strip" aria-label="5 tướng def đầu game cấp 5">${earlyStripHtml}</div>
+                <div class="emblem-early-guidance">
+                  ${transferHtml ? `<div class="emblem-early-transfer-row"><span class="emblem-transfer-label">Chuyển Ấn:</span>${transferHtml}</div>` : ""}
+                  <ul class="emblem-early-tips">${earlyTipsHtml}</ul>
+                </div>
+              </div>
+            </div>
+          `;
+        }
 
         return `
           <article class="emblem-rec-card ${isPrism ? "is-prismatic" : ""}">
@@ -17669,6 +18254,8 @@
                 <ul class="emblem-reasons-list">${reasonsHtml}</ul>
               </div>
             </div>
+
+            ${earlyDefBoxHtml}
 
             <div class="emblem-hex-collapse" ${isHexOpen ? "" : "hidden"}>
               ${hexHtml}
@@ -29901,8 +30488,41 @@
       if (hexBtn) {
         const rid = hexBtn.dataset.emblemHexToggle;
         if (state.expandedEmblemHexIds.has(rid)) state.expandedEmblemHexIds.delete(rid);
-        else state.expandedEmblemHexIds.add(rid);
+        else {
+          state.expandedEmblemHexIds.add(rid);
+          if (!state.emblemHexStageById.has(rid)) state.emblemHexStageById.set(rid, "final");
+        }
         renderEmblemAdvisor();
+        return;
+      }
+      const earlyHexBtn = e.target.closest("[data-emblem-early-hex-toggle]");
+      if (earlyHexBtn) {
+        const rid = earlyHexBtn.dataset.emblemEarlyHexToggle;
+        const curOpen = state.expandedEmblemHexIds.has(rid);
+        const curStage = state.emblemHexStageById.get(rid) || "final";
+        if (curOpen && curStage === "early") {
+          state.expandedEmblemHexIds.delete(rid);
+        } else {
+          state.expandedEmblemHexIds.add(rid);
+          state.emblemHexStageById.set(rid, "early");
+        }
+        renderEmblemAdvisor();
+        return;
+      }
+      const stageBtn = e.target.closest("[data-emblem-hex-stage]");
+      if (stageBtn) {
+        const rid = stageBtn.dataset.emblemHexRec;
+        const stg = stageBtn.dataset.emblemHexStage === "early" ? "early" : "final";
+        if (rid) {
+          state.expandedEmblemHexIds.add(rid);
+          state.emblemHexStageById.set(rid, stg);
+          renderEmblemAdvisor();
+        }
+        return;
+      }
+      const loadEarlyBtn = e.target.closest("[data-emblem-load-early]");
+      if (loadEarlyBtn) {
+        loadEmblemEarlyDefOntoBoard(loadEarlyBtn.dataset.emblemLoadEarly);
         return;
       }
       const loadBtn = e.target.closest("[data-emblem-load-board]");

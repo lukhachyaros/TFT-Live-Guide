@@ -3200,6 +3200,53 @@ class EmblemAdvisorTests(unittest.TestCase):
         self.assertNotIn(tier_gc, {"S+", "S", "A"}, f"0-tank board must be capped at B/C, got {tier_gc} ({score_gc})")
         self.assertLess(score_gc, 70.0)
 
+    def test_emblem_advisor_early_defense_all_emblems(self) -> None:
+        """Every synthesized and adapted meta emblem rec must include a legal, cheap Stage 2-5 early_defense plan."""
+        application = create_app()
+        with TestClient(application) as client:
+            champs = {c["id"]: c for c in client.get("/api/champions").json()}
+            emblems = client.get("/api/emblems").json()
+            emb_by_id = {e["id"]: e for e in emblems}
+            self.assertGreaterEqual(len(emblems), 20)
+
+            combos: list[list[str]] = [[e["id"]] for e in emblems] + [
+                ["DA_KDA19_Emblem", "DA_KDA19_Emblem"],
+                ["DA_Bodyguard19_Emblem", "DA_Arcanist19_Emblem"],
+                ["DA_Jazz19_Emblem", "DA_Renegade19_Emblem"],
+            ]
+            for emb_ids in combos:
+                resp = client.post(
+                    "/api/emblem-advisor",
+                    json={"emblems": emb_ids, "target_level": 8, "focus_mode": "optimal", "max_results": 4},
+                )
+                self.assertEqual(resp.status_code, 200, f"Failed for {emb_ids}: {resp.text}")
+                results = resp.json()["results"]
+                self.assertGreaterEqual(len(results), 1)
+                for rec in results:
+                    ed = rec.get("early_defense")
+                    self.assertIsNotNone(ed, f"Missing early_defense on {rec['id']} for {emb_ids}")
+                    self.assertEqual(ed["target_level"], 5)
+                    self.assertEqual(len(ed["champions"]), 5)
+                    self.assertEqual(len(set(ed["positioning"].values())), 5)
+                    self.assertTrue(ed["team_planner_code"].startswith("02"))
+                    self.assertGreaterEqual(len(ed["tips"]), 2)
+                    self.assertGreaterEqual(ed["total_gold_cost"], 5)
+                    self.assertLessEqual(ed["total_gold_cost"], 15)
+                    for cid in ed["champions"]:
+                        ch = champs[cid]
+                        self.assertLessEqual(ch["cost"], 3, f"Early def used high-cost unit {cid}")
+                        self.assertFalse(ch.get("is_unlockable"), f"Early def used unlockable unit {cid}")
+                    for slot in ed["positioning"].values():
+                        self.assertTrue(0 <= slot < 28)
+                    for holder in ed["emblem_holders"]:
+                        self.assertIn(holder["champion_id"], ed["champions"])
+                        for eid in holder["emblem_ids"]:
+                            tid = emb_by_id[eid]["trait_id"]
+                            self.assertNotIn(tid, champs[holder["champion_id"]]["traits"])
+                    for tp in ed["transfer_plan"]:
+                        self.assertIn(tp["early_champ"], ed["champions"])
+                        self.assertIn(tp["emblem_id"], emb_by_id)
+
 
 class TeamPlannerCodeTests(unittest.TestCase):
     """Verify official Riot Set 19 Team Planner v2 codes (02 + 10x3hex + TFTSet19)."""
