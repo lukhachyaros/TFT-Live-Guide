@@ -2656,7 +2656,7 @@ def _adapt_meta_comps_for_emblems(
                                     cut_ids.append(cut_cid)
                                     add_ids.append(add_cid)
                                     swap_notes.append(
-                                        f"Đổi {catalog.champions[cut_cid].name} → {catalog.champions[add_cid].name} + Ấn để bứt mốc {nxt} {tr.name_vi or tr.name}"
+                                        f"{catalog.champions[cut_cid].name} → {catalog.champions[add_cid].name} + Ấn ({nxt} {tr.name_vi or tr.name})"
                                     )
 
         # Ensure every emblem has enough non-native holders on board
@@ -2791,10 +2791,10 @@ def _adapt_meta_comps_for_emblems(
             strategy_label = "Mốc Kim Cương · Meta"
         elif any(p.is_max and p.upgraded for p in progress):
             strategy_type = "vertical"
-            strategy_label = "Bứt Mốc Tối Đa"
+            strategy_label = "Tối Đa"
         elif any(p.upgraded for p in progress):
             strategy_type = "meta_upgrade"
-            strategy_label = "Bứt Mốc Meta"
+            strategy_label = "Lên Mốc"
 
         fit_score, eff_tier = _score_emblem_recommendation(
             progress_list=progress,
@@ -2815,7 +2815,7 @@ def _adapt_meta_comps_for_emblems(
                 reasons.append(f"Mở khóa mốc tối thượng {prog.active_breakpoint} {prog.trait_name} trên nền bài meta {comp.tier}")
             elif prog.upgraded:
                 prev_txt = str(prog.base_breakpoint or prog.native_count)
-                reasons.append(f"Bứt mốc {prog.trait_name}: {prev_txt} → {prog.active_breakpoint} nhờ Ấn")
+                reasons.append(f"{prog.trait_name}: {prev_txt} → {prog.active_breakpoint} (Ấn)")
             elif prog.is_max:
                 reasons.append(f"Giữ vững mốc tối đa {prog.active_breakpoint} {prog.trait_name} với đội hình chất lượng cao hơn")
         reasons.extend(swap_notes)
@@ -4649,7 +4649,7 @@ def build_unlock_planner_response(
             )
             plan_notes = (
                 [
-                    "Ấn tộc/hệ không duy nhất bạn chọn giúp bứt mốc dễ dàng hơn và mở thêm nhiều nhánh sáng tạo khác meta."
+                    "Ấn bạn chọn giúp lên mốc nhanh hơn và mở thêm nhánh sáng tạo."
                 ]
                 if selected_emblems
                 else []

@@ -17166,7 +17166,7 @@
                   cutIds.push(cutCid);
                   addIds.push(addCid);
                   swapNotes.push(
-                    `Đổi ${champDisplayName(state.champById.get(cutCid))} → ${champDisplayName(state.champById.get(addCid))} + Ấn để bứt mốc ${nxt} ${traitDisplayName(tr)}`
+                    `${champDisplayName(state.champById.get(cutCid))} → ${champDisplayName(state.champById.get(addCid))} + Ấn (${nxt} ${traitDisplayName(tr)})`
                   );
                 }
               }
@@ -17293,10 +17293,10 @@
         strategyLabel = "Mốc Kim Cương · Meta";
       } else if (progress.some((p) => p.is_max && p.upgraded)) {
         strategyType = "vertical";
-        strategyLabel = "Bứt Mốc Tối Đa";
+        strategyLabel = "Tối Đa";
       } else if (progress.some((p) => p.upgraded)) {
         strategyType = "meta_upgrade";
-        strategyLabel = "Bứt Mốc Meta";
+        strategyLabel = "Lên Mốc";
       }
 
       const { fit_score, tier } = scoreEmblemRecClient(
@@ -17317,7 +17317,7 @@
         if (prog.is_prismatic) {
           reasons.push(`Mở khóa mốc tối thượng ${prog.active_breakpoint} ${prog.trait_name} trên nền bài meta ${comp.tier}`);
         } else if (prog.upgraded) {
-          reasons.push(`Bứt mốc ${prog.trait_name}: ${prog.base_breakpoint ?? prog.native_count} → ${prog.active_breakpoint} nhờ Ấn`);
+          reasons.push(`${prog.trait_name}: ${prog.base_breakpoint ?? prog.native_count} → ${prog.active_breakpoint} (Ấn)`);
         } else if (prog.is_max) {
           reasons.push(`Giữ vững mốc tối đa ${prog.active_breakpoint} ${prog.trait_name} với đội hình chất lượng cao hơn`);
         }
@@ -17850,7 +17850,7 @@
               canonTraitId
             );
             const chipCls = p.is_prismatic ? "is-prismatic" : p.is_max ? "is-max" : "";
-            const tag = p.is_prismatic ? "KIM CƯƠNG" : p.is_max ? "MAX" : p.upgraded ? "BỨT MỐC" : "";
+            const tag = p.is_prismatic ? "KIM CƯƠNG" : p.is_max ? "MAX" : "";
             const bpTxt = p.active_breakpoint != null ? `${p.active_breakpoint}/${p.max_breakpoint}` : `${p.total_count}`;
             return `
               <span
