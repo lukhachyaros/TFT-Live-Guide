@@ -1457,24 +1457,71 @@ async def _polish_summary_with_gemini(
         return None
 
 
-def _build_flex_pivot_branches(comps: list[Comp], catalog: StaticCatalog) -> list[dict[str, Any]]:
-    """Build 3 illustrated Patch 19.2 Flex Decision Branches (AP, AD, Emblem) with authentic icons."""
-    ap_comps: list[Comp] = []
-    ad_comps: list[Comp] = []
-
+def _build_flex_pivot_branches(
+    comps: list[Comp],
+    catalog: StaticCatalog,
+    *,
+    comp_freq: Counter[str] | None = None,
+    comp_perf: dict[str, list[int]] | None = None,
+    champ_perf: dict[str, list[int]] | None = None,
+    trait_freq: Counter[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build 3 personalized Flex Decision Branches (AP, AD, Emblem) from the player's own matches."""
     sorted_comps = sorted(comps, key=lambda c: (0 if c.tier in {"S+", "S"} else 1, c.avg_placement))
-    for comp in sorted_comps:
+    c_freq = comp_freq or Counter()
+    c_perf = comp_perf or {}
+    ch_perf = champ_perf or {}
+    top_traits = {tid for tid, _ in (trait_freq or Counter()).most_common(4)}
+    top_trait_id = (trait_freq.most_common(1)[0][0] if trait_freq else "")
+
+    def _role_matches(comp: Comp, mode: str) -> bool:
         core_roles = [
             (catalog.champions[cid].role or "").lower()
             for cid in comp.core_items
             if cid in catalog.champions
         ]
-        if any("magic" in r or "caster" in r for r in core_roles) and len(ap_comps) < 2:
-            ap_comps.append(comp)
-        elif any("attack" in r or "marksman" in r or "fighter" in r for r in core_roles) and len(ad_comps) < 2:
-            ad_comps.append(comp)
-        if len(ap_comps) >= 2 and len(ad_comps) >= 2:
-            break
+        if mode == "ap":
+            return any("magic" in r or "caster" in r for r in core_roles)
+        if mode == "ad":
+            return any("attack" in r or "marksman" in r or "fighter" in r for r in core_roles)
+        return True
+
+    def _score_comp(comp: Comp, mode: str) -> float:
+        if mode != "emblem" and not _role_matches(comp, mode):
+            return -999.0
+        pl = c_perf.get(comp.id, [])
+        p_games = len(pl) or c_freq.get(comp.id, 0)
+        p_avg = (sum(pl) / len(pl)) if pl else 0.0
+        champ_overlap = sum(1 for cid in comp.champions if cid in ch_perf)
+        trait_overlap = sum(1 for t in comp.traits if t.active_breakpoint is not None and t.id in top_traits)
+        meta_score = (5.0 - float(comp.avg_placement or 4.5)) * 12.0
+        player_bonus = (min(28.0, p_games * 7.0) + (4.5 - p_avg) * 14.0) if (pl and p_games > 0) else 0.0
+        tier_bonus = 8.0 if comp.tier == "S+" else (5.0 if comp.tier == "S" else 0.0)
+        return meta_score + player_bonus + champ_overlap * 4.0 + trait_overlap * 8.0 + tier_bonus
+
+    def _pick(mode: str, exclude: set[str]) -> Comp | None:
+        best: Comp | None = None
+        best_score = -999.0
+        for comp in sorted_comps:
+            if comp.id in exclude:
+                continue
+            sc = _score_comp(comp, mode)
+            if sc > best_score:
+                best_score = sc
+                best = comp
+        return best or next((c for c in sorted_comps if c.id not in exclude), None)
+
+    def _concise_line(comp: Comp | None, fallback: str) -> str:
+        if not comp:
+            return fallback
+        pl = c_perf.get(comp.id, [])
+        if pl:
+            avg = sum(pl) / len(pl)
+            return f"Bạn: {len(pl)} trận · Hạng TB {avg:.2f} (Meta {comp.avg_placement:.2f})."
+        overlap = sum(1 for cid in comp.champions if cid in ch_perf)
+        if overlap >= 2:
+            return f"Khớp {overlap} tướng quen · Meta TB {comp.avg_placement:.2f}."
+        return fallback
 
     def _comp_card_mini(comp: Comp) -> dict[str, Any]:
         top_units = []
@@ -1514,58 +1561,104 @@ def _build_flex_pivot_branches(comps: list[Comp], catalog: StaticCatalog) -> lis
                 )
         return out
 
+    used: set[str] = set()
+    ap_primary = _pick("ap", used)
+    if ap_primary:
+        used.add(ap_primary.id)
+    ad_primary = _pick("ad", used)
+    if ad_primary:
+        used.add(ad_primary.id)
+    emb_comp = _pick("emblem", used)
+
     branches: list[dict[str, Any]] = []
-    if ap_comps:
-        ap_primary = ap_comps[0]
+    if ap_primary:
         ap_mini = _comp_card_mini(ap_primary)
         branches.append(
             {
                 "key": "ap",
-                "title": "Nhánh Flex Phép (AP Opener)",
-                "trigger_label": "Mở mảnh Nước Mắt / Gậy Quá Khổ → ghép sớm Bùa Xanh, Găng Bảo Thạch hoặc Quỷ Thư Morello cho tướng giữ đồ 2★",
+                "title": "Hướng Phép (AP)",
+                "trigger_label": "Nước Mắt / Gậy Quá Khổ",
                 "opener_items": _resolve_item_icons(["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"]),
                 "target_comp_id": ap_mini["id"],
                 "target_comp_name": ap_mini["name"],
                 "target_comp_tier": ap_mini["tier"],
                 "target_units": ap_mini["units"],
-                "how_to_pivot": "Tới vòng 4-1 / 4-2: scout lobby, nhà nào tranh bài 1 thì xoay thẳng sang bài phép khác dùng chung đúng bộ đồ AP!",
+                "how_to_pivot": _concise_line(ap_primary, "Slam Bùa Xanh / Quỷ Thư sớm, chốt ở Lv.8."),
                 "route_link": "",
             }
         )
-    if ad_comps:
-        ad_primary = ad_comps[0]
+    if ad_primary:
         ad_mini = _comp_card_mini(ad_primary)
         branches.append(
             {
                 "key": "ad",
-                "title": "Nhánh Flex Vật Lý / Đấu Sĩ (AD Opener)",
-                "trigger_label": "Mở mảnh Kiếm BF / Cung Gỗ → ghép sớm Cuồng Đao, Vô Cực hoặc Cung Xanh giữ chuỗi",
+                "title": "Hướng Vật Lý (AD)",
+                "trigger_label": "Cung / Kiếm BF / Găng",
                 "opener_items": _resolve_item_icons(["DA_GuinsoosRageblade", "DA_InfinityEdge", "DA_LastWhisper"]),
                 "target_comp_id": ad_mini["id"],
                 "target_comp_name": ad_mini["name"],
                 "target_comp_tier": ad_mini["tier"],
                 "target_units": ad_mini["units"],
-                "how_to_pivot": "Linh hoạt chốt Xạ thủ tuyến sau hoặc Đấu sĩ tuyến trước tùy tướng 4 vàng ra trước khi xả vàng ở 4-2.",
+                "how_to_pivot": _concise_line(ad_primary, "Slam Vô Cực / Cung Xanh sớm, chốt chủ lực AD trống."),
                 "route_link": "",
             }
         )
-    emb_comp = next((c for c in sorted_comps if c.tier in ("S+", "S")), sorted_comps[0] if sorted_comps else None)
+
+    top_tr = catalog.traits.get(top_trait_id) if top_trait_id else None
+    top_trait_name = (top_tr.name_vi or top_tr.name) if top_tr else ""
+    emb_item_ref = f"{top_trait_id}_Emblem" if top_trait_id and catalog.resolve_item(f"{top_trait_id}_Emblem") else "DA_KDA19_Emblem"
     emb_mini = _comp_card_mini(emb_comp) if emb_comp else {"id": "", "name": "Đội hình Thuần Hệ", "tier": "S", "units": []}
     branches.append(
         {
             "key": "emblem",
-            "title": "Nhánh Đánh Sâu Khi Có Ấn (Không Cần Flex)",
-            "trigger_label": "Nhận Ấn Tộc/Hệ từ Lõi, Xẻng hoặc Chảo Vàng (không giới hạn số lượng)",
-            "opener_items": _resolve_item_icons(["DA_Component_Spatula", "DA_Component_FryingPan", "DA_KDA19_Emblem"]),
+            "title": f"Hướng Ấn ({top_trait_name})" if top_trait_name else "Hướng Ấn Tộc/Hệ",
+            "trigger_label": f"Nhặt Ấn {top_trait_name} / Xẻng / Chảo" if top_trait_name else "Nhặt Ấn từ Lõi / Xẻng / Chảo",
+            "opener_items": _resolve_item_icons(["DA_Component_Spatula", "DA_Component_FryingPan", emb_item_ref]),
             "target_comp_id": emb_mini["id"],
             "target_comp_name": emb_mini["name"],
             "target_comp_tier": emb_mini["tier"],
             "target_units": emb_mini["units"],
-            "how_to_pivot": "Đừng cố flex dàn trải nhiều hệ lẻ — hãy đánh thẳng mốc tối đa (6/7/10) và cắt tướng 1 vàng thay bằng tướng 4–5 vàng cầm Ấn!",
+            "how_to_pivot": _concise_line(emb_comp, "Có Ấn sớm thì đánh thẳng mốc cao trong mục Ấn Hệ."),
             "route_link": "/emblems",
         }
     )
     return branches
+
+
+def _build_personalized_level_timeline(
+    avg_level: float,
+    avg_eliminated_round: str,
+    avg_star_level: float,
+    is_fresh: bool = False,
+) -> list[dict[str, Any]]:
+    """Return a concise 4-step level tempo tailored to the player's actual avg level & stars."""
+    if is_fresh or avg_level <= 0:
+        return [
+            {"stage": "2-1", "target_lvl": 4, "note": "Giữ máu, ghép 1 đồ sớm"},
+            {"stage": "3-2", "target_lvl": 6, "note": "Ổn định Tank 2★, tích 50g"},
+            {"stage": "4-2", "target_lvl": 8, "note": "Roll Carry 4g 2★ + Tank"},
+            {"stage": "5-1+", "target_lvl": 9, "note": "Kẹp 5g chốt mốc cuối"},
+        ]
+    if avg_level <= 7.5 and avg_star_level >= 2.2:
+        return [
+            {"stage": "2-1", "target_lvl": 4, "note": "Giữ lõi tướng Reroll, tích vàng"},
+            {"stage": "3-2", "target_lvl": 6, "note": "Slow-roll trên 50g tìm chủ lực 3★"},
+            {"stage": "4-2", "target_lvl": 7, "note": f"Hoàn tất 3★ (Cấp TB: {avg_level:.1f})"},
+            {"stage": "5-1+", "target_lvl": 8, "note": f"Kẹp hệ cuối (Dừng TB: {avg_eliminated_round})"},
+        ]
+    if avg_level >= 8.4:
+        return [
+            {"stage": "2-1", "target_lvl": 4, "note": "Đánh chuỗi giữ vàng lên cấp nhanh"},
+            {"stage": "3-2", "target_lvl": 6, "note": "Chỉ roll khi máu dưới 65"},
+            {"stage": "4-2", "target_lvl": 8, "note": "Ổn định khung 2★ rồi giữ vàng"},
+            {"stage": "5-1+", "target_lvl": 9, "note": f"Sở trường Lv.9 (TB: {avg_level:.1f} · {avg_eliminated_round})"},
+        ]
+    return [
+        {"stage": "2-1", "target_lvl": 4, "note": "Ghép 1 đồ sớm giữ máu"},
+        {"stage": "3-2", "target_lvl": 6, "note": "Kẹp Tank 2★, giữ 50 vàng"},
+        {"stage": "4-2", "target_lvl": 8, "note": f"Chốt khung Lv.8 (TB: {avg_level:.1f})"},
+        {"stage": "5-1+", "target_lvl": 9, "note": f"Lên Lv.9 nếu máu khỏe ({avg_eliminated_round})"},
+    ]
 
 
 def _extract_emblem_trait_counts(units: list[MatchUnit], catalog: StaticCatalog) -> Counter[str]:
@@ -2083,12 +2176,7 @@ async def build_player_analysis(
             "top_comps": [],
             "top_carry_bis": None,
             "pivot_branches": pivot_branches,
-            "level_timeline": [
-                {"stage": "2-1", "target_lvl": 4, "note": "Lên Lv.4 giữ chuỗi thắng, ghép 1 đồ đa dụng sớm"},
-                {"stage": "3-2", "target_lvl": 6, "note": "Lên Lv.6 ổn định hàng thủ 2★, giữ mốc 50 vàng"},
-                {"stage": "4-2", "target_lvl": 8, "note": "Xả vàng chốt khung Carry 4 vàng 2★ + Tank chính"},
-                {"stage": "5-1+", "target_lvl": 9, "note": "Lên Lv.9 kẹp tướng 5 vàng / hoàn thiện mốc cuối"},
-            ],
+            "level_timeline": _build_personalized_level_timeline(0.0, "—", 0.0, is_fresh=True),
             "best_match": None,
             "worst_match": None,
             "kb_insights": kb_insights,
@@ -2425,13 +2513,15 @@ async def build_player_analysis(
             "contested_rate": contested_rate,
             "top_comps": top_comps_detail,
             "top_carry_bis": top_carry_bis,
-            "pivot_branches": pivot_branches,
-            "level_timeline": [
-                {"stage": "2-1", "target_lvl": 4, "note": "Lên Lv.4 giữ máu & ghép sớm 1 đồ đa dụng"},
-                {"stage": "3-2", "target_lvl": 6, "note": "Lv.6 ổn định cặp Tank 2★, tích mốc 50 vàng"},
-                {"stage": "4-2", "target_lvl": 8, "note": f"Chốt khung Lv.8 (Cấp TB bạn: Lv.{avg_level:.2f} · Đội {avg_team_cost:.0f}g)"},
-                {"stage": "5-1+", "target_lvl": 9, "note": f"Lên Lv.9 kẹp 5 vàng (Bạn trụ TB tới vòng {avg_eliminated_round})"},
-            ],
+            "pivot_branches": _build_flex_pivot_branches(
+                comps,
+                catalog,
+                comp_freq=comp_freq,
+                comp_perf=comp_placements,
+                champ_perf=champ_perf,
+                trait_freq=trait_freq,
+            ),
+            "level_timeline": _build_personalized_level_timeline(avg_level, avg_eliminated_round, avg_star_level),
             "best_match": (
                 {
                     "placement": best_m.placement,
@@ -2557,16 +2647,19 @@ async def build_player_analysis(
                 )
             )
 
-        # Inject up to 2-3 real match-detected Set 19 Knowledge Base coaching tips
+        # Only inject unlock/positioning KB tips not already shown in the Item Audit card above
         kb_tips = build_kb_coaching_tips(
             kb_insights=kb_insights,
             played_champ_ids=set(champ_perf.keys()),
             played_trait_ids=set(trait_perf.keys()),
             comp_names=[c["name"] for c in top_comps_detail],
-            max_tips=3,
+            max_tips=2,
         )
         existing_titles = {t.title for t in tips}
         for kt in kb_tips:
+            title_low = (kt.title or "").lower()
+            if any(k in title_low for k in ("bậc c", "giảm hồi máu", "cuồng đao / bùa đỏ", "shojin / nanh nashor")):
+                continue
             if kt.title not in existing_titles:
                 tips.append(kt)
                 existing_titles.add(kt.title)

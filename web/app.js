@@ -24281,10 +24281,19 @@
     );
   }
 
-  function buildFlexPivotBranchesClient() {
+  function buildFlexPivotBranchesClient(playerCtx = null) {
     const comps = (state.baseComps || []).slice().sort((a, b) => (a.avg_placement || 4.8) - (b.avg_placement || 4.8));
     const apHints = ["shojin", "bluebuff", "jeweled", "rabadon", "morello", "archangel", "nashor", "voidstaff"];
     const adHints = ["infinity", "lastwhisper", "guinsoo", "deathblade", "giant", "bloodthirster", "kraken", "redbuff", "runaan"];
+
+    const compPlacements = playerCtx?.compPlacements instanceof Map ? playerCtx.compPlacements : new Map();
+    const playedChamps = playerCtx?.champPerf instanceof Map ? playerCtx.champPerf : new Map();
+    const playedTraits = playerCtx?.traitPerf instanceof Map ? playerCtx.traitPerf : new Map();
+    const topTraits = Array.from(playedTraits.entries())
+      .sort((a, b) => b[1].length - a[1].length)
+      .slice(0, 4)
+      .map(([tid]) => tid);
+    const topTraitSet = new Set(topTraits);
 
     function scoreBranch(comp, hints) {
       let hits = 0;
@@ -24297,9 +24306,64 @@
       return hits;
     }
 
-    const apComp = comps.find((c) => scoreBranch(c, apHints) >= 2) || comps[0] || null;
-    const adComp = comps.find((c) => c !== apComp && scoreBranch(c, adHints) >= 2) || comps[1] || comps[0] || null;
-    const embComp = comps.find((c) => c !== apComp && c !== adComp && (c.tier === "S+" || c.tier === "S")) || comps[2] || comps[0] || null;
+    function scoreForPlayer(comp, hints, mode) {
+      const itemHits = scoreBranch(comp, hints);
+      if (mode !== "emblem" && itemHits < 2) return -999;
+      const pl = compPlacements.get(comp.id) || [];
+      const pGames = pl.length;
+      const pAvg = pGames ? pl.reduce((s, x) => s + x, 0) / pGames : 0;
+      let champOverlap = 0;
+      for (const cid of comp.champions || []) {
+        if (playedChamps.has(cid)) champOverlap += 1;
+      }
+      let traitOverlap = 0;
+      for (const t of comp.traits || []) {
+        if (t?.active_breakpoint != null && topTraitSet.has(t.id)) traitOverlap += 1;
+      }
+      const metaScore = (5.0 - (Number(comp.avg_placement) || 4.5)) * 12;
+      const playerBonus = pGames > 0 ? Math.min(28, pGames * 7) + (4.5 - pAvg) * 14 : 0;
+      const overlapBonus = champOverlap * 4 + traitOverlap * 8;
+      const tierBonus = comp.tier === "S+" ? 8 : comp.tier === "S" ? 5 : 0;
+      return metaScore + playerBonus + overlapBonus + tierBonus + itemHits * 1.5;
+    }
+
+    function pickBest(hints, mode, exclude) {
+      let best = null;
+      let bestScore = -999;
+      for (const c of comps) {
+        if (exclude.has(c)) continue;
+        const sc = scoreForPlayer(c, hints, mode);
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = c;
+        }
+      }
+      return best || comps.find((c) => !exclude.has(c)) || comps[0] || null;
+    }
+
+    const used = new Set();
+    const apComp = pickBest(apHints, "ap", used);
+    if (apComp) used.add(apComp);
+    const adComp = pickBest(adHints, "ad", used);
+    if (adComp) used.add(adComp);
+    const embComp = pickBest([], "emblem", used);
+
+    function concisePivotLine(targetComp, fallbackLine) {
+      if (!targetComp) return fallbackLine;
+      const pl = compPlacements.get(targetComp.id) || [];
+      if (pl.length > 0) {
+        const avg = (pl.reduce((s, x) => s + x, 0) / pl.length).toFixed(2);
+        return `Bạn: ${pl.length} trận · Hạng TB ${avg} (Meta ${formatNumber(targetComp.avg_placement, 2)}).`;
+      }
+      const overlap = (targetComp.champions || []).filter((cid) => playedChamps.has(cid)).length;
+      if (overlap >= 2) {
+        return `Khớp ${overlap} tướng quen · Meta TB ${formatNumber(targetComp.avg_placement, 2)}.`;
+      }
+      return fallbackLine;
+    }
+
+    const topTraitObj = topTraits.length ? resolveTrait(topTraits[0]) : null;
+    const topTraitName = topTraitObj ? traitDisplayName(topTraitObj) : "";
 
     function packBranch(key, title, triggerLabel, openerIds, targetComp, howToPivot, routeLink = "") {
       const openerItems = openerIds.map((id) => {
@@ -24337,32 +24401,69 @@
       };
     }
 
+    const embTrigger = topTraitName ? `Nhặt Ấn ${topTraitName} / Xẻng / Chảo` : "Nhặt Ấn từ Lõi / Xẻng / Chảo";
+    const embOpenerId = topTraitObj ? `${topTraitObj.id}_Emblem` : "DA_KDA19_Emblem";
+    const resolvedEmbId = resolveItem(embOpenerId) ? embOpenerId : "DA_KDA19_Emblem";
+
     return [
       packBranch(
         "ap",
-        "Nhánh Phép Thuật (AP Opener)",
-        "Mở đầu ra Nước Mắt / Gậy Quá Khổ / Đai Máu",
+        "Hướng Phép (AP)",
+        "Nước Mắt / Gậy Quá Khổ",
         ["DA_BlueBuff", "DA_JeweledGauntlet", "DA_Morellonomicon"],
         apComp,
-        "Ghép sớm Bùa Xanh, Quỷ Thư Morello hoặc Găng Bảo Thạch (nhóm S-tier Mùa 19) cho tướng phép 2★ giữ đồ ở Stage 2–3, tích 50 vàng lên cấp 8 vòng 4-2 rồi xoay sang chủ lực chính."
+        concisePivotLine(apComp, "Slam Bùa Xanh / Quỷ Thư sớm, chốt ở Lv.8.")
       ),
       packBranch(
         "ad",
-        "Nhánh Vật Lý / Tốc Đánh (AD Opener)",
-        "Mở đầu ra Cung / Kiếm BF / Găng Đấu Tập",
+        "Hướng Vật Lý (AD)",
+        "Cung / Kiếm BF / Găng",
         ["DA_GuinsoosRageblade", "DA_InfinityEdge", "DA_LastWhisper"],
         adComp,
-        "Ghép sớm Cuồng Đao hoặc Vô Cực cho xạ thủ/đấu sĩ 2★ giữ máu. Nếu bị tranh bài ở vòng 4-1, xoay ngay sang chủ lực AD 4–5 vàng còn trống."
+        concisePivotLine(adComp, "Slam Vô Cực / Cung Xanh sớm, chốt chủ lực AD trống.")
       ),
       packBranch(
         "emblem",
-        "Nhánh Có Ấn Tộc/Hệ (Thuần Hệ)",
-        "Nhặt Ấn từ Lõi hoặc Xẻng / Chảo Vàng",
-        ["DA_Component_Spatula", "DA_Component_FryingPan", "DA_KDA19_Emblem"],
+        topTraitName ? `Hướng Ấn (${topTraitName})` : "Hướng Ấn Tộc/Hệ",
+        embTrigger,
+        ["DA_Component_Spatula", "DA_Component_FryingPan", resolvedEmbId],
         embComp,
-        "Khi có Ấn mạnh ở 2-1 hoặc 3-2, không cần ép flex nhiều hệ — ưu tiên đánh thẳng mốc cao thuần tộc/hệ tối ưu nhất trong mục Ấn Tộc/Hệ.",
+        concisePivotLine(embComp, "Có Ấn sớm thì đánh thẳng mốc cao trong mục Ấn Hệ."),
         "/emblems"
       ),
+    ];
+  }
+
+  function buildPersonalizedLevelTimelineClient(avgLevel, avgElimRound, avgStarLevel, isFresh) {
+    if (isFresh || !avgLevel) {
+      return [
+        { stage: "2-1", target_lvl: 4, note: "Giữ máu, ghép 1 đồ sớm" },
+        { stage: "3-2", target_lvl: 6, note: "Ổn định Tank 2★, tích 50g" },
+        { stage: "4-2", target_lvl: 8, note: "Roll Carry 4g 2★ + Tank" },
+        { stage: "5-1+", target_lvl: 9, note: "Kẹp 5g chốt mốc cuối" },
+      ];
+    }
+    if (avgLevel <= 7.5 && avgStarLevel >= 2.2) {
+      return [
+        { stage: "2-1", target_lvl: 4, note: "Giữ lõi tướng Reroll, tích vàng" },
+        { stage: "3-2", target_lvl: 6, note: "Slow-roll trên 50g tìm chủ lực 3★" },
+        { stage: "4-2", target_lvl: 7, note: `Hoàn tất 3★ (Cấp TB: ${formatNumber(avgLevel, 1)})` },
+        { stage: "5-1+", target_lvl: 8, note: `Kẹp hệ cuối (Dừng TB: ${avgElimRound})` },
+      ];
+    }
+    if (avgLevel >= 8.4) {
+      return [
+        { stage: "2-1", target_lvl: 4, note: "Đánh chuỗi giữ vàng lên cấp nhanh" },
+        { stage: "3-2", target_lvl: 6, note: "Chỉ roll khi máu dưới 65" },
+        { stage: "4-2", target_lvl: 8, note: "Ổn định khung 2★ rồi giữ vàng" },
+        { stage: "5-1+", target_lvl: 9, note: `Sở trường Lv.9 (TB: ${formatNumber(avgLevel, 1)} · ${avgElimRound})` },
+      ];
+    }
+    return [
+      { stage: "2-1", target_lvl: 4, note: "Ghép 1 đồ sớm giữ máu" },
+      { stage: "3-2", target_lvl: 6, note: "Kẹp Tank 2★, giữ 50 vàng" },
+      { stage: "4-2", target_lvl: 8, note: `Chốt khung Lv.8 (TB: ${formatNumber(avgLevel, 1)})` },
+      { stage: "5-1+", target_lvl: 9, note: `Lên Lv.9 nếu máu khỏe (${avgElimRound})` },
     ];
   }
 
@@ -25031,28 +25132,6 @@
             advice: archetypeSummary,
           },
         ];
-
-    if (kbInsights && kbInsights.item_audit) {
-      const kbAlerts = [
-        ...(kbInsights.item_audit.warnings || []).map((w) => ({
-          severity: "warning",
-          category: "Cẩm Nang Mùa 19",
-          title: typeof w === "string" ? "Cảnh báo trang bị Meta Mùa 19" : w.title || "Cảnh báo Meta Mùa 19",
-          metric: `S/A/B/C: ${kbInsights.item_audit.s_tier_count}/${kbInsights.item_audit.a_tier_count}/${kbInsights.item_audit.b_tier_count}/${kbInsights.item_audit.c_tier_count}`,
-          advice: typeof w === "string" ? w : w.detail || w.title || "",
-        })),
-        ...(kbInsights.item_audit.highlights || []).map((h) => ({
-          severity: "strength",
-          category: "Cẩm Nang Mùa 19",
-          title: typeof h === "string" ? "Điểm sáng Meta Mùa 19" : h.title || "Điểm sáng Meta Mùa 19",
-          metric: `Giảm hồi máu ${kbInsights.item_audit.anti_heal_games}/${kbInsights.item_audit.total_games} trận`,
-          advice: typeof h === "string" ? h : h.detail || h.title || "",
-        })),
-      ];
-      for (const extraTip of kbAlerts.slice(0, 2)) {
-        tips.push(extraTip);
-      }
-    }
 
     const topTier = ranks[0]?.tier || null;
     return {
@@ -25916,22 +25995,44 @@
       `;
     }
 
+    const bestTakeaway = (() => {
+      const bm = flex.best_match;
+      const wm = flex.worst_match;
+      if (!bm) return "";
+      const parts = [`Lv.${bm.level}`, `${bm.team_cost || 0}g`];
+      if (wm) {
+        const dl = (Number(bm.level) || 0) - (Number(wm.level) || 0);
+        const dc = (Number(bm.team_cost) || 0) - (Number(wm.team_cost) || 0);
+        if (dl > 0) parts.push(`+${dl} cấp so với trận thua`);
+        if (dc >= 8) parts.push(`+${dc}g đội hình`);
+      }
+      const stars2 = (bm.units || []).filter((u) => Number(u.star) >= 2).length;
+      if (stars2 > 0) parts.push(`${stars2} tướng 2★+`);
+      return `Chốt bài gọn: ${parts.join(" · ")}.`;
+    })();
+
+    const worstTakeaway = (() => {
+      const bm = flex.best_match;
+      const wm = flex.worst_match;
+      if (!wm) return "";
+      const issues = [];
+      const stars1 = (wm.units || []).filter((u) => Number(u.star) <= 1).length;
+      if ((Number(wm.level) || 0) <= 7) issues.push(`dừng sớm ở Lv.${wm.level}`);
+      if (stars1 >= 4) issues.push(`còn ${stars1} tướng 1★`);
+      if (bm && (Number(bm.team_cost) || 0) - (Number(wm.team_cost) || 0) >= 12) {
+        issues.push(`thấp hơn trận thắng ${(Number(bm.team_cost) || 0) - (Number(wm.team_cost) || 0)}g`);
+      }
+      return issues.length
+        ? `Điểm nghẽn: ${issues.join(", ")} — cần roll ổn định sớm hơn.`
+        : `Dừng ở vòng ${wm.round_label || "—"} (Lv.${wm.level}) — cân nhắc xoay bài sớm khi bị tranh.`;
+    })();
+
     const bestWorstHtml =
       flex.best_match || flex.worst_match
         ? `
           <div class="ai-diag-grid">
-            ${renderMiniMatchBox(
-              flex.best_match,
-              "Trận đánh mẫu mực nhất",
-              "is-best",
-              "Đội hình hoàn chỉnh, giá trị vàng cao và sống sót sâu tới Stage cuối — hãy lặp lại nhịp kinh tế & cách chọn khung bài này."
-            )}
-            ${renderMiniMatchBox(
-              flex.worst_match,
-              "Trận cần rút kinh nghiệm",
-              "is-worst",
-              "Bị hụt máu sớm hoặc chưa kịp nâng 2★ hàng Tank/Carry trước Stage 4 — cần roll ổn định sớm hơn ở 3-2 hoặc xoay bài ít bị tranh."
-            )}
+            ${renderMiniMatchBox(flex.best_match, "Trận tốt nhất", "is-best", bestTakeaway)}
+            ${renderMiniMatchBox(flex.worst_match, "Trận thua sâu", "is-worst", worstTakeaway)}
           </div>
         `
         : "";
@@ -25942,10 +26043,9 @@
       <div class="ai-playbook-header">
         <div>
           <h3 class="coach-card-title">
-            <span>Giáo Án AI Coaching &amp; Minh Hoạ Cách Chơi / Xoay Bài (Flex)</span>
+            <span>Phân Tích &amp; Hướng Chơi Cá Nhân Hoá</span>
             <span class="panel-meta">${escapeHtml(p.coach_method || "AI Coach 5 Trục")}</span>
           </h3>
-          <p class="ai-playbook-intro">Giải thích điểm Radar 5 trục, phổ lối chơi Flex, kiểm định đồ Mùa 19 và hướng xoay bài.</p>
         </div>
       </div>
 
@@ -25957,7 +26057,7 @@
       <div class="ai-block ai-flex-bis-grid">
         <div class="ai-flex-spectrum-card">
           <div class="ai-flex-head">
-            <h4 class="ai-sub-title">Bản Đồ Lối Chơi Flex của bạn</h4>
+            <h4 class="ai-sub-title">Lối Chơi Flex của bạn</h4>
             <span class="player-tag-pill">${escapeHtml(flex.archetype_label || p.playstyle_tag)}</span>
           </div>
           <p class="ai-flex-summary">${escapeHtml(flex.archetype_summary || p.playstyle_summary)}</p>
@@ -25967,7 +26067,7 @@
             </div>
             <div class="flex-spectrum-labels">
               <span>One-Trick (1–2 bài)</span>
-              <span>Core Flex (3–4 bài · Tối ưu)</span>
+              <span>Core Flex (3–4 bài)</span>
               <span>Flex Rộng (5+ bài)</span>
             </div>
           </div>
@@ -25983,15 +26083,14 @@
       ${kbPlaybookBlockHtml}
 
       <div class="ai-block">
-        <h4 class="ai-sub-title">Sơ Đồ Quyết Định Xoay Bài (Flex Decision Tree — AP / AD / Ấn)</h4>
-        <p class="panel-meta">Đừng cố ép 1 bài khi đồ xấu — nhìn 3 mảnh đồ đầu tiên ở Stage 2-1 để rẽ đúng nhánh:</p>
+        <h4 class="ai-sub-title">Hướng Xoay Bài Theo Đồ</h4>
         <div class="flex-branches-grid">${branchesHtml}</div>
       </div>
 
       <div class="ai-block">
         <div class="ai-timeline-head">
-          <h4 class="ai-sub-title">Lộ Trình Lên Cấp &amp; Giữ Máu Chuẩn Set 19</h4>
-          <span class="player-tag-pill">Hiện tại của bạn: Cấp TB ${view.avgLevel ? formatNumber(view.avgLevel, 2) : "—"} · Vòng dừng TB ${escapeHtml(view.avgElimRound)}</span>
+          <h4 class="ai-sub-title">Nhịp Lên Cấp Của Bạn</h4>
+          <span class="player-tag-pill">TB: Lv.${view.avgLevel ? formatNumber(view.avgLevel, 2) : "—"} · ${escapeHtml(view.avgElimRound)}</span>
         </div>
         <div class="level-timeline-grid">${timelineHtml}</div>
         ${bestWorstHtml}
@@ -26046,11 +26145,15 @@
         ? `<span class="kb-antiheal-pill ${antiHealCls}">Giảm Hồi Máu: <strong>${antiHealGames}/${totalGames} (${antiHealPct}%)</strong></span>`
         : `<span class="kb-antiheal-pill">Mục tiêu Giảm Hồi Máu: <strong>≥ 50%</strong></span>`;
 
-    // Show at most 3 high-signal alerts (prioritize real match warnings, fill with strengths)
+    // Show at most 2 high-signal alerts (skip anti-heal highlight since pill above already shows it)
+    const filteredHighlights = (audit.highlights || []).filter((h) => {
+      const t = typeof h === "string" ? h : `${h?.title || ""} ${h?.detail || ""}`;
+      return !/giảm hồi máu/i.test(t);
+    });
     const prioritizedAlerts = [
       ...(audit.warnings || []).slice(0, 2).map((w) => ({ entry: w, fb: "warning" })),
-      ...(audit.highlights || []).slice(0, 2).map((h) => ({ entry: h, fb: "synergy" })),
-    ].slice(0, 3);
+      ...filteredHighlights.slice(0, 1).map((h) => ({ entry: h, fb: "synergy" })),
+    ].slice(0, 2);
 
     const alertsHtml = prioritizedAlerts
       .map(({ entry, fb }) => {
@@ -26194,17 +26297,62 @@
       }
     }
 
-    const quickNotesHtml = quickNotes.length
+    // Synthesize positioning summary from player's top played comp(s)
+    const compPosTips = [];
+    for (const tc of (flex.top_comps || []).slice(0, 2)) {
+      const compObj = (state.baseComps || []).find((c) => c.id === tc.comp_id);
+      if (!compObj || !compObj.positioning) continue;
+      const frontNames = [];
+      const backNames = [];
+      for (const [rawCid, rawSlot] of Object.entries(compObj.positioning)) {
+        const slot = Number(rawSlot);
+        const ch = resolveChamp(rawCid);
+        if (!ch || !Number.isInteger(slot)) continue;
+        const row = Math.floor(slot / 7);
+        if (row <= 1 && frontNames.length < 2) frontNames.push(champDisplayName(ch));
+        else if (row >= 2 && backNames.length < 2) backNames.push(champDisplayName(ch));
+      }
+      if (frontNames.length || backNames.length) {
+        const posParts = [];
+        if (frontNames.length) posParts.push(`Trước: ${frontNames.join(", ")}`);
+        if (backNames.length) posParts.push(`Sau: ${backNames.join(", ")}`);
+        compPosTips.push({
+          compId: compObj.id,
+          name: tc.name || compObj.name,
+          games: tc.games || 0,
+          avg: tc.avg_placement,
+          summary: posParts.join(" · "),
+        });
+      }
+    }
+
+    const compPosHtml = compPosTips.length
+      ? compPosTips
+          .map(
+            (cp) => `
+              <div class="kb-quick-row is-hex">
+                <strong class="kb-quick-name">${escapeHtml(cp.name)}</strong>
+                <span class="kb-hex-badge">${cp.games ? `${cp.games} trận · TB ${formatNumber(cp.avg, 2)}` : "Xếp bài"}</span>
+                <span class="kb-quick-text">${escapeHtml(cp.summary)}</span>
+              </div>
+            `
+          )
+          .join("")
+      : "";
+
+    const quickNotesHtml = compPosHtml || quickNotes.length
       ? `
         <div class="kb-player-quick-box">
           <div class="kb-player-quick-head">
-            <span class="ai-bis-col-lbl">Lưu ý nhanh theo tướng bạn hay chơi</span>
+            <span class="ai-bis-col-lbl">Xếp bài theo đội hình của bạn</span>
             <a href="${escapeHtml(routeHref("/tier-list"))}" data-route="/tier-list" class="kb-quick-more-link">
-              Xem xếp bài &amp; Tank Flex theo từng đội hình →
+              Xem sơ đồ 4×7 →
             </a>
           </div>
           <div class="kb-player-quick-list">
+            ${compPosHtml}
             ${quickNotes
+              .slice(0, compPosHtml ? 2 : 3)
               .map(
                 (q) => `
                   <div class="kb-quick-row is-${escapeHtml(q.badgeKind)}" data-champ-id="${escapeHtml(q.cid)}">
@@ -26226,8 +26374,7 @@
         <div class="kb-item-audit-card is-compact">
           <div class="kb-item-audit-head">
             <div>
-              <h4 class="ai-sub-title">Kiểm Định Trang Bị &amp; Mẹo Nhanh Mùa 19</h4>
-              <p class="panel-meta">${escapeHtml(kbInsights?.summary || "Đánh giá nhanh trang bị theo Meta Mùa 19.")}</p>
+              <h4 class="ai-sub-title">Kiểm Định Trang Bị</h4>
             </div>
             ${antiHealPillHtml}
           </div>
@@ -26606,7 +26753,7 @@
     if (dom.playerTipsCard) {
       dom.playerTipsCard.innerHTML = `
         <h3 class="coach-card-title">
-          <span>Nhận Xét &amp; Hành Động Cải Thiện</span>
+          <span>Nhận Xét Cá Nhân</span>
           <span class="panel-meta">${(p.coaching_tips || []).length} nhận xét</span>
         </h3>
         <div class="coach-tips-grid">${tipsHtml}</div>
