@@ -26145,39 +26145,6 @@
         ? `<span class="kb-antiheal-pill ${antiHealCls}">Giảm Hồi Máu: <strong>${antiHealGames}/${totalGames} (${antiHealPct}%)</strong></span>`
         : `<span class="kb-antiheal-pill">Mục tiêu Giảm Hồi Máu: <strong>≥ 50%</strong></span>`;
 
-    // Show at most 2 high-signal alerts (skip anti-heal highlight since pill above already shows it)
-    const filteredHighlights = (audit.highlights || []).filter((h) => {
-      const t = typeof h === "string" ? h : `${h?.title || ""} ${h?.detail || ""}`;
-      return !/giảm hồi máu/i.test(t);
-    });
-    const prioritizedAlerts = [
-      ...(audit.warnings || []).slice(0, 2).map((w) => ({ entry: w, fb: "warning" })),
-      ...filteredHighlights.slice(0, 1).map((h) => ({ entry: h, fb: "synergy" })),
-    ].slice(0, 2);
-
-    const alertsHtml = prioritizedAlerts
-      .map(({ entry, fb }) => {
-        if (!entry) return "";
-        const isStr = typeof entry === "string";
-        const rawSev = isStr ? fb : String(entry.severity || fb).toLowerCase();
-        const sev = rawSev === "critical" || rawSev === "danger" ? "danger" : rawSev === "warning" ? "warning" : "synergy";
-        const title = isStr ? "" : entry.title || "";
-        const detail = isStr ? entry : entry.detail || entry.tip || entry.message || "";
-        const iconsHtml = !isStr && Array.isArray(entry.icons) ? renderKbIconsStrip(entry.icons, 20, 3) : "";
-        const badgeText = sev === "danger" ? "Cần Tránh" : sev === "warning" ? "Lưu Ý" : "Điểm Mạnh";
-        return `
-          <div class="kb-audit-alert kb-alert-${sev}">
-            <div class="kb-audit-alert-head">
-              <span class="kb-tip-badge kb-badge-${sev}">${badgeText}</span>
-              ${iconsHtml}
-              ${title ? `<strong>${escapeHtml(title)}</strong>` : ""}
-            </div>
-            ${detail ? `<p class="kb-audit-alert-body">${escapeHtml(detail)}</p>` : ""}
-          </div>
-        `;
-      })
-      .join("");
-
     // Compact collapsible Set 19 Item Tier List (icon + name pills, full note on hover)
     let itemRefPanelHtml = "";
     if (kb && kb.item_tier_list) {
@@ -26218,7 +26185,7 @@
             aria-expanded="${expanded ? "true" : "false"}"
             aria-controls="kbItemRefPanel"
           >
-            <span>${expanded ? "▾ Ẩn" : "▸ Xem nhanh"} Bảng Trang Bị Mùa 19 (S / A / B / C)</span>
+            <span>${expanded ? "▾ Ẩn" : "▸"} Bảng đồ S / A / B / C</span>
           </button>
           <div id="kbItemRefPanel" class="kb-item-ref-panel"${expanded ? "" : " hidden"}>
             <p class="panel-meta" style="margin:0;">Di chuột vào từng trang bị để xem ghi chú chi tiết.</p>
@@ -26228,78 +26195,9 @@
       `;
     }
 
-    // Curated Quick Notes for Player's Top Played Champions ONLY (max 3 compact 1-line rows)
-    const quickNotes = [];
-    const seenQuickChamp = new Set();
-    const flexTankNotes = kbInsights?.flex_tank_notes || {};
-
-    // 1. Detected Tank Trap in match history (only if actually triggered)
-    for (const trap of flexTankNotes.detected_traps || []) {
-      if (quickNotes.length >= 3) break;
-      const cid = resolveChamp(trap.champion_id || trap.id)?.id || trap.champion_id || trap.id;
-      if (!cid || seenQuickChamp.has(cid)) continue;
-      seenQuickChamp.add(cid);
-      const prof = getChampionKbProfile(cid);
-      quickNotes.push({
-        cid,
-        name: trap.champion_name || prof?.champion_name || champDisplayName(cid),
-        cost: trap.cost || prof?.cost || 4,
-        icon_url: trap.icon_url || prof?.icon_url || "",
-        online_icon_url: trap.online_icon_url || prof?.online_icon_url || "",
-        badge: cid === "DA_DrMundo19" ? "Bẫy 1–2 vòng đầu" : "Bẫy Solo Tank",
-        badgeKind: "warning",
-        text: prof?.oneLiner || trap.note || "",
-      });
-    }
-
-    // 2. Top played champions with crisp hex / mechanic / avoid notes
-    const candidateChamps = [];
-    if (p.top_carry?.id) candidateChamps.push(p.top_carry.id);
-    for (const mp of p.most_played?.champions || []) {
-      if (mp?.id) candidateChamps.push(mp.id);
-    }
-    for (const rawCid of candidateChamps) {
-      if (quickNotes.length >= 3) break;
-      const cid = resolveChamp(rawCid)?.id || rawCid;
-      if (!cid || seenQuickChamp.has(cid)) continue;
-      const prof = getChampionKbProfile(cid);
-      if (!prof || !prof.oneLiner) continue;
-      seenQuickChamp.add(cid);
-      const primaryBadge = prof.badges[0] || { kind: "info", text: "Mẹo Mùa 19" };
-      quickNotes.push({
-        cid,
-        name: prof.champion_name,
-        cost: prof.cost,
-        icon_url: prof.icon_url,
-        online_icon_url: prof.online_icon_url,
-        badge: primaryBadge.text,
-        badgeKind: primaryBadge.kind,
-        text: prof.oneLiner,
-      });
-    }
-
-    // Starter fallback (0 games): only 2 ultra-short highlights
-    if (!quickNotes.length && totalGames === 0) {
-      for (const cid of ["DA_Sona19", "DA_Alistar19"]) {
-        const prof = getChampionKbProfile(cid);
-        if (!prof) continue;
-        const primaryBadge = prof.badges[0] || { kind: "info", text: "Lưu ý" };
-        quickNotes.push({
-          cid,
-          name: prof.champion_name,
-          cost: prof.cost,
-          icon_url: prof.icon_url,
-          online_icon_url: prof.online_icon_url,
-          badge: primaryBadge.text,
-          badgeKind: primaryBadge.kind,
-          text: prof.oneLiner,
-        });
-      }
-    }
-
     // Synthesize positioning summary from player's top played comp(s)
     const compPosTips = [];
-    for (const tc of (flex.top_comps || []).slice(0, 2)) {
+    for (const tc of (flex.top_comps || []).slice(0, 3)) {
       const compObj = (state.baseComps || []).find((c) => c.id === tc.comp_id);
       if (!compObj || !compObj.positioning) continue;
       const frontNames = [];
@@ -26340,7 +26238,7 @@
           .join("")
       : "";
 
-    const quickNotesHtml = compPosHtml || quickNotes.length
+    const quickNotesHtml = compPosHtml
       ? `
         <div class="kb-player-quick-box">
           <div class="kb-player-quick-head">
@@ -26351,19 +26249,6 @@
           </div>
           <div class="kb-player-quick-list">
             ${compPosHtml}
-            ${quickNotes
-              .slice(0, compPosHtml ? 2 : 3)
-              .map(
-                (q) => `
-                  <div class="kb-quick-row is-${escapeHtml(q.badgeKind)}" data-champ-id="${escapeHtml(q.cid)}">
-                    ${renderKbIconImg({ id: q.cid, name: q.name, cost: q.cost, icon_url: q.icon_url, online_icon_url: q.online_icon_url }, "champions", 22)}
-                    <strong class="kb-quick-name">${escapeHtml(q.name)}</strong>
-                    <span class="${q.badgeKind === "hex" ? "kb-hex-badge" : `kb-tip-badge kb-badge-${escapeHtml(q.badgeKind)}`}">${escapeHtml(q.badge)}</span>
-                    <span class="kb-quick-text">${escapeHtml(q.text)}</span>
-                  </div>
-                `
-              )
-              .join("")}
           </div>
         </div>
       `
@@ -26379,7 +26264,6 @@
             ${antiHealPillHtml}
           </div>
           ${tierBarHtml}
-          ${alertsHtml ? `<div class="kb-audit-alerts">${alertsHtml}</div>` : ""}
           ${quickNotesHtml}
           ${itemRefPanelHtml}
         </div>
