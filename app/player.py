@@ -1420,23 +1420,31 @@ async def _polish_summary_with_gemini(
     stats_summary: dict[str, Any],
     patch: str = "",
     kb_context: str = "",
+    player_context: dict[str, Any] | None = None,
 ) -> str | None:
-    """Optionally refine the Vietnamese coaching summary via Gemini API (graceful timeout)."""
+    """Generate a unique Vietnamese AI coaching overview via Gemini API (graceful timeout)."""
     patch_label = f" Patch {patch}" if patch else ""
-    kb_block = f"\nNgữ cảnh Cẩm Nang Mùa 19: {kb_context}" if kb_context else ""
+    kb_block = f"\nNgữ cảnh Mùa 19: {kb_context}" if kb_context else ""
+    p_ctx_block = (
+        f"\nDữ liệu riêng của người chơi: {json.dumps(player_context, ensure_ascii=False)}"
+        if player_context
+        else ""
+    )
     prompt = (
-        f"Bạn là huấn luyện viên TFT Set 19{patch_label}. Hãy tóm tắt lại lời khuyên sau thành 2 câu "
-        f"tiếng Việt súc tích, thực tế dựa đúng số liệu (không bịa thêm số):\n"
+        f"Bạn là huấn luyện viên TFT Set 19{patch_label}. Hãy viết một đoạn tổng quan ĐỘC BẢN (2-3 câu ngắn, tự nhiên, "
+        f"tiếng Việt) chỉ dành riêng cho người chơi này dựa đúng trên lịch sử đấu & lối chơi thật (TUYỆT ĐỐI không dùng mẫu chung, "
+        f"không bịa số, nêu tên bài tủ/chủ lực/phong độ gần đây nếu có):\n"
         f"Tài khoản: {riot_id}\nPhong cách: {playstyle_tag}\n"
-        f"Số liệu: {json.dumps(stats_summary, ensure_ascii=False)}\n"
-        f"Nhận định gốc: {base_summary}\n"
-        f"Các điểm chính: {'; '.join(t.title + ': ' + t.metric for t in tips[:3])}"
+        f"Số liệu: {json.dumps(stats_summary, ensure_ascii=False)}"
+        f"{p_ctx_block}"
+        f"\nNhận định gốc: {base_summary}\n"
+        f"Điểm cần chú ý: {'; '.join(t.title + ': ' + t.metric for t in tips[:3])}"
         f"{kb_block}"
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 180},
+        "generationConfig": {"temperature": 0.45, "maxOutputTokens": 240},
     }
     try:
         async with httpx.AsyncClient(timeout=6.0, transport=make_async_transport()) as client:
@@ -1455,6 +1463,129 @@ async def _polish_summary_with_gemini(
     except Exception as exc:
         log.info("gemini summary fallback to statistical coach", extra={"error": str(exc)})
         return None
+
+
+def _build_player_ai_overview(
+    *,
+    riot_id: str,
+    total_games: int,
+    avg_place: float,
+    top4_rate: float,
+    win_rate: float,
+    bot2_rate: float,
+    avg_level: float,
+    avg_team_cost: float,
+    avg_star_level: float,
+    avg_eliminated_round: str,
+    avg_bis: float,
+    contested_rate: float,
+    distinct_comps: int,
+    top_comps_detail: list[dict[str, Any]],
+    top_carry_name: str = "",
+    top_carry_games: int = 0,
+    top_carry_avg: float = 0.0,
+    top_trait_names: list[str] | None = None,
+    recent_placements: list[int] | None = None,
+    anti_heal_pct: int | None = None,
+    playstyle_tag: str = "",
+) -> dict[str, Any]:
+    """Synthesize a unique, match-grounded Vietnamese AI overview for one player (no boilerplate)."""
+    if total_games <= 0:
+        return {
+            "headline": f"Hồ sơ mới · {riot_id}",
+            "narrative": (
+                f"{riot_id} chưa có trận Mùa 19 nào để phân tích. "
+                "Sau 3–5 trận đầu, AI sẽ tổng hợp phong độ, bài tủ và điểm yếu riêng của bạn."
+            ),
+            "focus_area": "Chơi vài trận xếp hạng để AI tạo hồ sơ cá nhân hóa.",
+            "signature_tags": ["Chưa có dữ liệu Mùa 19"],
+            "source": "ai_synth",
+        }
+
+    # Tempo / identity fingerprint
+    if avg_level <= 7.5 and avg_star_level >= 2.2:
+        tempo_label = "Reroll 3★"
+    elif avg_level >= 8.45:
+        tempo_label = "Fast 9 Cap Board"
+    else:
+        tempo_label = "Fast 8 Ổn Định"
+
+    recent = [p for p in (recent_placements or []) if isinstance(p, int)][:5]
+    recent_avg = (sum(recent) / len(recent)) if recent else avg_place
+    form_delta = avg_place - recent_avg  # positive means improving recently
+
+    if len(recent) >= 3 and form_delta >= 0.45:
+        form_txt = f"5 trận gần đây đang vào tay (TB {recent_avg:.2f}, tốt hơn TB mùa {form_delta:.2f} bậc)"
+    elif len(recent) >= 3 and form_delta <= -0.45:
+        form_txt = f"5 trận gần nhất hơi tụt nhịp (TB {recent_avg:.2f}, chậm hơn TB mùa {abs(form_delta):.2f} bậc)"
+    elif len(recent) >= 3:
+        form_txt = f"phong độ 5 trận gần đây giữ ổn định quanh {recent_avg:.2f}"
+    else:
+        form_txt = f"Hạng TB {avg_place:.2f} sau {total_games} trận"
+
+    # Best/most-played comp & carry anchors
+    comp_anchor = ""
+    if top_comps_detail:
+        c0 = top_comps_detail[0]
+        comp_anchor = f"{c0['name']} ({c0['games']} trận, TB {c0['avg_placement']:.2f})"
+        if len(top_comps_detail) >= 2:
+            c1 = top_comps_detail[1]
+            comp_anchor += f" và {c1['name']} ({c1['games']} trận, TB {c1['avg_placement']:.2f})"
+
+    traits_clean = [t for t in (top_trait_names or []) if t][:2]
+    carry_clause = (
+        f"Chủ lực ruột là {top_carry_name} ({top_carry_games} trận, TB {top_carry_avg:.2f})"
+        if top_carry_name and top_carry_games >= 2
+        else ""
+    )
+
+    sentences: list[str] = [
+        f"{riot_id} thiên về lối đánh {tempo_label} (Lv.{avg_level:.1f} · đội ~{avg_team_cost:.0f}g · dừng TB {avg_eliminated_round}) với {form_txt}."
+    ]
+    if comp_anchor:
+        sentences.append(f"Trục bài chủ lực: {comp_anchor}.")
+    elif traits_clean:
+        sentences.append(f"Tộc/hệ xuất hiện nhiều nhất: {' & '.join(traits_clean)} ({distinct_comps} khung bài khác nhau).")
+
+    if carry_clause:
+        sentences.append(f"{carry_clause} · Top 4 {top4_rate:.1f}% / Top 1 {win_rate:.1f}%.")
+    else:
+        sentences.append(f"Hiệu suất hiện tại: Top 4 {top4_rate:.1f}% · Top 1 {win_rate:.1f}% · Out-top (7–8) {bot2_rate:.1f}%.")
+
+    # Dynamically pick the single sharpest gap as focus_area
+    gaps: list[tuple[float, str]] = []
+    if top4_rate >= 50.0 and win_rate < 12.0:
+        gaps.append((90.0 - win_rate, f"Giữ Top 4 ổn ({top4_rate:.1f}%) nhưng khó chốt #1 ({win_rate:.1f}%): sau khi ổn khung Lv.8, giữ vàng lên Lv.9 kẹp tướng 5 vàng."))
+    if bot2_rate >= 22.0:
+        gaps.append((bot2_rate * 2.5, f"Tỷ lệ Top 7–8 còn cao ({bot2_rate:.1f}%): roll nhẹ ở 3-2 hoặc 4-1 để khóa cặp Tank 2★ trước khi tích tiền."))
+    if contested_rate >= 55.0:
+        gaps.append((contested_rate, f"Độ tranh bài cao ({contested_rate:.0f}%): scout vòng 3-5 để xoay sang biến thể ít bị tranh."))
+    if avg_bis > 0 and avg_bis < 48.0:
+        gaps.append((85.0 - avg_bis, f"Độ khớp đồ chuẩn (BIS) mới {avg_bis:.0f}%: ưu tiên định hướng chủ lực trước khi ghép món thứ 2."))
+    if anti_heal_pct is not None and anti_heal_pct < 40 and total_games >= 4:
+        gaps.append((70.0 - anti_heal_pct, f"Giảm hồi máu mới {anti_heal_pct}% số trận: ghép sớm Quỷ Thư / Bùa Đỏ / Áo Choàng Lửa để đè meta Tank hồi phục."))
+    if not gaps:
+        focus_area = f"Đang cân bằng tốt — tiếp tục duy trì {distinct_comps} khung bài tủ và tối ưu nâng cấp lên Lv.9 khi máu khỏe."
+    else:
+        gaps.sort(key=lambda x: -x[0])
+        focus_area = gaps[0][1]
+
+    sig_tags = [tempo_label]
+    if traits_clean:
+        sig_tags.append(traits_clean[0])
+    if top_carry_name:
+        sig_tags.append(f"Carry: {top_carry_name}")
+    if len(recent) >= 3:
+        sig_tags.append(f"Gần đây: {recent_avg:.2f}")
+
+    headline = playstyle_tag or (f"{tempo_label} · {traits_clean[0]}" if traits_clean else tempo_label)
+    return {
+        "headline": headline,
+        "narrative": " ".join(sentences),
+        "focus_area": focus_area,
+        "signature_tags": sig_tags[:4],
+        "source": "ai_synth",
+    }
 
 
 def _build_flex_pivot_branches(
@@ -1604,24 +1735,6 @@ def _build_flex_pivot_branches(
             }
         )
 
-    top_tr = catalog.traits.get(top_trait_id) if top_trait_id else None
-    top_trait_name = (top_tr.name_vi or top_tr.name) if top_tr else ""
-    emb_item_ref = f"{top_trait_id}_Emblem" if top_trait_id and catalog.resolve_item(f"{top_trait_id}_Emblem") else "DA_KDA19_Emblem"
-    emb_mini = _comp_card_mini(emb_comp) if emb_comp else {"id": "", "name": "Đội hình Thuần Hệ", "tier": "S", "units": []}
-    branches.append(
-        {
-            "key": "emblem",
-            "title": f"Hướng Ấn ({top_trait_name})" if top_trait_name else "Hướng Ấn Tộc/Hệ",
-            "trigger_label": f"Nhặt Ấn {top_trait_name} / Xẻng / Chảo" if top_trait_name else "Nhặt Ấn từ Lõi / Xẻng / Chảo",
-            "opener_items": _resolve_item_icons(["DA_Component_Spatula", "DA_Component_FryingPan", emb_item_ref]),
-            "target_comp_id": emb_mini["id"],
-            "target_comp_name": emb_mini["name"],
-            "target_comp_tier": emb_mini["tier"],
-            "target_units": emb_mini["units"],
-            "how_to_pivot": _concise_line(emb_comp, "Có Ấn sớm thì đánh thẳng mốc cao trong mục Ấn Hệ."),
-            "route_link": "/emblems",
-        }
-    )
     return branches
 
 
@@ -2765,6 +2878,39 @@ async def build_player_analysis(
                 )
             )
 
+        recent_places = [m.placement for m in resolved_matches[:5]]
+        top_trait_names_list = [t.name for t in most_played.get("traits", [])[:3]]
+        audit_obj = kb_insights.get("item_audit") if isinstance(kb_insights, dict) else None
+        anti_heal_pct_val: int | None = None
+        if isinstance(audit_obj, dict) and audit_obj.get("total_games"):
+            anti_heal_pct_val = round(
+                (float(audit_obj.get("anti_heal_games") or 0) / max(1.0, float(audit_obj["total_games"]))) * 100
+            )
+        ai_overview = _build_player_ai_overview(
+            riot_id=raw_bundle["riot_id"],
+            total_games=total_games,
+            avg_place=avg_place,
+            top4_rate=top4_rate,
+            win_rate=win_rate,
+            bot2_rate=bot2_rate,
+            avg_level=avg_level,
+            avg_team_cost=avg_team_cost,
+            avg_star_level=avg_star_level,
+            avg_eliminated_round=avg_eliminated_round,
+            avg_bis=avg_bis,
+            contested_rate=contested_rate,
+            distinct_comps=distinct_comps,
+            top_comps_detail=top_comps_detail,
+            top_carry_name=top_carry.name if top_carry else "",
+            top_carry_games=top_carry.games if top_carry else 0,
+            top_carry_avg=top_carry.avg_placement if top_carry else 0.0,
+            top_trait_names=top_trait_names_list,
+            recent_placements=recent_places,
+            anti_heal_pct=anti_heal_pct_val,
+            playstyle_tag=playstyle_tag,
+        )
+        playstyle_summary = ai_overview["narrative"]
+
         if gemini_api_key:
             kb_ctx = build_gemini_kb_context(
                 kb_insights,
@@ -2772,6 +2918,22 @@ async def build_player_analysis(
                 [c["name"] for c in top_comps_detail],
                 catalog,
             )
+            p_ctx = {
+                "top_comps": [
+                    {"name": c["name"], "games": c["games"], "avg": c["avg_placement"]}
+                    for c in top_comps_detail[:3]
+                ],
+                "top_carry": (
+                    {"name": top_carry.name, "games": top_carry.games, "avg": top_carry.avg_placement}
+                    if top_carry
+                    else None
+                ),
+                "top_traits": top_trait_names_list,
+                "recent_5_placements": recent_places,
+                "avg_level": round(avg_level, 2),
+                "avg_team_cost": round(avg_team_cost, 1),
+                "contested_rate": round(contested_rate, 1),
+            }
             polished = await _polish_summary_with_gemini(
                 gemini_api_key,
                 raw_bundle["riot_id"],
@@ -2781,10 +2943,13 @@ async def build_player_analysis(
                 stats_summary,
                 patch=active_patch,
                 kb_context=kb_ctx,
+                player_context=p_ctx,
             )
             if polished:
                 playstyle_summary = polished
-                coach_method = f"AI Coach Chuyên Sâu · Patch {active_patch}"
+                ai_overview["narrative"] = polished
+                ai_overview["source"] = "gemini"
+                coach_method = f"AI Coach (Gemini) · Patch {active_patch}"
 
     search_alts = [
         alt_obj
@@ -2820,6 +2985,22 @@ async def build_player_analysis(
         search_alternatives=search_alts,
         playstyle_tag=playstyle_tag,
         playstyle_summary=playstyle_summary,
+        ai_overview=ai_overview if "ai_overview" in locals() else _build_player_ai_overview(
+            riot_id=raw_bundle["riot_id"],
+            total_games=0,
+            avg_place=0.0,
+            top4_rate=0.0,
+            win_rate=0.0,
+            bot2_rate=0.0,
+            avg_level=0.0,
+            avg_team_cost=0.0,
+            avg_star_level=0.0,
+            avg_eliminated_round="—",
+            avg_bis=0.0,
+            contested_rate=0.0,
+            distinct_comps=0,
+            top_comps_detail=[],
+        ),
         playstyle_metrics=metrics,
         coaching_tips=tips,
         recommended_comps=recs,

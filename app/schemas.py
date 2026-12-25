@@ -638,6 +638,7 @@ class PlayerAnalysisResponse(BaseModel):
     search_alternatives: list[PlayerSearchCandidate] = Field(default_factory=list)
     playstyle_tag: str
     playstyle_summary: str
+    ai_overview: dict[str, Any] = Field(default_factory=dict)
     playstyle_metrics: list[PlaystyleMetric] = Field(default_factory=list)
     coaching_tips: list[CoachingTip] = Field(default_factory=list)
     recommended_comps: list[PlayerCompRecommendation] = Field(default_factory=list)
